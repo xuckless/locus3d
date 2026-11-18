@@ -1,0 +1,3 @@
+// GLSL shader chunk color_vertex: three.js GLSL as shipped in the npm build (comments and blank lines stripped by three's build transform).
+// Translated from three.js r187 src/renderers/shaders/ShaderChunk/color_vertex.glsl.js
+export default /* glsl */ "#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA ) || defined( USE_INSTANCING_COLOR ) || defined( USE_BATCHING_COLOR )\n\tvColor = vec4( 1.0 );\n#endif\n#ifdef USE_COLOR_ALPHA\n\tvColor *= color;\n#elif defined( USE_COLOR )\n\tvColor.rgb *= color;\n#endif\n#ifdef USE_INSTANCING_COLOR\n\tvColor.rgb *= instanceColor.rgb;\n#endif\n#ifdef USE_BATCHING_COLOR\n\tvColor *= getBatchingColor( getIndirectIndex( gl_DrawID ) );\n#endif";

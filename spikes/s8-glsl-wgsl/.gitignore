@@ -1,0 +1,8 @@
+dist/
+out/
+work/
+node_modules/
+target*/
+.toolchain/
+*.wasm
+!corpus/**

@@ -1,0 +1,3 @@
+// GLSL shader chunk gradientmap_pars_fragment: three.js GLSL as shipped in the npm build (comments and blank lines stripped by three's build transform).
+// Translated from three.js r187 src/renderers/shaders/ShaderChunk/gradientmap_pars_fragment.glsl.js
+export default /* glsl */ "#ifdef USE_GRADIENTMAP\n\tuniform sampler2D gradientMap;\n#endif\nvec3 getGradientIrradiance( vec3 normal, vec3 lightDirection ) {\n\tfloat dotNL = dot( normal, lightDirection );\n\tvec2 coord = vec2( dotNL * 0.5 + 0.5, 0.0 );\n\t#ifdef USE_GRADIENTMAP\n\t\treturn vec3( texture2D( gradientMap, coord ).r );\n\t#else\n\t\tvec2 fw = fwidth( coord ) * 0.5;\n\t\treturn mix( vec3( 0.7 ), vec3( 1.0 ), smoothstep( 0.7 - fw.x, 0.7 + fw.x, coord.x ) );\n\t#endif\n}";

@@ -1,0 +1,3 @@
+// GLSL shader chunk map_particle_fragment: three.js GLSL as shipped in the npm build (comments and blank lines stripped by three's build transform).
+// Translated from three.js r187 src/renderers/shaders/ShaderChunk/map_particle_fragment.glsl.js
+export default /* glsl */ "#if defined( USE_MAP ) || defined( USE_ALPHAMAP )\n\t#if defined( USE_POINTS_UV )\n\t\tvec2 uv = vUv;\n\t#else\n\t\tvec2 uv = ( uvTransform * vec3( gl_PointCoord.x, 1.0 - gl_PointCoord.y, 1 ) ).xy;\n\t#endif\n#endif\n#ifdef USE_MAP\n\tdiffuseColor *= texture2D( map, uv );\n#endif\n#ifdef USE_ALPHAMAP\n\tdiffuseColor.a *= texture2D( alphaMap, uv ).g;\n#endif";

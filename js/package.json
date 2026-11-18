@@ -1,0 +1,41 @@
+{
+  "name": "locus3d",
+  "version": "0.0.0",
+  "description": "Drop-in Three.js replacement with a WASM engine.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": ["dist"],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./addons": {
+      "types": "./dist/addons/Addons.d.ts",
+      "import": "./dist/addons/Addons.js"
+    },
+    "./addons/*": {
+      "types": "./dist/addons/*.d.ts",
+      "import": "./dist/addons/*"
+    },
+    "./examples/jsm/*": {
+      "types": "./dist/addons/*.d.ts",
+      "import": "./dist/addons/*"
+    },
+    "./webgpu": {
+      "types": "./dist/webgpu.d.ts",
+      "import": "./dist/webgpu.js"
+    },
+    "./tsl": {
+      "types": "./dist/tsl.d.ts",
+      "import": "./dist/tsl.js"
+    }
+  },
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.build.json && mkdir -p dist/runtime/generated && cp src/runtime/generated/*.d.ts dist/runtime/generated/"
+  }
+}

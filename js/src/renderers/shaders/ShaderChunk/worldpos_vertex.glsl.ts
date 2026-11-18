@@ -1,0 +1,3 @@
+// GLSL shader chunk worldpos_vertex: three.js GLSL as shipped in the npm build (comments and blank lines stripped by three's build transform).
+// Translated from three.js r187 src/renderers/shaders/ShaderChunk/worldpos_vertex.glsl.js
+export default /* glsl */ "#if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0\n\tvec4 worldPosition = vec4( transformed, 1.0 );\n\t#ifdef USE_BATCHING\n\t\tworldPosition = batchingMatrix * worldPosition;\n\t#endif\n\t#ifdef USE_INSTANCING\n\t\tworldPosition = instanceMatrix * worldPosition;\n\t#endif\n\tworldPosition = modelMatrix * worldPosition;\n#endif";
