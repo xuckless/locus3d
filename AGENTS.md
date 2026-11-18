@@ -66,6 +66,17 @@ bench/           Benchmarks vs Three.js (run before releases, not in CI)
 - **Vertex and index data**: see the DESIGN block in `js/src/core/geometry-binding.ts`. Attribute arrays stay in JS; at `render()` changed sources are copied into the commit buffer's staging chunks with an upload list (`js/src/runtime/uploads.ts`, budget `STAGING_BUDGET_BYTES`), which the engine writes into one GPU buffer per source (`core/render/geometry.odin`) while it owns the buffer. Attribute slots (pool `Attribute`, generation per slot) and GPU buffers are released on `dispose()` or collection; stale references make the engine ask main to rebind through the geometry request ring. There is no vertex arena.
 - **wgpu.js**: used unmodified through `js/src/runtime/wgpu.ts` (memory adapter safe on shared and resizable buffers; surface lookup via factory parameters, no global shims).
 
+## Build-out mode (temporary; owner's rule from 2026-11-18, in force from Phase 2 until the roadmap's feature phases are complete)
+
+Rapid, sprint-heavy build-out: copy it, improve it, and build it all the way first.
+
+- **Build breadth first.** Translate and implement the next roadmap feature, prove it is correct, move on. Do not stop to optimise, re-architect for speed, or polish something that already works to spec.
+- **Correctness is still the gate.** Every feature lands up to spec: unit/differential tests against three, a pixel-diff scene if it draws, all existing checks green, and reviewed enough to work properly. The code ruleset below applies in full; speed of delivery is not an excuse for undocumented, implicit or duplicated code.
+- **No extensive benchmarking during build-out.** Do not run or wait on benchmark suites, stability loops or load tests as part of feature work. A quick sanity check that nothing became pathological is enough; note a suspected performance problem in `TODO.md` under Phase 8 and keep building.
+- **Performance work happens at the very end** (Phase 8): benchmark extensively against three.js, then fix and improve existing code until it is better than three.js everywhere. Known performance debts are recorded, not chased, until then.
+- Do not design in a way that makes that later work impossible: keep the decided architecture (off-main-thread engine, facades over shared memory, no per-frame main-thread walks).
+- Remove this section when Phase 8 starts.
+
 ## Code ruleset (owner's rules; apply to every change, Odin and TS)
 
 - **Declarative first.** Describe what exists as data (tables, schemas, enums, struct literals, explicit maps from input to output) and keep the code that interprets it small and obvious. Prefer a visible table over branching logic that encodes the same thing.
@@ -78,6 +89,7 @@ bench/           Benchmarks vs Three.js (run before releases, not in CI)
 ## Verification
 
 - CI: our own unit tests + pixel-diff against Three.js.
+- **No CI test may depend on the performance of the machine** (owner's rule). A CI check passes or fails on correctness only: never assert on elapsed time, frame rate, throughput ("at least N iterations in T seconds"), memory-size thresholds that vary by machine, or how many times a race was observed in a fixed time window. Drive tests by a fixed amount of work (N iterations, N frames, N commits), use fake clocks instead of real timers, and wait on explicit conditions instead of sleeps. Timeouts are allowed only as generous safety nets against hangs, declared in one place, never as the thing being tested. Anything that measures speed belongs in `bench/` and runs manually.
 - Before a release (manual, not CI): interoperability runs against real ecosystem projects, and the benchmark suite vs Three.js.
 
 ## Commands

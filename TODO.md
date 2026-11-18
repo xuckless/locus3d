@@ -4,14 +4,30 @@ Drop-in Three.js replacement: Odin engine, WASM, off-main-thread. Baseline: thre
 
 Phases are ordered by dependency. A phase is done when its exit criteria hold, its unit tests pass, and its visual scenes match Three.js within tolerance.
 
-## Status (2026-11-17)
+## Status (2026-11-18)
 
-- **Current phase: 1 (core runtime).** Phase 0 is complete except the Safari run (in progress through the owner's `safaridriver`) and a first real CI run (no remote yet).
-- **In progress**: `Object3D`/`Scene`/`Group`, engine-backed transforms, world matrices in Odin, growable pools with slot recycling (Phase 1 core); loader base classes (Phase 3, JS port); Safari cross-browser run (Phase 0).
-- **Pulled forward** (pure TS, engine-independent, differential-tested against `three@0.187.0`): all math, constants, `EventDispatcher`/`Layers`/`Clock`/`Timer`; texture, fog, uniform and render-target data classes; GLSL `ShaderChunk`/`ShaderLib`/`UniformsLib` exports; curves and shapes; animation tracks and clips.
-- **What renders today**: unlit instanced triangles through facade → shared memory → commit → worker → WebGPU, in both run modes. No lit materials, textures, cameras beyond orthographic, or depth yet.
-- **Numbers**: `pnpm test` 7,725 tests; `COMPAT.md` main `three` entry 342 of 443 exports `done`, 54 `facade`, 41 `partial`, 6 `missing` (1,899 exports across `three`, `three/webgpu`, `three/tsl`). `done` means complete end to end; `facade` means the class matches Three but the engine does not consume it yet.
+- **Current phase: closing Phase 1, then Phase 2.** Pushed to `xuckless/locus3d` (private). Phase 0 is complete except the Safari run (blocked on the Mac: Safari never accepts an automation session) and a first real CI run (queued on first push; never run before).
+- **Phase 1 still open**: material-record leak in main-single mode (`pnpm test:runtime` `memory:main-single` fails); worker lifecycle, `renderer.dispose()` and device-loss handling; engine wasm shipped as package assets instead of inlined base64; the 1M-node scene-graph check; a clean write-path benchmark after the `Mesh` fast-properties fix.
+- **Done ahead of their phases** (facade level, differential-tested against `three@0.187.0`): materials, textures, lights and shadows, cameras, built-in geometries, objects and `Raycaster`, loaders incl. `ObjectLoader`, animation runtime, audio, helpers, GLSL `ShaderChunk`/`ShaderLib`/`UniformsLib`.
+- **What renders today**: untextured `MeshBasicMaterial` meshes, pixel-identical to three through both `WebGLRenderer` and `WebGPURenderer` names (perspective/orthographic, depth, blending, sides, alpha test, vertex colours, fog, multi-material, MSAA, three's sorting and culling), in both run modes. Not yet: textures, lights and lit materials, shadows, lines/points/sprites, instancing/skinning, tone mapping.
+- **Numbers**: `pnpm test` 7,725 tests; `pnpm test:visual` 54 pass, 2 pending; `pnpm test:runtime` 14 pass, 1 fail; `COMPAT.md` main `three` entry 342 of 443 exports `done`, 54 `facade`, 41 `partial`, 6 `missing`.
 - **Waiting on the owner**: whether to move the WebGL2 backend (Phase 6) up to directly after the Phase 2 renderer core (Firefox on Linux has no WebGPU by default).
+
+## Standing rule: no machine-dependent CI tests
+
+Owner's rule from 2026-11-18; full text in `AGENTS.md` under Verification. CI checks pass or fail on correctness only, never on elapsed time, throughput, frame rate or how often a race shows up in a time window. Speed measurements live in `bench/` and run manually.
+
+- [ ] Existing violation to fix: `pnpm test:runtime` `frame-commit:*` runs for a fixed wall-clock duration and requires a minimum number of observed commits (`MIN_PROTOCOL_OBSERVATIONS` in `tests/runtime/verdicts.ts`), and its two negative controls must observe tearing within that window. Drive all three by a fixed number of commits, and make the negative controls deterministic (force the interleaving instead of waiting for it)
+- [ ] Audit the rest of `tests/runtime/` and `tests/visual/` for the same pattern (for example memory checks compared against fixed megabyte thresholds) and convert or move them to `bench/`
+
+## Build-out mode (temporary rule, Phase 2 to the end of the feature phases)
+
+Owner's rule from 2026-11-18; full text in `AGENTS.md`. From Phase 2 onward this is a rapid, sprint-heavy build-out: copy it, improve it, build it all the way first.
+
+- Build breadth first; do not stop to optimise or polish what already works to spec.
+- Correctness stays the gate: each feature is up to spec, tested against three (differential tests, pixel-diff scenes), reviewed enough to work properly, and follows the code ruleset.
+- No extensive benchmarking, stability loops or load tests during build-out. Record suspected performance problems under Phase 8 and keep building.
+- Extensive benchmarking and the fix/improve pass that makes everything better than three.js happen at the very end (Phase 8). Remove this section then.
 
 ---
 
@@ -208,6 +224,10 @@ Exit status (2026-11-17): **not met yet.** The triangle part holds: `triangle-ba
 ---
 
 ## Phase 8: Performance and 1.0 release
+
+Build-out mode ends here: this is where extensive benchmarking against three.js happens, followed by fixing and improving existing code until it is better than three.js everywhere. Performance debts recorded during build-out are listed below as they are found.
+
+- [ ] Performance debts noted during build-out: `Mesh` write path not re-measured after the fast-properties fix; main-single mode runs culling/sorting on the main thread (about 15 ms per frame at 100k meshes); engine re-walks parent chains and re-uploads all instances every frame; per-object main-thread heap about 2.2 KB vs three's 1.3 KB; one attribute larger than 32 MiB permanently grows engine memory
 
 - [ ] Benchmark suite vs Three.js: many static objects, many dynamic objects, draw-call heavy, skinned crowd, instancing, large glTF load, shader compile stall, memory after load, main-thread time per frame, cold start, bundle size
 - [ ] Targets: win every benchmark; record results per release in `bench/results/`
