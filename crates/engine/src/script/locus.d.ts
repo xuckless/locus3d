@@ -31,14 +31,29 @@ declare module "locus" {
   export function readTransforms(entities: Id[]): Float32Array;
   export function writeTransforms(entities: Id[], values: Float32Array): void;
 
+  /** An action of the project's input.json, or else a key or a button of the mouse. */
+  export type Input = keyof Actions | Key;
   /** Held in this tick. */
-  export function down(key: Key): boolean;
+  export function down(input: Input): boolean;
   /** Went down since the last tick. */
-  export function pressed(key: Key): boolean;
+  export function pressed(input: Input): boolean;
   /** Was let go since the last tick. */
-  export function released(key: Key): boolean;
+  export function released(input: Input): boolean;
   /** How far the pointer moved since the last tick, in pixels right and down. */
   export function pointer(): [number, number];
+  /** How much of an action there is: 1 or 0 for a button, a number for an axis, [right, up] for a 2D axis. */
+  export function value<Name extends keyof Actions>(action: Name): Actions[Name];
+  /** Turns a context of input.json on or off until the game ends, from the next tick on. */
+  export function useContext(name: Context, active: boolean): void;
+  /** Shakes the gamepads. The strong and the weak motor take 0 to 1. */
+  export function rumble(strong: number, weak: number, seconds: number): void;
+
+  /**
+   * Calls the functions that the entity's Connections name for this signal, at the end of this tick: `export function
+   * open(self: Id, data: unknown, from: Id)` of the target's script. `data` is anything that JSON can say. The engine
+   * itself emits "touched" and "parted" with the other body's id, and "removed" with the components the entity had.
+   */
+  export function emit(entity: Id, signal: string, data?: unknown): void;
 
   export interface Velocity {
     /** Metres a second. */

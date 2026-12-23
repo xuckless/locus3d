@@ -6,12 +6,12 @@ use avian3d::prelude::{
 };
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
-use locus_protocol::{Command, CommandError, Components, Id, Level, Reply};
+use locus_protocol::{Amount, Command, CommandError, Components, Id, Level, Reply};
 use serde_json::Value;
 
 use crate::author::{Authored, component_of};
 use crate::ids::{Ids, owner};
-use crate::{edit, input, shape};
+use crate::{action, edit, input, shape, signal};
 
 wasmtime::component::bindgen!({
     path: "src/script/script.wit",
@@ -89,7 +89,10 @@ impl Host {
     fn world(&mut self) -> Outcome<&mut World> {
         match self.phase {
             Phase::Ticking => Ok(&mut self.world),
-            Phase::Outside => Err("the engine can only be called inside tick".into()),
+            Phase::Outside => Err(
+                "the engine can only be called inside tick and the functions that signals call"
+                    .into(),
+            ),
         }
     }
 
@@ -214,12 +217,43 @@ impl wit::entities::Host for Host {
 }
 
 impl wit::input::Host for Host {
-    fn is(&mut self, key: String, moment: wit::input::Moment) -> Outcome<bool> {
-        input::is(self.world()?, &key, moment).map_err(told)
+    fn is(&mut self, name: String, moment: wit::input::Moment) -> Outcome<bool> {
+        let world = self.world()?;
+        if let Ok(action) = action::read(world, &name) {
+            return Ok(match moment {
+                wit::input::Moment::Down => action.down,
+                wit::input::Moment::Pressed => action.pressed,
+                wit::input::Moment::Released => action.released,
+            });
+        }
+        input::is(world, &name, moment).map_err(|error| {
+            match action::names(world).collect::<Vec<_>>() {
+                none if none.is_empty() => told(error),
+                actions => format!("{error}; the project's actions are {actions:?}"),
+            }
+        })
     }
 
     fn pointer(&mut self) -> Outcome<(f32, f32)> {
         Ok(input::pointer(self.world()?).into())
+    }
+
+    fn value(&mut self, action: String) -> Outcome<Vec<f32>> {
+        Ok(
+            match action::amount(self.world()?, &action).map_err(told)? {
+                Amount::One(one) => vec![one],
+                Amount::Two(two) => two.into(),
+            },
+        )
+    }
+
+    fn use_context(&mut self, name: String, active: bool) -> Outcome<()> {
+        action::use_context(self.world()?, &name, active).map_err(told)
+    }
+
+    fn rumble(&mut self, strong: f32, weak: f32, seconds: f32) -> Outcome<()> {
+        action::rumble(self.world()?, strong, weak, seconds);
+        Ok(())
     }
 }
 
@@ -304,6 +338,13 @@ impl wit::physics::Host for Host {
                 distance: hit.distance,
             })
         }))
+    }
+}
+
+impl wit::signals::Host for Host {
+    fn emit(&mut self, id: u64, signal: String, data: String) -> Outcome<()> {
+        let data: Value = serde_json::from_str(&data).map_err(|error| error.to_string())?;
+        signal::emit(self.world()?, Id(id), &signal, |_| data).map_err(told)
     }
 }
 

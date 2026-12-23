@@ -21,6 +21,7 @@ use crate::ids::Ids;
 use crate::mode::Game;
 use crate::scene;
 use crate::script::Project;
+use crate::signal;
 
 /// A scene file of the project shown below this entity, by its path in the project, such as "scenes/tree.bsn".
 #[derive(Component, Reflect, Clone, Debug, Default)]
@@ -210,12 +211,14 @@ impl Templates {
             let file = file_of(&record.components).filter(|file| !stays(*id, file));
             for (inner, record) in file.iter().flat_map(|file| &self.read[*file].records) {
                 let parent = record.parent.map_or(*id, |parent| inner_id(*id, parent));
+                let mut components = record.components.clone();
+                signal::move_targets(&mut components, *id);
                 let inner = (
                     inner_id(*id, *inner),
                     Inner {
                         instance: *id,
                         parent,
-                        components: record.components.clone(),
+                        components,
                     },
                 );
                 placed.insert(inner.0, Placed::inner(inner.1));

@@ -11,6 +11,7 @@ use wasmtime::{Config, Engine, Store, Trap, WasmBacktrace, WasmBacktraceDetails}
 use super::Program;
 use super::host::{Host, Script};
 use super::watchdog::{BUDGET, Watchdog};
+use crate::signal::Call;
 
 /// Wasmtime, and the watchdog all components share.
 pub struct Wasm {
@@ -36,6 +37,7 @@ pub struct WasmProgram {
     path: PathBuf,
     store: Store<Host>,
     script: Script,
+    functions: Vec<String>,
     watchdog: Rc<Watchdog>,
 }
 
@@ -57,26 +59,41 @@ impl WasmProgram {
         let script =
             Script::add_to_linker::<_, HasSelf<_>>(&mut linker, |host| host).and_then(|()| {
                 watched(&watchdog, &mut store, |store| {
-                    Script::instantiate(store, component, &linker)
+                    let script = Script::instantiate(&mut *store, component, &linker)?;
+                    let functions = script.call_functions(store)?;
+                    Ok((script, functions))
                 })
             });
         match script {
-            Ok(script) => Ok(Self {
+            Ok((script, functions)) => Ok(Self {
                 path: path.into(),
                 store,
                 script,
+                functions,
                 watchdog,
             }),
+            Err(error) if error.downcast_ref::<Trap>().is_none() => {
+                let text = "a Rust script ends with `script!(tick);`, which exports its tick and the functions for signals";
+                Err(described(
+                    path,
+                    &error,
+                    Some(format!("{text}: {:#}", error.root_cause())),
+                ))
+            }
             Err(error) => Err(described(path, &error, None)),
         }
     }
 }
 
-impl Program for WasmProgram {
-    fn tick(&mut self, world: &mut World, mine: &[u64], dt: f32) -> Result<(), ScriptError> {
+impl WasmProgram {
+    fn run(
+        &mut self,
+        world: &mut World,
+        call: impl FnOnce(&Script, &mut Store<Host>) -> wasmtime::Result<()>,
+    ) -> Result<(), ScriptError> {
         self.store.data_mut().enter(world);
         let result = watched(&self.watchdog, &mut self.store, |store| {
-            self.script.call_tick(store, mine, dt)
+            call(&self.script, store)
         });
         let host = self.store.data_mut();
         host.leave(world);
@@ -87,6 +104,23 @@ impl Program for WasmProgram {
                 .said
                 .pop_if(|(level, _)| panic && *level == Level::Error);
             described(&self.path, &error, last.map(|(_, text)| text))
+        })
+    }
+}
+
+impl Program for WasmProgram {
+    fn tick(&mut self, world: &mut World, mine: &[u64], dt: f32) -> Result<(), ScriptError> {
+        self.run(world, |script, store| script.call_tick(store, mine, dt))
+    }
+
+    fn functions(&self) -> &[String] {
+        &self.functions
+    }
+
+    fn receive(&mut self, world: &mut World, call: &Call) -> Result<(), ScriptError> {
+        self.run(world, |script, store| {
+            let (target, from) = (call.target.0, call.from.0);
+            script.call_receive(store, &call.function, target, &call.data, from)
         })
     }
 

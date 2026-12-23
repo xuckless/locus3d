@@ -18,6 +18,7 @@ mod schema;
 pub mod script;
 pub mod server;
 pub mod shape;
+pub mod signal;
 pub mod view;
 
 use std::time::{Duration, Instant};
@@ -39,6 +40,7 @@ use execute::Inbox;
 use instance::Instance;
 use script::{Project, Script};
 use shape::{Lens, Model, Shape, Solid, Surface};
+use signal::Connections;
 
 /// Simulation ticks per second; rendering runs at its own rate.
 pub const TICK_HZ: f64 = 60.0;
@@ -153,6 +155,7 @@ impl Plugin for EnginePlugin {
                 pointer::plugin,
                 execute::plugin,
                 script::plugin,
+                signal::plugin,
                 instance::plugin,
                 server::plugin,
             ));
@@ -170,6 +173,7 @@ impl Plugin for EnginePlugin {
             .author::<Surface>()
             .author::<Model>()
             .author_checked::<Script>(script::check_script)
+            .author::<Connections>()
             .author_checked::<Instance>(instance::check_instance);
         app.register_required_components::<Camera3d, Lens>();
     }
@@ -180,14 +184,19 @@ impl Plugin for EnginePlugin {
     }
 }
 
-/// Runs the app at a steady pace, and at once when a command comes in: an agent that sends one after the other is not
-/// held to one a frame.
-fn run_paced(mut app: App) -> AppExit {
+/// Lets all plugins get ready, as an app that is run does first.
+pub fn finish(app: &mut App) {
     while app.plugins_state() == PluginsState::Adding {
         bevy::tasks::tick_global_task_pools_on_main_thread();
     }
     app.finish();
     app.cleanup();
+}
+
+/// Runs the app at a steady pace, and at once when a command comes in: an agent that sends one after the other is not
+/// held to one a frame.
+fn run_paced(mut app: App) -> AppExit {
+    finish(&mut app);
     let inbox = app.world().resource::<Inbox>().clone();
     loop {
         let start = Instant::now();

@@ -1,0 +1,27 @@
+{
+  "contexts": [
+    {
+      "name": "walking",
+      "actions": [
+        {
+          "name": "move",
+          "kind": "axis2",
+          "dead_zone": { "lower": 0.2 },
+          "bindings": [
+            { "input": "KeyW", "to": [0, 1] },
+            { "input": "KeyS", "to": [0, -1] },
+            { "input": "KeyA", "to": [-1, 0] },
+            { "input": "KeyD", "to": [1, 0] },
+            { "input": "GamepadLeftStickX", "to": [1, 0] },
+            { "input": "GamepadLeftStickY", "to": [0, 1] }
+          ]
+        },
+        {
+          "name": "jump",
+          "kind": "button",
+          "bindings": [{ "input": "Space" }, { "input": "GamepadSouth" }]
+        }
+      ]
+    }
+  ]
+}

@@ -5,9 +5,10 @@ use locus_protocol::Mode;
 use locus_view::{Button as Side, Input};
 use parallax::{
     gpui::{
-        BackdropMaterial, Bounds, DispatchPhase, LiveImage, MouseButton, MouseDownEvent,
-        MouseExitEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Point, ScrollEvent, canvas,
-        live_image, transparent_black,
+        BackdropMaterial, Bounds, DispatchPhase, FontWeight, KeyUpEvent, Keystroke, LiveImage,
+        Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent,
+        MouseMoveEvent, MouseUpEvent, ObjectFit, Point, ScrollEvent, canvas, live_image,
+        transparent_black,
     },
     icons::icon,
     prelude::*,
@@ -15,8 +16,9 @@ use parallax::{
 };
 
 use crate::{
-    actions::{Act, Do},
+    actions::{Act, Do, steers_game},
     assets::Asset,
+    keys::Keys,
     life::{Happening, Life, Stuck},
     model::Model,
     panel::dock_panel,
@@ -35,6 +37,44 @@ const BUTTONS: [(MouseButton, Side); 3] = [
     (MouseButton::Right, Side::Right),
 ];
 
+/// Gives the keys back to the editor while the game plays: one that games don't use, as they do Escape.
+const WAY_OUT: &str = "shift-escape";
+
+/// What the view does with the hand, as the engine has it (crates/engine/src/pointer.rs).
+const CONTROLS: [(&str, &[(&str, &str)]); 2] = [
+    (
+        "While editing",
+        &[
+            ("Click", "Select"),
+            ("Drag a handle", "Move, turn or scale, by the tool in use"),
+            ("Drag", "Orbit"),
+            ("Shift and drag, or middle drag", "Pan"),
+            ("Right drag", "Look around"),
+            ("Right button and W A S D", "Fly; Q goes down, E up"),
+            ("Wheel", "Zoom towards the pointer"),
+            ("F", "Look at the selection"),
+        ],
+    ),
+    (
+        "While the game plays",
+        &[
+            ("Click in the view", "The game gets the keys"),
+            ("Shift+Esc", "The editor has them again"),
+            ("F5, F7, F10, F8", "Play, pause, step and stop, at any time"),
+        ],
+    ),
+];
+
+/// Who gets the keys while the view has the focus.
+#[derive(Clone, Copy, PartialEq)]
+enum Listener {
+    /// Its shortcuts. The engine hears the modifiers all the same, as they change what a drag does.
+    Editor,
+    /// The right button is held.
+    Flight,
+    Game,
+}
+
 pub struct Viewport {
     model: Entity<Model>,
     picture: LiveImage,
@@ -45,11 +85,13 @@ pub struct Viewport {
     /// The buttons that went down on the picture and are not up yet. While there is one, the engine hears the pointer
     /// wherever it is.
     held: Vec<Side>,
+    keys: Keys,
     /// Where the engine last heard the pointer, in the window.
     pointer: Point<Pixels>,
     focus: FocusHandle,
     /// Where the editor's actions are heard.
     home: FocusHandle,
+    _listening: Subscription,
 }
 
 dock_panel!(Viewport, "viewport", "Viewport");
@@ -61,22 +103,47 @@ impl Viewport {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&model, |_, _, cx| cx.notify()).detach();
-        // The other window gets the release.
+        cx.observe(&model, |view, _, cx| {
+            // The game may have stopped.
+            view.share_keys(cx);
+            cx.notify();
+        })
+        .detach();
+        // The other window gets the releases.
         cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
                 view.let_go(window, cx);
+                view.leave_keys(cx);
             }
         })
         .detach();
+        let focus = cx.focus_handle();
+        cx.on_focus(&focus, window, |view, window, cx| {
+            view.hold(window.modifiers(), cx);
+            cx.notify();
+        })
+        .detach();
+        cx.on_blur(&focus, window, |view, _, cx| {
+            view.leave_keys(cx);
+            cx.notify();
+        })
+        .detach();
+        // Before the editor's own bindings, which would take W for a tool.
+        let view = cx.weak_entity();
+        let listening = cx.intercept_keystrokes(move |event, window, cx| {
+            view.update(cx, |view, cx| view.key_down(&event.keystroke, window, cx))
+                .ok();
+        });
         Self {
             picture: model.read(cx).picture.clone(),
             model,
             bounds: Bounds::default(),
             asked: None,
             held: Vec::new(),
+            keys: Keys::default(),
+            _listening: listening,
             pointer: Point::default(),
-            focus: cx.focus_handle(),
+            focus,
             home,
         }
     }
@@ -139,12 +206,68 @@ impl Viewport {
             },
             cx,
         );
+        self.share_keys(cx);
     }
 
     /// Ends a drag whose release will not be heard.
     fn let_go(&mut self, window: &Window, cx: &mut Context<Self>) {
         for (button, _) in BUTTONS {
             self.pressed(button, false, self.pointer, window, cx);
+        }
+    }
+
+    fn listener(&self, cx: &App) -> Listener {
+        match self.model.read(cx).known.mode() {
+            Some(Mode::Playing) => Listener::Game,
+            Some(Mode::Edit) if self.held.contains(&Side::Right) => Listener::Flight,
+            _ => Listener::Editor,
+        }
+    }
+
+    fn key_down(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus.is_focused(window) {
+            return;
+        }
+        let listener = self.listener(cx);
+        if listener == Listener::Game && Keystroke::parse(WAY_OUT).is_ok_and(|out| out == *stroke) {
+            cx.stop_propagation();
+            return self.home.focus(window, cx);
+        }
+        if listener != Listener::Editor && !steers_game(&stroke.key) {
+            cx.stop_propagation();
+            let input = self.keys.press(stroke);
+            self.send_all(input, cx);
+        } else if self.keys.is_spent(stroke) {
+            cx.stop_propagation();
+        }
+    }
+
+    fn key_up(&mut self, stroke: &Keystroke, cx: &mut Context<Self>) {
+        let input = self.keys.release(stroke);
+        self.send_all(input, cx);
+    }
+
+    fn hold(&mut self, held: Modifiers, cx: &mut Context<Self>) {
+        let inputs = self.keys.hold(&held);
+        self.send_all(inputs, cx);
+    }
+
+    /// Lets go of the keys that have become the editor's.
+    fn share_keys(&mut self, cx: &mut Context<Self>) {
+        if self.listener(cx) == Listener::Editor {
+            let inputs = self.keys.give_back();
+            self.send_all(inputs, cx);
+        }
+    }
+
+    fn leave_keys(&mut self, cx: &mut Context<Self>) {
+        let inputs = self.keys.let_go();
+        self.send_all(inputs, cx);
+    }
+
+    fn send_all(&self, inputs: impl IntoIterator<Item = Input>, cx: &mut Context<Self>) {
+        for input in inputs {
+            self.send(input, cx);
         }
     }
 
@@ -183,7 +306,7 @@ impl Viewport {
         .size_full()
     }
 
-    fn toolbar(&self, cx: &App) -> impl IntoElement + use<> {
+    fn toolbar(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
         let model = self.model.read(cx);
         let rate = (model.frames_per_second).map_or("–".into(), |rate| format!("{rate:.0} fps"));
         let line = || div().w(px(1.)).h(px(16.)).mx_1().bg(hsla(0., 0., 1., 0.25));
@@ -230,6 +353,11 @@ impl Viewport {
                 .occlude()
         };
         let running = matches!(model.known.mode(), Some(Mode::Playing | Mode::Paused));
+        let whose_keys =
+            (self.listener(cx) == Listener::Game).then(|| match self.focus.is_focused(window) {
+                true => "The game has the keys. Shift+Esc gives them back",
+                false => "Click in the view to give the game the keys",
+            });
         let tools = glass()
             .gap_0p5()
             .children(TOOLBAR.iter().flat_map(|group| {
@@ -250,6 +378,7 @@ impl Viewport {
             .when(running, |this| {
                 this.child(glass().px_2p5().child("Changes made now are lost at Stop"))
             })
+            .children(whose_keys.map(|words| glass().px_2p5().child(words)))
             .when(model.working, |this| {
                 this.child(glass().px_2p5().child("Working…"))
             })
@@ -335,7 +464,7 @@ impl Viewport {
 }
 
 impl Render for Viewport {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("viewport")
             .size_full()
@@ -343,6 +472,12 @@ impl Render for Viewport {
             .overflow_hidden()
             .bg(rgb(0x101012))
             .track_focus(&self.focus)
+            .on_key_up(cx.listener(|view, event: &KeyUpEvent, _, cx| {
+                view.key_up(&event.keystroke, cx);
+            }))
+            .on_modifiers_changed(cx.listener(|view, event: &ModifiersChangedEvent, _, cx| {
+                view.hold(event.modifiers, cx);
+            }))
             .child(
                 live_image(&self.picture)
                     .absolute()
@@ -352,6 +487,8 @@ impl Render for Viewport {
             )
             .child(self.follow(cx))
             .on_any_mouse_down(cx.listener(|view, event: &MouseDownEvent, window, cx| {
+                // The press brings the focus, and with it a Shift held since before, but only after itself.
+                view.hold(event.modifiers, cx);
                 view.pressed(event.button, true, event.position, window, cx);
             }))
             .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, window, cx| {
@@ -370,7 +507,28 @@ impl Render for Viewport {
                 view.model
                     .update(cx, |model, cx| model.put_at(path, kind, at, cx));
             }))
-            .child(self.toolbar(cx))
+            .child(self.toolbar(window, cx))
             .children(self.unwell(cx))
     }
+}
+
+/// The table of `CONTROLS`, for a dialog.
+pub fn controls(cx: &App) -> impl IntoElement + use<> {
+    let quiet = cx.theme().colors.muted_foreground;
+    let groups = CONTROLS.map(|(when, rows)| {
+        let rows = rows.iter().map(|(hand, what)| {
+            div()
+                .flex()
+                .gap_4()
+                .child(div().w(px(210.)).flex_none().child(*hand))
+                .child(div().flex_1().text_color(quiet).child(*what))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(when))
+            .children(rows)
+    });
+    div().flex().flex_col().gap_4().text_sm().children(groups)
 }

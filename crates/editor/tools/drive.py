@@ -12,7 +12,7 @@ The list of projects and the trash are its own too, and go with it.
 
 The environment may name: ENGINE (the binary the editor starts; default the stand-in), OPEN (a project's directory or a
 scene file; the start screen without), DRIVE_SCREEN (WIDTHxHEIGHT), BUILD (the directory with the binaries).
-steps: key KEYS (such as ctrl-shift-z) | type TEXT | click X Y | double X Y | menu X Y (right click)
+steps: key KEYS (such as ctrl-shift-z) | hold KEYS (they stay down) | free KEYS | type TEXT | click X Y | double X Y | menu X Y (right click)
        move X Y | down | up | press BUTTON | release BUTTON (left, middle, right) | wheel N | drag X Y SECONDS
        wait SECONDS | shot NAME | kill (SIGKILL to the engine) | stall (SIGSTOP) | wake (SIGCONT)
        tell JSON (a command to the engine from outside, without waiting for the answer) | sh COMMAND
@@ -148,12 +148,14 @@ try:
             move(*(a + (b - a) * step / steps for a, b in zip(begin, end)))
             time.sleep(1 / 125)
 
+    def keys(names, down):
+        for name in names if down else names[::-1]:
+            pointer("NotifyKeyboardKeycode", "(ub)", CODES[name], down)
+            time.sleep(0.01)
+
     def press(names):
-        codes = [CODES[name] for name in names]
-        for down, order in ((True, codes), (False, codes[::-1])):
-            for code in order:
-                pointer("NotifyKeyboardKeycode", "(ub)", code, down)
-                time.sleep(0.01)
+        keys(names, True)
+        keys(names, False)
 
     def write(text):
         for letter in text:
@@ -171,7 +173,9 @@ try:
             button(which, False)
 
     STEPS = {
-        "key": (1, lambda keys: press(keys.split("-"))),
+        "key": (1, lambda names: press(names.split("-"))),
+        "hold": (1, lambda names: keys(names.split("-"), True)),
+        "free": (1, lambda names: keys(names.split("-"), False)),
         "type": (1, write),
         "click": (2, click),
         "double": (2, lambda x, y: click(x, y, times=2)),

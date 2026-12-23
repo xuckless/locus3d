@@ -154,20 +154,28 @@ pub fn read(world: &World, name: &str) -> Result<Reading, CommandError> {
     })
 }
 
+/// An action's value as commands and scripts give it.
+pub fn amount(world: &World, name: &str) -> Result<Amount, CommandError> {
+    let value = read(world, name)?.value;
+    Ok(match world.resource::<Map>().acting[name].0 {
+        ActionKind::Button | ActionKind::Axis => Amount::One(value.x),
+        ActionKind::Axis2 => Amount::Two(value.into()),
+    })
+}
+
+/// Of the project's actions.
+pub fn names(world: &World) -> impl Iterator<Item = &str> {
+    let map = world.resource::<Map>();
+    map.acting.keys().map(String::as_str)
+}
+
 /// The answer to the `Actions` command.
 pub fn list(world: &World) -> Result<Actions, CommandError> {
     let map = world.resource::<Map>();
     if let Some(trouble) = &map.trouble {
         return Err(CommandError::File(trouble.clone()));
     }
-    let value = |(name, (kind, _)): (&String, &(ActionKind, Entity))| {
-        let value = read(world, name)?.value;
-        let amount = match kind {
-            ActionKind::Button | ActionKind::Axis => Amount::One(value.x),
-            ActionKind::Axis2 => Amount::Two(value.into()),
-        };
-        Ok((name.clone(), amount))
-    };
+    let value = |name: &str| Ok((name.to_owned(), amount(world, name)?));
     let contexts = map.contexts.iter().cloned();
     Ok(Actions {
         contexts: contexts
@@ -177,9 +185,7 @@ pub fn list(world: &World) -> Result<Actions, CommandError> {
             })
             .collect(),
         rebound: map.rebound.clone(),
-        values: map
-            .acting
-            .iter()
+        values: names(world)
             .map(value)
             .collect::<Result<_, CommandError>>()?,
     })
@@ -298,7 +304,7 @@ impl Map {
 }
 
 /// Reads the files anew if they changed.
-fn refresh(world: &mut World) {
+pub fn refresh(world: &mut World) {
     let Project(project) = world.resource();
     let stamps = [FILE, OWN_FILE].map(|file| stamp(project, file));
     if world.resource::<Map>().stamps == Some(stamps) {

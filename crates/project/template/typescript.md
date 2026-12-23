@@ -2,8 +2,8 @@ A script is one `.ts` file that imports only from `"locus"`; `locus.d.ts` descri
 
 ```ts
 import {
-  add, cast, despawn, down, get, pointer, pressed, push, query, queryWithout, readTransforms, released, remove, set,
-  setVelocity, spawn, velocity, writeTransforms, type Id,
+  add, cast, despawn, down, emit, get, pointer, pressed, push, query, queryWithout, readTransforms, released, remove,
+  rumble, set, setVelocity, spawn, useContext, value, velocity, writeTransforms, type Id,
 } from "locus";
 
 // Lives until Stop, or until the file changes.
@@ -29,17 +29,25 @@ export function tick(mine: Id[], dt: number): void {
     if (below) console.log("on", get(below.entity, "Name"), below.point, below.normal, below.distance);
   }
 
-  if (down("KeyW")) console.log("held"); // named by place on the keyboard; also "MouseLeft"
-  if (pressed("KeyW")) console.log("went down since the last tick");
-  if (released("KeyW")) console.log("was let go since the last tick");
-  const [right, downwards] = pointer(); // pixels since the last tick
+  const [right, forward] = value("move"); // of an action of input.json; one number if it has one axis
+  if (down("jump")) console.log("held"); // also a key by its place, "KeyW", or "MouseLeft"
+  if (pressed("jump")) rumble(1, 0.5, 0.2); // went down since the last tick; strong and weak motor, seconds
+  if (released("jump")) useContext("walking", true); // turns a context of input.json on or off
+  const moved = pointer(); // pixels right and down since the last tick
 
   const lights = query("DirectionalLight", "Transform"); // ids of those that have all of these
   const scenery = queryWithout(["Shape"], ["Script"]); // that have the first, not the second
-  console.log(ticks, right, downwards, lights, scenery);
+  console.log(ticks, right, forward, moved, lights, scenery);
 
   const numbers = readTransforms(mine); // fast for thousands: 10 numbers each, translation, rotation, scale
   writeTransforms(mine, numbers);
+
+  for (const id of mine) emit(id, "ticked", { ticks }); // calls what its Connections say; the data is any JSON
+}
+
+// For a signal: the entity that hears it, the data, and the one that emitted it.
+export function heard(self: Id, data: unknown, from: Id): void {
+  console.log(self, data, from);
 }
 ```
 

@@ -6,15 +6,16 @@ use std::io;
 use std::path::Path;
 
 use bevy::prelude::World;
+use locus_protocol::Amount;
 use serde_json::Value;
 
-use crate::{execute, input};
+use crate::{action, execute, input};
 
 const TSCONFIG: &str = include_str!("tsconfig.json");
 
 /// Writes the typings into a project, and a `tsconfig.json` if it has none.
-pub fn write(world: &World, project: &Path) -> io::Result<()> {
-    std::fs::write(project.join("locus.d.ts"), text(world))?;
+pub fn write(world: &mut World, project: &Path) -> io::Result<()> {
+    std::fs::write(project.join("locus.d.ts"), text(world)?)?;
     let config = project.join("tsconfig.json");
     match config.exists() {
         true => Ok(()),
@@ -22,7 +23,10 @@ pub fn write(world: &World, project: &Path) -> io::Result<()> {
     }
 }
 
-fn text(world: &World) -> String {
+fn text(world: &mut World) -> io::Result<String> {
+    // Without a frame nobody has read input.json yet.
+    action::refresh(world);
+    let actions = action::list(world).map_err(io::Error::other)?;
     let mut named = BTreeMap::new();
     let mut components = String::new();
     for of in execute::types(world) {
@@ -40,7 +44,23 @@ fn text(world: &World) -> String {
         "\n  export type Key =\n    | {};\n}}\n",
         keys.join("\n    | ")
     );
-    text
+    text += "\ndeclare module \"locus\" {\n  /** What the project's input.json has. */\n  export interface Actions {\n";
+    for (name, amount) in &actions.values {
+        let form = match amount {
+            Amount::One(_) => "number",
+            Amount::Two(_) => "[number, number]",
+        };
+        text += &format!("    {name:?}: {form};\n");
+    }
+    let contexts: Vec<String> = (actions.contexts.iter())
+        .map(|context| format!("{:?}", context.name))
+        .collect();
+    let contexts = match contexts.is_empty() {
+        true => "never".into(),
+        false => contexts.join(" | "),
+    };
+    text += &format!("  }}\n  export type Context = {contexts};\n}}\n");
+    Ok(text)
 }
 
 /// A schema as a TypeScript type. One with a title becomes a type of that name, kept in `named`.

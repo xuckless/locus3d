@@ -1,5 +1,5 @@
 //! The editor: a Parallax app around an engine process. It reaches the engine only through commands
-//! (`locus_protocol`) and the view (`locus_view`: pixels and the pointer).
+//! (`locus_protocol`) and the view (`locus_view`: pixels, the pointer and the keys).
 
 mod actions;
 mod assets;
@@ -8,6 +8,7 @@ mod editor;
 mod engine;
 mod files;
 mod inspector;
+mod keys;
 mod known;
 mod life;
 mod model;

@@ -6,7 +6,7 @@ delete globalThis.__host;
 
 const json = (value) => {
   const text = JSON.stringify(value);
-  if (text === undefined) throw new TypeError(`${String(value)} is no component value`);
+  if (text === undefined) throw new TypeError(`${String(value)} can't be written as JSON`);
   return text;
 };
 
@@ -28,6 +28,14 @@ export const down = (key) => host.is(key, "down");
 export const pressed = (key) => host.is(key, "pressed");
 export const released = (key) => host.is(key, "released");
 export const pointer = () => host.pointer();
+export const value = (action) => {
+  const amount = host.value(action);
+  return amount.length === 1 ? amount[0] : [...amount];
+};
+export const useContext = (name, active) => host.use_context(name, active);
+export const rumble = (strong, weak, seconds) => host.rumble(strong, weak, seconds);
+
+export const emit = (entity, signal, data = null) => host.emit(entity, signal, json(data));
 
 export const velocity = (entity) => host.get_velocity(entity);
 export const setVelocity = (entity, given) => host.set_velocity(entity, { ...host.get_velocity(entity), ...given });

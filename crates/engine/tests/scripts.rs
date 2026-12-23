@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -10,16 +11,24 @@ use std::time::Duration;
 
 use common::{Engine, command};
 use locus_engine::execute::Inbox;
+use locus_engine::instance::inner_id;
 use locus_engine::script::{Project, typings};
 use locus_engine::server::Server;
 use locus_protocol::{
     Client, CommandError, Entity, Event, Id, Level, Mode, Reply, Script, ScriptState,
 };
 use serde_json::{Value, json};
-use tempfile::TempDir;
+use tempfile::{NamedTempFile, TempDir};
 
 /// Only so that a test that would hang fails instead.
 const PATIENCE: Duration = Duration::from_secs(300);
+
+const INPUT: &str = r#"{"contexts": [
+    {"name": "walking", "actions": [
+        {"name": "move", "kind": "axis2"}, {"name": "lean", "kind": "axis"}, {"name": "jump", "kind": "button"}]},
+    {"name": "menu", "active": false, "actions": [
+        {"name": "confirm", "kind": "button", "bindings": [{"input": "KeyW"}]}]}
+]}"#;
 
 struct Game {
     engine: Engine,
@@ -36,6 +45,10 @@ impl Game {
         // its own names.
         let project = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("project");
         fs::create_dir_all(project.join("scripts")).unwrap();
+        // Whole at once, as the other tests read it too.
+        let mut input = NamedTempFile::new_in(&project).unwrap();
+        input.write_all(INPUT.as_bytes()).unwrap();
+        input.persist(project.join("input.json")).unwrap();
         let engine = Engine::with(|app| {
             app.insert_resource(Project(project.clone()));
             let inbox = app.world().resource::<Inbox>().clone();
@@ -171,6 +184,12 @@ export function tick(mine: Id[], dt: number): void {
     say(locus.cast([0, 20, 0], [0, -5, 0]));
     say(locus.cast([0, 20, 0], [0, -5, 0], { ignore: [1] }));
     say(locus.cast([0, 20, 0], [0, -5, 0], { reach: 3 }));
+    say(locus.value("move" as never), locus.value("lean" as never), locus.value("jump" as never), locus.pressed("jump" as "KeyW"), locus.down("confirm" as "KeyW"));
+    locus.useContext("menu" as never, true);
+    locus.rumble(1, 0.5, 0.2);
+    locus.emit(2, "rang", { loud: true });
+    locus.emit(2, "rang", "again");
+    locus.emit(2, "unheard");
     refused(() => locus.query("Shap" as "Shape"));
     refused(() => locus.get(99, "Shape"));
     refused(() => locus.set(2, "Shape", {}));
@@ -187,12 +206,20 @@ export function tick(mine: Id[], dt: number): void {
     refused(() => locus.setVelocity(0, {}));
     refused(() => locus.push(0, [1, 0, 0]));
     refused(() => locus.cast([0, 0, 0], [0, 0, 0]));
+    refused(() => locus.value("jmp" as never));
+    refused(() => locus.useContext("driving" as never, true));
+    refused(() => locus.emit(99, "rang"));
     console.error("one");
   } else if (ticks === 2) {
     say(locus.down("KeyW"), locus.pressed("KeyW"), locus.released("KeyW"), locus.down("MouseLeft"), locus.down("KeyS"), locus.pointer());
+    say(locus.pressed("jump" as "KeyW"), locus.down("jump" as "KeyW"), locus.down("confirm" as "KeyW"));
   } else if (ticks === 3) {
     say(locus.down("KeyW"), locus.pressed("KeyW"), locus.released("KeyW"), locus.down("MouseLeft"), locus.down("KeyS"), locus.pointer());
+    say(locus.released("jump" as "KeyW"), locus.value("move" as never));
   }
+}
+export function heard(self: Id, data: unknown, from: Id): void {
+  say("heard", self, data, from);
 }
 "#,
     ),
@@ -233,6 +260,8 @@ fn tick(mine: &[Id], dt: f32) {
     let keys = || say!(down("KeyW").unwrap(), pressed("KeyW").unwrap(), released("KeyW").unwrap(),
         down("MouseLeft").unwrap(), down("KeyS").unwrap(), pointer().unwrap());
     if ticks == 2 || ticks == 3 { keys(); }
+    if ticks == 2 { say!(pressed("jump").unwrap(), down("jump").unwrap(), down("confirm").unwrap()); }
+    if ticks == 3 { say!(released("jump").unwrap(), value("move").unwrap()); }
     if ticks != 1 { return; }
     say!(mine, (dt * 1e6).round() as u32);
     say!(query(&[], &[]).unwrap(), query(&["Shape"], &[]).unwrap(), query(&["Shape"], &["RigidBody", "Script"]).unwrap());
@@ -263,6 +292,12 @@ fn tick(mine: &[Id], dt: f32) {
     say!(seen(cast(above, below, FAR, &[])));
     say!(seen(cast(above, below, FAR, &[1])));
     say!(seen(cast(above, below, 3.0, &[])));
+    say!(value("move").unwrap(), value("lean").unwrap().0, value("jump").unwrap().0, pressed("jump").unwrap(), down("confirm").unwrap());
+    use_context("menu", true).unwrap();
+    rumble(1.0, 0.5, 0.2).unwrap();
+    emit(2, "rang", json!({"loud": true})).unwrap();
+    emit(2, "rang", "again").unwrap();
+    emit(2, "unheard", ()).unwrap();
     refused(query(&["Shap"], &[]));
     refused(get::<Value>(99, "Shape"));
     refused(set(2, "Shape", json!({})));
@@ -279,9 +314,15 @@ fn tick(mine: &[Id], dt: f32) {
     refused(set_velocity(0, Velocity { linear: (0.0, 0.0, 0.0), angular: (0.0, 0.0, 0.0) }));
     refused(push(0, (1.0, 0.0, 0.0)));
     refused(cast((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), FAR, &[]));
+    refused(value("jmp"));
+    refused(use_context("driving", true));
+    refused(emit(99, "rang", ()));
     error!("one");
 }
-locus_script::script!(tick);
+fn heard(this: Id, data: Value, from: Id) {
+    say!("heard", this, data, from);
+}
+locus_script::script!(tick, heard);
 "#,
     ),
 ];
@@ -295,13 +336,13 @@ fn both_languages_have_every_function() {
         game.engine.spawn(json!({"Shape": {"Plane": {"size": [50, 50]}}, "RigidBody": "Static", "Solid": "AsSeen"}));
         game.engine.spawn(json!({"Shape": {}, "RigidBody": "Dynamic", "Solid": "AsSeen", "Transform": {"translation": [0, 10, 0]}}));
         game.engine
-            .spawn(json!({"Name": "Me", "Script": {"file": file}}));
+            .spawn(json!({"Name": "Me", "Script": {"file": file}, "Connections": [{"signal": "rang", "target": 2, "function": "heard"}]}));
         game.call(json!({"do": "pause"}));
-        game.call(json!({"do": "hold", "keys": ["KeyW"], "buttons": ["left"], "pointer": [3, -2]}));
+        game.call(json!({"do": "hold", "keys": ["KeyW"], "buttons": ["left"], "pointer": [3, -2], "actions": {"move": [0, 1], "lean": -0.5, "jump": 1}}));
         game.step(2);
         game.call(json!({"do": "hold", "keys": ["KeyS"]}));
         game.step(1);
-        let said = game.said(35);
+        let said = game.said(43);
         assert!(said.iter().all(|(_, from, _)| from == file));
         all.push(
             said.into_iter()
@@ -328,6 +369,7 @@ fn both_languages_have_every_function() {
         r#"Info {"distance":9.5,"entity":1,"normal":[0,1,0],"point":[0,10.5,0]}"#,
         r#"Info {"distance":20,"entity":0,"normal":[0,1,0],"point":[0,0,0]}"#,
         "Info undefined",
+        "Info [0,1] -0.5 1 true false",
         r#"Warn there is no component type "Shap" that can be edited; close to it: ["Shape", "Script"]"#,
         "Warn there is no entity 99",
         "Warn the entity has no Shape",
@@ -344,18 +386,33 @@ fn both_languages_have_every_function() {
         "Warn a Transform is 10 numbers; these entities take 10, not 3",
         "Warn the Transform of entity 2: a rotation can't be zero",
         &format!(
-            r#"Warn {bad} there is no key "KeyWW"; close to it: ["KeyW", "KeyA", "KeyB"]; keys are named by place, such as "KeyW" or "Space""#
+            r#"Warn {bad} there is no key "KeyWW"; close to it: ["KeyW", "KeyA", "KeyB"]; keys are named by place, such as "KeyW" or "Space"; the project's actions are ["confirm", "jump", "lean", "move"]"#
         ),
         "Warn entity 2 has no RigidBody; only bodies have a velocity",
         "Warn entity 0 has a Static RigidBody; a velocity takes a Dynamic or Kinematic one",
         "Warn entity 0 has a Static RigidBody; a push takes a Dynamic one",
         "Warn the direction can't be zero; [0, -1, 0] is down",
+        &format!(
+            r#"Warn {bad} there is no action "jmp"; close to it: ["jump"]; the project's are in input.json"#
+        ),
+        &format!(
+            r#"Warn {bad} there is no context "driving"; close to it: ["walking"]; the project's are in input.json"#
+        ),
+        "Warn there is no entity 99",
         "Error one",
+        r#"Info heard 2 {"loud":true} 2"#,
+        "Info heard 2 again 2",
         "Info true false false true false [3,-2]",
+        "Info false true true",
         "Info false false true false true [0,0]",
+        "Info true [0,0]",
     ];
-    assert_eq!(all[0], expected);
-    assert_eq!(all[1], expected);
+    for said in all {
+        assert_eq!(said.len(), expected.len());
+        for (line, expected) in said.iter().zip(expected) {
+            assert_eq!(line, expected);
+        }
+    }
 }
 
 #[test]
@@ -690,11 +747,292 @@ fn others_are_answered_while_a_step_waits_for_a_build() {
 #[test]
 fn the_typings_in_the_example_are_up_to_date() {
     let dir = tempfile::tempdir().unwrap();
-    let engine = Engine::with(|_| {});
-    typings::write(engine.0.world(), dir.path()).unwrap();
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/runner");
+    let mut engine = Engine::with(|app| {
+        app.insert_resource(Project(example.clone()));
+    });
+    typings::write(engine.0.world_mut(), dir.path()).unwrap();
     for file in ["locus.d.ts", "tsconfig.json"] {
         let [made, kept] = [dir.path(), &example].map(|dir| fs::read_to_string(dir.join(file)));
         assert_eq!(made.unwrap(), kept.unwrap(), "{file}");
     }
+}
+
+/// Says what it hears, and passes some of it on.
+const EAR: &str = r#"import { emit, spawn, type Id } from "locus";
+export function tick(mine: Id[]): void {}
+export function hear(self: Id, data: unknown, from: Id): void {
+  console.log("hear", self, data ?? "nothing", from);
+}
+export function pass(self: Id, data: unknown, from: Id): void {
+  console.log("pass", self, data ?? "nothing", from);
+  emit(self, "passed", data);
+}
+export function make(self: Id): void {
+  const made = spawn({
+    Script: { file: "scripts/ear_made.ts" },
+    Connections: [{ signal: "born", target: 0, function: "hear" }],
+  });
+  emit(made, "born", "it");
+  emit(self, "made", made);
+}
+export function fail(): void {
+  throw new Error("boom");
+}
+"#;
+
+fn connections(rows: &[(&str, u64, &str)]) -> Value {
+    let row = |(signal, target, function): &(&str, u64, &str)| json!({"signal": signal, "target": target, "function": function});
+    rows.iter().map(row).collect()
+}
+
+impl Game {
+    /// The text alone of what is said.
+    fn heard(&mut self, count: usize) -> Vec<String> {
+        let said = self.said(count).into_iter();
+        said.map(|(_, _, text)| text).collect()
+    }
+
+    fn emit(&mut self, id: u64, signal: &str, data: Value) {
+        self.call(json!({"do": "emit", "id": id, "signal": signal, "data": data}));
+    }
+
+    /// An entity that hears, and who hears it.
+    fn ear(&mut self, rows: &[(&str, u64, &str)]) -> Id {
+        self.write("scripts/ear.ts", EAR);
+        (self.engine)
+            .spawn(json!({"Script": {"file": "scripts/ear.ts"}, "Connections": connections(rows)}))
+    }
+
+    fn errors(&mut self) -> Vec<Option<String>> {
+        let Reply::Connections(all) = self.call(json!({"do": "connections"})) else {
+            panic!("connections answers with connections");
+        };
+        all.into_iter().map(|connection| connection.error).collect()
+    }
+}
+
+#[test]
+fn signals_are_delivered_in_order_within_the_tick() {
+    let mut game = Game::new();
+    game.write("scripts/ear_made.ts", EAR);
+    game.ear(&[
+        ("rang", 1, "pass"),
+        ("rang", 0, "hear"),
+        ("other", 0, "hear"),
+        ("rang", 1, "make"),
+    ]);
+    game.ear(&[("passed", 0, "hear"), ("made", 0, "hear")]);
+    let refused = json!({"do": "emit", "id": 0, "signal": "rang"});
+    assert_eq!(
+        game.engine.refused(refused),
+        CommandError::WrongMode(Mode::Edit)
+    );
+    for made in [2, 3] {
+        game.call(json!({"do": "pause"}));
+        game.emit(0, "rang", json!({"loud": [1]}));
+        game.emit(1, "passed", json!(null));
+        game.step(1);
+        let expected = [
+            r#"pass 1 {"loud":[1]} 0"#.to_owned(),
+            r#"hear 0 {"loud":[1]} 0"#.into(),
+            "hear 0 nothing 1".into(),
+            r#"hear 0 {"loud":[1]} 1"#.into(),
+            // Made with a connection of its own.
+            format!("hear 0 it {made}"),
+            format!("hear 0 {made} 1"),
+        ];
+        assert_eq!(game.heard(6), expected);
+        assert_eq!(game.engine.status().tick, 1);
+        // What was still in line is gone with the game.
+        game.emit(0, "other", json!(1));
+        game.call(json!({"do": "stop"}));
+    }
+    game.call(json!({"do": "pause"}));
+    game.step(1);
+    game.emit(0, "other", json!("last"));
+    game.step(1);
+    assert_eq!(game.heard(1), ["hear 0 last 0"]);
+}
+
+#[test]
+fn the_engine_tells_of_touching_and_removing() {
+    let mut game = Game::new();
+    game.ear(&[]);
+    let body = |kind: &str, height: f64, name: &str| {
+        json!({
+            "Name": name, "Shape": {}, "Solid": "AsSeen", "RigidBody": kind,
+            "Transform": {"translation": [0, height, 0]},
+            "Connections": connections(&[("touched", 0, "hear"), ("parted", 0, "hear"), ("removed", 0, "hear")]),
+        })
+    };
+    game.engine.spawn(body("Static", 0.0, "Floor"));
+    game.engine.spawn(body("Dynamic", 1.2, "Box"));
+    game.call(json!({"do": "pause"}));
+    game.step(120);
+    assert_eq!(
+        game.heard(2),
+        ["hear 0 2 1", "hear 0 1 2"],
+        "once, though it rests there"
+    );
+    let up = json!({"do": "set", "id": 2, "component": "Transform", "path": "translation.y", "value": 9});
+    game.call(up);
+    game.step(2);
+    assert_eq!(game.heard(2), ["hear 0 2 1", "hear 0 1 2"], "parted");
+    game.step(180);
+    assert_eq!(game.heard(2), ["hear 0 2 1", "hear 0 1 2"], "touched again");
+    game.call(json!({"do": "despawn", "id": 2}));
+    game.step(1);
+    let heard = game.heard(2);
+    assert!(
+        heard[0].starts_with("hear 0 {") && heard[0].contains(r#""Name":"Box""#),
+        "{heard:?}"
+    );
+    assert_eq!(heard[1], "hear 0 2 1", "it parted from the floor by going");
+    // Stop removes what the game has, and tells nobody.
+    game.call(json!({"do": "stop"}));
+    game.call(json!({"do": "despawn", "id": 2}));
+    game.call(json!({"do": "pause"}));
+    game.emit(1, "touched", json!("end"));
+    game.step(1);
+    assert_eq!(game.heard(1), ["hear 0 end 1"]);
+}
+
+#[test]
+fn a_signal_that_goes_wrong_is_reported_and_the_game_goes_on() {
+    let mut game = Game::new();
+    game.write("scripts/mute.ts", "export const tick = 1;");
+    game.ear(&[
+        ("a", 0, "hear"),
+        ("a", 99, "hear"),
+        ("a", 1, "hear"),
+        ("a", 0, "her"),
+        ("a", 0, "tick"),
+        ("a", 2, "hear"),
+        ("a", 0, "hear"),
+    ]);
+    game.engine.spawn(json!({"Name": "No script"}));
+    game.engine
+        .spawn(json!({"Script": {"file": "scripts/mute.ts"}}));
+    let has = r#"["fail", "hear", "make", "pass"]"#;
+    let of = |name: &str| {
+        Some(format!(
+            "scripts/ear.ts exports no function {name:?} for signals; it has {has}"
+        ))
+    };
+    let expected = [
+        None,
+        Some("there is no entity 99".to_owned()),
+        Some("entity 1 has no Script".into()),
+        of("her"),
+        of("tick"),
+        Some("scripts/mute.ts does not run; `scripts` says why".into()),
+        None,
+    ];
+    assert_eq!(game.errors(), expected, "in Edit");
+    game.call(json!({"do": "pause"}));
+    for _ in 0..3 {
+        game.emit(0, "a", json!(1));
+        game.step(1);
+    }
+    assert_eq!(game.errors(), expected);
+    let told = |game: &mut Game, count: usize| {
+        let mut told = Vec::new();
+        while told.len() < count {
+            game.engine.0.update();
+            if let Event::Log(log) = game.news.recv_timeout(PATIENCE).unwrap()
+                && log.from == "signals"
+            {
+                assert_eq!(log.level, Level::Error);
+                told.push(log.text);
+            }
+        }
+        told
+    };
+    let wrong: Vec<String> = told(&mut game, 5);
+    for (text, error) in wrong.iter().zip(expected.iter().flatten()) {
+        assert!(text.ends_with(error.as_str()), "{text}: {error}");
+    }
+    assert!(
+        wrong[0].starts_with(r#""a" of entity 0 calls hear of entity 99: "#),
+        "{wrong:?}"
+    );
+
+    // A loop ends, and says who is in it.
+    game.call(json!({"do": "stop"}));
+    game.call(json!({"do": "insert", "id": 0, "components": {"Connections": connections(&[("go", 3, "pass"), ("last", 0, "hear")])}}));
+    game.ear(&[("passed", 4, "pass")]);
+    game.ear(&[("passed", 3, "pass")]);
+    game.call(json!({"do": "pause"}));
+    game.emit(0, "go", json!(1));
+    game.step(2);
+    let text = told(&mut game, 1).remove(0);
+    let one = r#""passed" of entity 3 calls pass of entity 4"#;
+    let two = r#""passed" of entity 4 calls pass of entity 3"#;
+    let ends = [
+        format!("{one}, then {two}, then {one}"),
+        format!("{two}, then {one}, then {two}"),
+    ];
+    assert!(
+        ends.iter().any(|end| text.ends_with(&format!(": {end}"))),
+        "{text}"
+    );
+    game.emit(0, "last", json!("on"));
+    game.step(1);
+    while game.heard(1) != ["hear 0 on 0"] {}
+
+    // A function that throws stops its script, as a tick does.
+    game.call(json!({"do": "stop"}));
+    game.call(json!({"do": "insert", "id": 0, "components": {"Connections": connections(&[("a", 0, "fail"), ("a", 0, "hear")])}}));
+    game.call(json!({"do": "pause"}));
+    game.emit(0, "a", json!(1));
+    game.step(2);
+    let script = game.scripts().remove(0);
+    let error = script.error.unwrap();
+    assert_eq!((script.state, error.line), (ScriptState::Failed, Some(19)));
+    assert!(error.text.contains("boom"));
+}
+
+/// A bell in a file of its own hears itself; the scene around hears it and calls into it.
+#[test]
+fn signals_go_into_instances_and_out_of_them() {
+    let mut game = Game::new();
+    let scenes = game.project.join("scenes");
+    fs::create_dir_all(&scenes).unwrap();
+    let path = |name: &str| scenes.join(name).to_str().unwrap().to_owned();
+    game.ear(&[]);
+    game.ear(&[("rang", 0, "pass"), ("rang", 1, "hear")]);
+    game.call(json!({"do": "save", "path": path("bell.bsn")}));
+    // A tower of one bell, so that there are two files to go through.
+    game.call(json!({"do": "new_scene"}));
+    let bell = game.engine.spawn(json!({"Instance": "scenes/bell.bsn"}));
+    let tower_offset = bell.0;
+    game.call(json!({"do": "save", "path": path("tower.bsn")}));
+    game.call(json!({"do": "new_scene"}));
+    let tower = game.engine.spawn(json!({"Instance": "scenes/tower.bsn"}));
+    let inner = |id: u64| inner_id(tower, inner_id(Id(tower_offset), Id(id)));
+    let (low, high) = (inner(0), inner(1));
+    let me = game.ear(&[("rang", high.0, "hear")]);
+    // The file's own connections, and one more that this scene adds.
+    let to_me = connections(&[("rang", low.0, "pass"), ("rang", me.0, "hear")]);
+    let shown = game.engine.get(high).components["Connections"].clone();
+    assert_eq!(
+        shown,
+        connections(&[("rang", low.0, "pass"), ("rang", high.0, "hear")])
+    );
+    game.call(json!({"do": "insert", "id": high, "components": {"Connections": to_me}}));
+    assert_eq!(game.errors(), [None, None, None]);
+    game.call(json!({"do": "save", "path": path("world.bsn")}));
+    game.call(json!({"do": "open", "path": path("world.bsn")}));
+    game.call(json!({"do": "pause"}));
+    game.emit(high.0, "rang", json!(1));
+    game.emit(me.0, "rang", json!(2));
+    game.step(1);
+    let (low, high, me) = (low.0, high.0, me.0);
+    let expected = [
+        format!("pass {low} 1 {high}"),
+        format!("hear {me} 1 {high}"),
+        format!("hear {high} 2 {me}"),
+    ];
+    assert_eq!(game.heard(3), expected);
 }

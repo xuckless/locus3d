@@ -660,6 +660,71 @@ impl Inspector {
                 }
                 rows
             }
+            Kind::List(item) => {
+                let items = value.as_array().cloned().unwrap_or_default();
+                // A list of another length is another value, so the button brings the whole of it.
+                let button = |id: String, image, label, new: Vec<Value>| {
+                    let at = place.clone();
+                    Button::new(SharedString::from(id))
+                        .icon(
+                            icon(image)
+                                .size(px(13.))
+                                .color(cx.theme().colors.muted_foreground),
+                        )
+                        .accessibility_label(label)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ControlSize::Small)
+                        // No higher than the row.
+                        .my(px(-4.))
+                        .on_click(cx.listener(move |inspector, _, _, cx| {
+                            inspector.edit(&at, new.clone().into(), cx);
+                        }))
+                        .into_any_element()
+                };
+                let mut longer = items.clone();
+                longer.push(schema::blank(item));
+                let count = match items.len() {
+                    0 => "None".into(),
+                    1 => "1 item".into(),
+                    count => format!("{count} items"),
+                };
+                let mut rows = one(across(
+                    [
+                        div().flex_1().child(count).into_any_element(),
+                        button(
+                            format!("{}-add", place.name()),
+                            "plus",
+                            format!("Add to {name}"),
+                            longer,
+                        ),
+                    ]
+                    .into_iter(),
+                ));
+                for (index, value) in items.iter().enumerate() {
+                    let at = place.inside(&index.to_string());
+                    let title = (index + 1).to_string();
+                    let mut shorter = items.clone();
+                    shorter.remove(index);
+                    let remove = button(
+                        format!("{}-remove", at.name()),
+                        "x",
+                        format!("Remove {title} of {name}"),
+                        shorter,
+                    );
+                    let mut inside = self
+                        .rows(&title, item, &at, value, depth + 1, cx)
+                        .into_iter();
+                    // Beside its number, or the one box it has.
+                    let first = div()
+                        .flex_1()
+                        .min_w_0()
+                        .children(inside.next())
+                        .into_any_element();
+                    rows.push(across([first, remove].into_iter()));
+                    rows.extend(inside);
+                }
+                rows
+            }
             Kind::Optional(inner) => {
                 let (inspector, at, on) = (cx.entity(), place.clone(), !value.is_null());
                 let new = if on {
@@ -954,6 +1019,7 @@ fn row(name: &str, depth: usize, editor: AnyElement, cx: &App) -> AnyElement {
 fn across(boxes: impl Iterator<Item = AnyElement>) -> AnyElement {
     div()
         .flex()
+        .items_center()
         .flex_1()
         .min_w_0()
         .gap_1()
@@ -1045,6 +1111,8 @@ impl Render for Inspector {
             .flex()
             .flex_col()
             .gap_px()
+            // The scrollbar lies over the content.
+            .pr_3()
             .children(components.collect::<Vec<_>>());
         let (moving, releasing) = (cx.entity(), cx.entity());
         // A number's drag goes on wherever the pointer is, so the window's own listeners follow it.

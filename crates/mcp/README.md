@@ -23,7 +23,7 @@ A command that gets no answer in 120 s fails as a hung engine; `step` gets 100 m
 ## The `locus` command line
 
     locus new <directory>                # a project with a scene, a script, a playtest and an AGENTS.md; --rust for a Rust script
-    locus types                          # in a project, after an engine update: write its locus.d.ts again
+    locus types                          # in a project, after an engine update or a change of input.json: write its locus.d.ts again
     locus tools                          # the commands, their arguments (? is optional) and what they do
     locus tools hold                     # one of them, with the JSON schema of its arguments
     locus start [scene]                  # a headless engine that stays until quit; prints its socket

@@ -7,7 +7,7 @@ use bevy::picking::mesh_picking::ray_cast::{
 };
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use locus_protocol::{CommandError, Hit, Id, Seen, Viewpoint};
+use locus_protocol::{CommandError, Hit, Id, Picked, Seen, Viewpoint};
 
 use crate::cameras;
 use crate::ids::{Ids, SceneId, owner};
@@ -217,8 +217,9 @@ fn name(world: &World, id: Id) -> Option<String> {
     world.get::<Name>(entity).map(ToString::to_string)
 }
 
-/// The entity at a point of the view the person or agent has: the editor's own while editing in it, else the scene's.
-pub fn pick(world: &mut World, point: Vec2) -> Result<Option<Id>, CommandError> {
+/// The line of sight through a point of the view the person or agent has: the editor's own while editing in it, else the
+/// scene's.
+pub fn view_ray(world: &mut World, point: Vec2) -> Result<Option<Ray3d>, CommandError> {
     let sight = match cameras::eye_in_use(world) {
         Some(eye) => {
             let (pose, projection) = world
@@ -230,10 +231,30 @@ pub fn pick(world: &mut World, point: Vec2) -> Result<Option<Id>, CommandError> 
         }
         None => Sight::new(world, None)?,
     };
-    Ok(sight
-        .ray(point)
-        .and_then(|ray| first_hit(world, ray))
-        .map(|(id, _)| id))
+    Ok(sight.ray(point))
+}
+
+/// What is at a point of the view: an entity or the ground.
+pub fn pick(world: &mut World, point: Vec2) -> Result<Option<Picked>, CommandError> {
+    let Some(ray) = view_ray(world, point)? else {
+        return Ok(None);
+    };
+    if let Some((id, hit)) = first_hit(world, ray) {
+        return Ok(Some(Picked {
+            id: Some(id),
+            point: hit.point.into(),
+            normal: hit.normal.into(),
+        }));
+    }
+    /// Just below the horizon the ground is seen farther away than anyone means.
+    const FARTHEST: f32 = 1000.0;
+    let ground = ray.intersect_plane(Vec3::ZERO, InfinitePlane3d::new(Vec3::Y));
+    let ground = ground.filter(|distance| *distance <= FARTHEST);
+    Ok(ground.map(|distance| Picked {
+        id: None,
+        point: ray.get_point(distance).with_y(0.0).into(),
+        normal: Vec3::Y.into(),
+    }))
 }
 
 pub fn cast(world: &mut World, from: Vec3, direction: Vec3) -> Result<Option<Hit>, CommandError> {
@@ -250,7 +271,7 @@ pub fn cast(world: &mut World, from: Vec3, direction: Vec3) -> Result<Option<Hit
 }
 
 /// Of the scene's visible entities, each with the parts that make it up.
-fn first_hit(world: &mut World, ray: Ray3d) -> Option<(Id, RayMeshHit)> {
+pub fn first_hit(world: &mut World, ray: Ray3d) -> Option<(Id, RayMeshHit)> {
     let mut state =
         SystemState::<(MeshRayCast, Query<(Option<&ChildOf>, Has<SceneId>)>)>::new(world);
     let (entity, hit) = {

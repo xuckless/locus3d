@@ -16,7 +16,7 @@ use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
 use crate::shape::Loading;
-use crate::{TICK_HZ, action, gizmo, input, pointer, script};
+use crate::{TICK_HZ, action, gizmo, input, pointer, script, signal};
 
 pub type Answer = Result<Reply, CommandError>;
 /// Where an answer goes.
@@ -168,7 +168,7 @@ fn waits(world: &mut World, command: &Command) -> bool {
         Command::Step { .. } => {
             world.resource::<Game>().mode() == Mode::Paused && !script::built(world)
         }
-        Command::Scripts {} => !script::checked(world),
+        Command::Scripts {} | Command::Connections {} => !script::checked(world),
         _ => false,
     }
 }
@@ -251,6 +251,9 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         Command::Status {} => Ok(Reply::Status(status(world))),
         Command::Types {} => Ok(Reply::Types(types(world))),
         Command::Scripts {} => Ok(Reply::Scripts(script::list(world))),
+        Command::Connections {} => Ok(Reply::Connections(script::connections(world))),
+        Command::Emit { .. } if mode == Mode::Edit => Err(CommandError::WrongMode(mode)),
+        Command::Emit { id, signal, data } => done(signal::emit(world, id, &signal, |_| data)),
         Command::Query {
             with,
             without,
@@ -317,6 +320,8 @@ fn only_looks(command: &Command) -> bool {
         Command::Status {}
             | Command::Types {}
             | Command::Scripts {}
+            | Command::Connections {}
+            | Command::Emit { .. }
             | Command::Actions {}
             | Command::UseContext { .. }
             | Command::Rebind { .. }

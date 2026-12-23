@@ -38,14 +38,20 @@ imports! {
         write_transforms(entities, values)
     }
     input {
-        is(key, moment)
+        is(name, moment)
         pointer()
+        value(action)
+        use_context(name, active)
+        rumble(strong, weak, seconds)
     }
     physics {
         get_velocity(entity)
         set_velocity(entity, velocity)
         push(entity, impulse)
         cast(from, direction, reach, ignore)
+    }
+    signals {
+        emit(entity, signal, data)
     }
     logging {
         log(level, text)
@@ -112,6 +118,12 @@ impl FromJs for f32 {
         let number = Local::<v8::Number>::try_from(value);
         (number.map(|number| number.value() as Self))
             .map_err(|_| expected(scope, "a number", value))
+    }
+}
+impl FromJs for bool {
+    fn from_js<'s>(scope: &PinScope<'s, '_>, value: Local<'s, v8::Value>) -> Js<'s, Self> {
+        let given = Local::<v8::Boolean>::try_from(value);
+        (given.map(|given| given.is_true())).map_err(|_| expected(scope, "true or false", value))
     }
 }
 impl FromJs for String {

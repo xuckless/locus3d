@@ -90,8 +90,10 @@ fn write_types() -> AppExit {
     app.add_plugins(EnginePlugin {
         screen: Screen::NoGpu,
     });
-    let Project(project) = app.world().resource();
-    match typings::write(app.world(), project) {
+    // The actions of input.json are among the types, and take systems to read.
+    locus_engine::finish(&mut app);
+    let Project(project) = app.world().resource::<Project>().clone();
+    match typings::write(app.world_mut(), &project) {
         Ok(()) => AppExit::Success,
         Err(error) => {
             eprintln!("the types can't be written: {error}");

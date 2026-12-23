@@ -26,7 +26,7 @@ use crate::{
     project,
     scene::ScenePanel,
     shell::{Desk, Opening, Shell},
-    viewport::Viewport,
+    viewport::{self, Viewport},
 };
 
 const SCENE_FILE: &str = "bsn";
@@ -48,6 +48,7 @@ pub struct Editor {
     model: Entity<Model>,
     docks: Entity<DockArea>,
     scene: Entity<ScenePanel>,
+    viewport: Entity<Viewport>,
     palette: Entity<CommandState>,
     /// Where the actions are heard. Panels' menus and buttons send them here.
     home: FocusHandle,
@@ -124,9 +125,14 @@ impl Editor {
             cx.notify();
         })
         .detach();
-        cx.subscribe_in(&model, window, |_, _, Refused(why), window, cx| {
-            warn(why, window, cx);
-        })
+        cx.subscribe_in(
+            &model,
+            window,
+            |editor, _, refused, window, cx| match refused {
+                Refused::Because(why) => warn(why, window, cx),
+                Refused::PartOfScene(scene) => editor.explain(scene, window, cx),
+            },
+        )
         .detach();
         let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -141,12 +147,11 @@ impl Editor {
         let console = cx.new(|cx| Console::new(model.clone(), cx));
         let assets = cx.new(|cx| Assets::new(model.clone(), cx));
         cx.subscribe_in(&assets, window, |editor, _, OpenScene(path), window, cx| {
-            // The same row that the menu asks.
-            if Act::Open.row().possible(&editor.model.read(cx).known) {
-                editor.guard(After::OpenScene(path.clone()), window, cx);
-            } else {
-                warn("Stop the game before you open another scene.", window, cx);
-            }
+            editor.open_file(path, window, cx);
+        })
+        .detach();
+        cx.subscribe_in(&scene, window, |editor, _, OpenScene(path), window, cx| {
+            editor.open_file(path, window, cx);
         })
         .detach();
         fn tabs<P: Panel>(panel: Entity<P>, cx: &mut App) -> DockLayout {
@@ -154,7 +159,7 @@ impl Editor {
         }
         let (docks, _) = DockSkin::dock_area("editor", Some(1), window, cx);
         docks.update(cx, |docks, cx| {
-            docks.set_center(tabs(viewport, cx), window, cx);
+            docks.set_center(tabs(viewport.clone(), cx), window, cx);
             let below = tabs(assets, cx).panel_view(panel_handle(console), cx);
             let sides = [
                 (DockPlacement::Left, tabs(scene.clone(), cx), 250.),
@@ -171,6 +176,7 @@ impl Editor {
             model,
             docks,
             scene,
+            viewport,
             palette: cx.new(|cx| CommandState::new(window, cx)),
             home,
         }
@@ -197,6 +203,10 @@ impl Editor {
             Run::Command(command) => {
                 if let Some(command) = command(known) {
                     self.model.update(cx, |model, cx| model.tell(command, cx));
+                    if act == Act::Play {
+                        // Who starts the game wants to play it.
+                        self.viewport.focus_handle(cx).focus(window, cx);
+                    }
                 }
             }
             Run::Editor(allows) if allows(known) => self.do_here(act, window, cx),
@@ -224,6 +234,9 @@ impl Editor {
             Act::Duplicate => self.model.update(cx, |model, cx| model.duplicate(cx)),
             Act::Rename => self.scene.update(cx, |scene, cx| scene.rename(window, cx)),
             Act::Palette => self.find_action(window, cx),
+            Act::Controls => report(Modals::open(window, cx, |dialog, _, _| {
+                (dialog.title("Controls of the View")).content(|_, _, cx| viewport::controls(cx))
+            })),
             // Theirs are commands.
             Act::Undo
             | Act::Redo
@@ -309,6 +322,30 @@ impl Editor {
                 cx.quit();
             }
         }
+    }
+
+    /// Opens a scene that was chosen by its file.
+    fn open_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        // The same row that the menu asks.
+        if Act::Open.row().possible(&self.model.read(cx).known) {
+            self.guard(After::OpenScene(path.into()), window, cx);
+        } else {
+            warn("Stop the game before you open another scene.", window, cx);
+        }
+    }
+
+    /// Nothing went wrong: what was asked for is done in another file, one click away.
+    fn explain(&self, scene: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (editor, path) = (cx.entity(), self.model.read(cx).project.join(scene));
+        let toast = Toast::new("Part of another scene")
+            .description(format!(
+                "Delete or move it in {scene}. Here, Visibility can hide it."
+            ))
+            .status(Status::Info)
+            .action("Open Scene", move |window, cx| {
+                editor.update(cx, |editor, cx| editor.open_file(&path, window, cx));
+            });
+        report(Toasts::show(window, cx, toast).map(drop));
     }
 
     fn open_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {

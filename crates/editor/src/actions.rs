@@ -35,6 +35,7 @@ pub enum Act {
     Pause,
     Step,
     Stop,
+    Controls,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,10 +44,11 @@ pub enum Menu {
     Edit,
     View,
     Game,
+    Help,
 }
 
 /// In the order they stand in the window.
-pub const MENUS: [Menu; 4] = [Menu::File, Menu::Edit, Menu::View, Menu::Game];
+pub const MENUS: [Menu; 5] = [Menu::File, Menu::Edit, Menu::View, Menu::Game, Menu::Help];
 
 pub enum Run {
     /// Ask the engine this. No commands: not possible now.
@@ -67,7 +69,7 @@ pub struct Row {
 }
 
 /// Keys follow Godot where it has one.
-pub const ACTIONS: [Row; 22] = [
+pub const ACTIONS: [Row; 23] = [
     row(
         Act::New,
         "New Scene",
@@ -274,6 +276,15 @@ pub const ACTIONS: [Row; 22] = [
         Some("f8"),
         Run::Command(|known| in_mode(known, &[Mode::Playing, Mode::Paused], Command::Stop {})),
     ),
+    row(
+        Act::Controls,
+        "Controls of the View",
+        "mouse",
+        Menu::Help,
+        false,
+        Some("f1"),
+        Run::Editor(|_| true),
+    ),
 ];
 
 const fn row(
@@ -352,6 +363,11 @@ impl Row {
     }
 }
 
+/// Whether this key steers the game, and so is never the game's own.
+pub fn steers_game(key: &str) -> bool {
+    (ACTIONS.iter()).any(|row| row.menu == Menu::Game && row.key == Some(key))
+}
+
 /// Binds the table's keys. A plain key types while a text field has the focus.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(ACTIONS.iter().filter_map(|row| {
@@ -389,7 +405,7 @@ mod tests {
             );
         }
         // The last variant: with no act twice, every one has its row.
-        assert_eq!(ACTIONS.len(), Act::Stop as usize + 1);
+        assert_eq!(ACTIONS.len(), Act::Controls as usize + 1);
     }
 
     #[test]
@@ -408,7 +424,7 @@ mod tests {
             (
                 "no engine",
                 &nothing,
-                &[Quit, Palette, OpenProject, CloseProject],
+                &[Quit, Palette, OpenProject, CloseProject, Controls],
                 &[New, Open, Save, SaveAs, Undo, Move, Play, Stop, Delete],
             ),
             (

@@ -7,9 +7,10 @@ A game made with locus3d. `locus` and `locus-engine` come from `cargo build -p l
 
 | Where | What |
 | --- | --- |
-| `scenes/` | Scenes. `main.bsn` has a ground, a player, a block, a sun and a camera |
+| `scenes/` | Scenes. `main.bsn` has a ground, a player, a block, a sun, a camera and a coin, which is an instance of `coin.bsn` |
 | `scripts/` | What entities do. Saved changes take over while the game runs |
+| `input.json` | What the player can do, and with which keys and buttons |
 | `assets/` | Models and textures |
 | `playtest.jsonl` | Input, and what must come of it |
-| `locus.d.ts` | The engine's types for TypeScript. `locus types` writes it again after an engine update |
+| `locus.d.ts` | The engine's types for TypeScript. `locus types` writes it again after an engine update or a change of `input.json` |
 | `AGENTS.md` | How to work on the game, for AI agents and people alike |

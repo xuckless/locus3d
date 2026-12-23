@@ -13,6 +13,7 @@ const READ_ONLY: &[&str] = &[
     "status",
     "types",
     "scripts",
+    "connections",
     "query",
     "get",
     "pick",

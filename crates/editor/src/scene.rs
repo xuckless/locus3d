@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::{
     actions::Act,
-    assets::Asset,
+    assets::{Asset, OpenScene},
     editor::action_item,
     known::{Branch, ICONS, Known, label},
     model::Model,
@@ -97,6 +97,8 @@ impl Render for Dragged {
 }
 
 dock_panel!(ScenePanel, "scene", "Scene");
+
+impl EventEmitter<OpenScene> for ScenePanel {}
 
 fn tree_id(id: Id) -> SharedString {
     id.0.to_string().into()
@@ -301,6 +303,10 @@ impl ScenePanel {
             .h(ROW)
             .pl(px(4.) + INDENT * entry.depth() as f32)
             .text_sm()
+            // Another file's: here it can be looked at and changed, not moved or deleted.
+            .when(id.is_inner(), |this| {
+                this.italic().text_color(colors.muted_foreground)
+            })
             .map(|this| match selected {
                 true => this.bg(colors.selection),
                 false => this.hover(|style| style.bg(colors.accent.opacity(0.6))),
@@ -366,7 +372,16 @@ impl ScenePanel {
             MenuItem::separator(),
         ]
         .into_iter()
-        .chain(acts.map(|act| action_item(act.row(), known)));
+        .chain(acts.map(|act| action_item(act.row(), known)))
+        .chain(known.instanced(id).into_iter().flat_map(|file| {
+            let (panel, path) = (cx.entity(), self.model.read(cx).project.join(file));
+            let open = MenuItem::new(format!("Open {file}"))
+                .leading(|_, _| icon("clapperboard").size(px(14.)))
+                .on_select(move |_, cx| {
+                    panel.update(cx, |_, cx| cx.emit(OpenScene(path.clone())));
+                });
+            [MenuItem::separator(), open]
+        }));
         ContextMenu::new(("entity-menu", id.0))
             .action_context(self.home.clone())
             .child(row)

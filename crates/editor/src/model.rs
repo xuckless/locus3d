@@ -7,11 +7,12 @@ use std::time::Duration;
 use futures_channel::mpsc::{UnboundedSender, unbounded};
 use futures_util::StreamExt;
 use locus_protocol::{
-    ClientError, Command, Components, Entity as Thing, Event, Id, Level, Log, Mode, Reply, Status,
+    ClientError, Command, CommandError, Components, Entity as Thing, Event, Id, Level, Log, Mode,
+    Reply, Status,
 };
 use locus_view::Input;
 use parallax::{gpui::LiveImage, prelude::*};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     engine::{Engine, News},
@@ -29,8 +30,9 @@ const WATCH: Duration = Duration::from_millis(500);
 const HITCH: Duration = Duration::from_secs(1);
 /// What a file becomes when it is put into the scene: its kind, the component that names it, and the directory of the
 /// project that the name starts from. An engine without the component can't use the file.
-const USES: [(Kind, &str, &str); 2] = [
+const USES: [(Kind, &str, &str); 3] = [
     (Kind::Model, "Model", project::ASSETS),
+    (Kind::Scene, "Instance", ""),
     (Kind::Script, "Script", ""),
 ];
 /// The console keeps this many lines, and drops the oldest `LOG_CUT` at once when it has more.
@@ -85,7 +87,21 @@ pub struct Model {
 }
 
 /// The engine would not do something. Why, for a person.
-pub struct Refused(pub String);
+pub enum Refused {
+    Because(String),
+    /// The entity comes from this scene file of the project, and can only be moved or deleted there.
+    PartOfScene(String),
+}
+
+impl From<CommandError> for Refused {
+    fn from(error: CommandError) -> Self {
+        match error {
+            CommandError::InBatch { error, .. } => (*error).into(),
+            CommandError::PartOfScene { scene, .. } => Self::PartOfScene(scene),
+            _ => Self::Because(error.to_string()),
+        }
+    }
+}
 
 impl EventEmitter<Refused> for Model {}
 
@@ -387,7 +403,7 @@ impl Model {
     /// Shows a text of the project in the person's own editor.
     pub fn open_text(&self, place: &Spot, cx: &mut Context<Self>) {
         if let Err(error) = source::open(&self.project, place) {
-            cx.emit(Refused(format!("No editor opened: {error}")));
+            cx.emit(Refused::Because(format!("No editor opened: {error}")));
         }
     }
 
@@ -422,7 +438,7 @@ impl Model {
             Err(ClientError::Gone | ClientError::Slow(_)) => None,
             Err(ClientError::Refused(error)) => {
                 let tell = |model: &mut Self, cx: &mut Context<Self>| {
-                    cx.emit(Refused(error.to_string()));
+                    cx.emit(error.into());
                     // The panels may already show what was asked for.
                     model.read(cx);
                 };
@@ -506,7 +522,7 @@ impl Model {
                 if let Some(Err(ClientError::Refused(error))) = answer {
                     if model.complained != gesture {
                         model.complained = gesture;
-                        cx.emit(Refused(error.to_string()));
+                        cx.emit(error.into());
                     }
                     // The panels already show what was asked for.
                     model.read(cx);
@@ -561,63 +577,67 @@ impl Model {
         .detach();
     }
 
-    /// Puts a file of the project into the scene: a model as an entity of its own, under `target` if there is one, a script
-    /// onto `target`.
+    /// Puts a file of the project into the scene: a script onto `target`, anything else as an entity of its own, under
+    /// `target` if there is one.
     pub fn put(&self, path: &Path, kind: Kind, target: Option<Id>, cx: &mut Context<Self>) {
-        let refuse = |why: String, cx: &mut Context<Self>| cx.emit(Refused(why));
-        let Some((_, component, from)) = USES.iter().find(|(used, ..)| *used == kind) else {
-            return refuse(
-                "Only models and scripts can be put into a scene.".into(),
-                cx,
-            );
-        };
-        let Ok(file) = path.strip_prefix(from) else {
-            return refuse(
-                format!("The engine only finds it in the {from} folder."),
-                cx,
-            );
-        };
-        let file: Vec<_> = (file.components().map(Component::as_os_str))
-            .map(|part| part.to_string_lossy())
-            .collect();
-        let known = self
-            .known
-            .types
-            .iter()
-            .find(|known| known.name == *component);
-        let value = known.and_then(|known| schema::naming(&known.default, &file.join("/")));
-        let Some(value) = value else {
-            return refuse(format!("This engine has no {component} component."), cx);
-        };
-        let mut components = Components::from([(component.to_string(), value)]);
-        match (kind, target) {
-            (Kind::Script, None) => refuse("Drop a script on an entity.".into(), cx),
-            (Kind::Script, Some(id)) => {
+        match (kind, target, self.component_of(path, kind)) {
+            (_, _, Err(why)) => cx.emit(Refused::Because(why)),
+            (Kind::Script, None, _) => {
+                cx.emit(Refused::Because("Drop a script on an entity.".into()));
+            }
+            (Kind::Script, Some(id), Ok(components)) => {
                 self.tell(Command::Insert { id, components }, cx);
                 // So that it is seen which one got it.
                 self.tell(Command::Select { ids: vec![id] }, cx);
             }
-            _ => {
-                let name = path.file_stem().unwrap_or_default().to_string_lossy();
-                components.insert("Name".into(), Value::String(name.into()));
-                self.add(components, target, cx);
-            }
+            (_, _, Ok(components)) => self.add(components, target, cx),
         }
     }
 
-    /// Like `put`, onto what is seen at a point of the view, in its pixels.
-    pub fn put_at(&self, path: PathBuf, kind: Kind, (x, y): (f32, f32), cx: &mut Context<Self>) {
+    /// What names a file in the scene, and the entity after it if it gets one of its own. Or why it can't be there.
+    fn component_of(&self, path: &Path, kind: Kind) -> Result<Components, String> {
+        let (_, component, from) = (USES.iter().find(|(used, ..)| *used == kind))
+            .ok_or("Only models, scenes and scripts can be put into a scene.")?;
+        let file = (path.strip_prefix(from))
+            .map_err(|_| format!("The engine only finds it in the {from} folder."))?;
+        let file: Vec<_> = (file.components().map(Component::as_os_str))
+            .map(|part| part.to_string_lossy())
+            .collect();
+        let known = (self.known.types.iter()).find(|known| known.name == *component);
+        let value = known
+            .and_then(|known| schema::naming(&known.default, &file.join("/")))
+            .ok_or_else(|| format!("This engine has no {component} component."))?;
+        let mut components = Components::from([(component.to_string(), value)]);
         if kind != Kind::Script {
-            return self.put(&path, kind, None, cx);
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            components.insert("Name".into(), Value::String(name.into()));
         }
+        Ok(components)
+    }
+
+    /// Like `put`, at a point of the view, in its pixels: a script onto what is seen there, anything else where the sight
+    /// ends, at the top of the scene.
+    pub fn put_at(&self, path: PathBuf, kind: Kind, (x, y): (f32, f32), cx: &mut Context<Self>) {
         let picked = self.ask(Command::Pick { x, y }, cx);
         cx.spawn(async move |model, cx| {
-            if let Some(Reply::Picked(target)) = picked.await {
-                let put = |model: &mut Self, cx: &mut Context<Self>| {
-                    model.put(&path, kind, target, cx);
-                };
-                model.update(cx, put).ok();
-            }
+            let Some(Reply::Picked(picked)) = picked.await else {
+                return;
+            };
+            let put = |model: &mut Self, cx: &mut Context<Self>| match kind {
+                Kind::Script => model.put(&path, kind, picked.and_then(|picked| picked.id), cx),
+                _ => match model.component_of(&path, kind) {
+                    Err(why) => cx.emit(Refused::Because(why)),
+                    Ok(mut components) => {
+                        // In the sky there is no place: the engine's own.
+                        components.extend(picked.map(|picked| {
+                            let place = json!({"translation": picked.point});
+                            ("Transform".into(), place)
+                        }));
+                        model.add(components, None, cx);
+                    }
+                },
+            };
+            model.update(cx, put).ok();
         })
         .detach();
     }
@@ -694,6 +714,36 @@ impl Model {
             && matches!(self.life, Life::NotResponding(_) | Life::WaitedFor)
         {
             engine.kill();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_names_the_scene_an_entity_comes_from() {
+        let inner = || CommandError::PartOfScene {
+            instance: Id(1),
+            scene: "tree.bsn".into(),
+        };
+        let batch = |error| CommandError::InBatch {
+            index: 0,
+            error: Box::new(error),
+        };
+        let rows = [
+            (inner(), Some("tree.bsn")),
+            (batch(inner()), Some("tree.bsn")),
+            (batch(CommandError::NoHistory), None),
+        ];
+        for (error, expected) in rows {
+            let words = error.to_string();
+            let scene = match Refused::from(error) {
+                Refused::PartOfScene(scene) => Some(scene),
+                Refused::Because(_) => None,
+            };
+            assert_eq!(scene.as_deref(), expected, "{words}");
         }
     }
 }

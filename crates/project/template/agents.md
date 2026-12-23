@@ -56,9 +56,25 @@ bevy_ecs::hierarchy::Children [
 
 A `Shape` is seen. With `Solid` it is also touched and hit by rays. `RigidBody` says how it moves: `Dynamic` falls and is pushed, `Kinematic` moves by its velocity alone, `Static` stays.
 
+An `Instance` shows another scene file below its entity: `{"Instance": "scenes/coin.bsn"}`. A change of that file shows wherever it stands. `query` gives the ids of what is in it; changes you make there are kept in the scene around it.
+
 ## Scripts
 
 {guide}
+
+## Input
+
+`input.json` has the player's actions by name, with their keys, mouse and gamepad inputs. Scripts and playtests use the names. `locus do '{"do": "actions"}'` shows them and their values; run `locus types` after a change.
+
+## Signals
+
+An entity's `Connections` say which function is called when it emits a signal, on the script of which entity. `scenes/coin.bsn` has one: `{"signal": "touched", "target": 0, "function": "take"}`. The engine emits `touched` and `parted` (data: the other body's id) and `removed` (data: the components it had); scripts and the `emit` command emit any other. Calls come at the end of the tick, in order. In a scene file, `target` is an id of that file. Check them, also before playing, with:
+
+```sh
+locus start scenes/main.bsn
+locus do '{"do": "connections"}'           # each with what is wrong with it
+locus do '{"do": "quit"}'
+```
 
 ## Playtests
 
@@ -67,9 +83,10 @@ One command a line, or a command with what its answer must contain. `pause` star
 ```jsonl
 {"do": "open", "path": "scenes/main.bsn"}
 {"do": "pause"}
-{"do": "hold", "keys": ["KeyD"]}
+{"do": "hold", "actions": {"move": [1, 0]}}
 {"do": "step", "ticks": 30}
-{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [2.5, 0.9, 4]}}}}, "within": 0.1}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [2.3, 0.9, 4]}}}}, "within": 0.2}
+{"command": {"do": "query", "with": ["Connections"]}, "expect": {"value": []}}
 {"command": {"do": "scripts"}, "expect": {"value": [{"state": "running", "error": null}]}}
 {"do": "stop"}
 ```
@@ -80,7 +97,7 @@ In `expect`, objects may leave keys out, lists must be complete, numbers may dif
 
 - Editing while the game plays or is paused: `stop` takes it all back. Stop first, then edit and save.
 - `insert` for one field: it replaces the component, and what you leave out becomes the default. Use `set`.
-- A key held twice: `pressed` is true in one tick only. Between two presses, `hold` without the key and `step` at least one tick.
+- An action held twice: `pressed` is true in one tick only. Between two presses, `hold` without it and `step` at least one tick.
 - A second engine: `locus do` finds the engine if one runs; else name it with `--engine <socket>`. `quit` the ones you start.
 - An engine started in another directory: it finds no scripts, as their paths are from where it starts.
 - Trusting a script because it was saved: ask `scripts`.

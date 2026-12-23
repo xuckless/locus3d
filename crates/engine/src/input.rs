@@ -21,7 +21,7 @@ use locus_protocol::{Amount, CommandError, PointerButton};
 
 use crate::author::close;
 use crate::script::Moment;
-use crate::{action, mode};
+use crate::{action, execute, mode};
 
 /// The buttons of the mouse, as scripts call them.
 pub const BUTTONS: [(&str, MouseButton); 3] = [
@@ -80,8 +80,9 @@ pub fn plugin(app: &mut App) {
                 swap.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
             ),
         )
-        // Else a key let go while the game stands still would stay down in the game.
-        .add_systems(PreUpdate, follow.after(InputSystems));
+        // Else a key let go while the game stands still would stay down in the game. Before the commands: what comes in
+        // the frame of a Play was meant for the editor, not for the game's first tick.
+        .add_systems(PreUpdate, follow.after(InputSystems).before(execute::work));
 }
 
 fn follow(world: &mut World) {

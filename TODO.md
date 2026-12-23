@@ -26,12 +26,12 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [ ] Dmabuf handover: the engine's half is done; Parallax PR 15 waits for a merge and a release. Before AMD or Intel is tried
 - [x] Scenes in BSN: save and load
 - [x] Scenes in scenes (Godot's workflow): an instance keeps only what differs from its file
-- [ ] Signals: an entity's signal calls a function of another entity's script
+- [x] Signals: an entity's signal calls a function of another entity's script; connections are data in the scene. The engine emits touched, parted and removed
 - [x] Fixed tick (60 Hz) with interpolation; the same playtest gives the same state (seen on one machine)
 - [x] Both script hosts in the engine, with hot reload, typings made from the schema and an example (`examples/runner`)
 - [x] Script templates for a new project: TypeScript, or Rust with `--rust`
 - [x] Input actions as data in `input.json`: contexts, rebinding, deadzones, rumble (bevy_enhanced_input). Not tried with a real gamepad
-- [ ] Input actions in scripts
+- [x] Input actions in scripts, with typings of the project's own names
 
 **Exit:** edit a scene, press play, change a script while it runs. An agent can do the same through MCP.
 

@@ -633,7 +633,7 @@ fn run(world: &mut World, socket: &Socket, heard: &Receiver<Heard>) -> io::Resul
                                 world.status.selected = hit.into_iter().collect();
                             }
                         }
-                        Input::Wheel { .. } => {}
+                        Input::Wheel { .. } | Input::Key { .. } => {}
                     }
                 }
             }

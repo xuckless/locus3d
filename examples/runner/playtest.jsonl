@@ -1,10 +1,12 @@
 {"do": "open", "path": "scenes/main.bsn"}
-{"command": {"do": "scripts"}, "expect": {"value": [{"file": "scripts/player.ts", "entities": [1], "state": "ready", "error": null}]}}
+{"command": {"do": "scripts"}, "expect": {"value": [{"file": "scripts/coin.ts", "state": "ready", "error": null}, {"file": "scripts/player.ts", "entities": [1], "state": "ready", "error": null}]}}
+{"command": {"do": "connections"}, "expect": {"value": [{"signal": "touched", "function": "take", "error": null}]}}
+
 {"do": "pause"}
-{"do": "hold", "keys": ["KeyW"]}
+{"do": "hold", "actions": {"move": [0, 1]}}
 {"do": "step", "ticks": 36}
 {"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 0.9, 1.029]}}}}, "within": 0.01}
-{"do": "hold", "keys": ["KeyW", "Space"]}
+{"do": "hold", "actions": {"move": [0, 1], "jump": 1}}
 {"do": "step", "ticks": 56}
 {"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 2.214, -3.638]}}}}, "within": 0.01}
 {"do": "hold"}
@@ -17,6 +19,14 @@
 {"do": "hold", "keys": ["Space"]}
 {"do": "step", "ticks": 15}
 {"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 2.667, -3.638]}}}}, "within": 0.01}
+{"command": {"do": "query", "with": ["Connections"]}, "expect": {"value": [{"name": "Coin"}]}}
+{"do": "stop"}
+
+{"do": "pause"}
+{"do": "hold", "actions": {"move": [1, 0]}}
+{"do": "step", "ticks": 30}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [2.4, 0.9, 4]}}}}, "within": 0.05}
+{"command": {"do": "query", "with": ["Connections"]}, "expect": {"value": []}}
 {"command": {"do": "scripts"}, "expect": {"value": [{"state": "running", "error": null}]}}
 {"do": "stop"}
 {"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 0.9, 4]}}}}, "within": 0.001}

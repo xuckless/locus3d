@@ -195,7 +195,7 @@ impl Assets {
     }
 
     fn refuse(&self, why: impl ToString, cx: &mut Context<Self>) {
-        let why = Refused(why.to_string());
+        let why = Refused::Because(why.to_string());
         self.model.update(cx, |_, cx| cx.emit(why));
     }
 

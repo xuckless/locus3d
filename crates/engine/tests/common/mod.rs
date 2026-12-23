@@ -3,7 +3,6 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bevy::app::PluginsState;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 use locus_engine::edit::Gesture;
@@ -36,11 +35,7 @@ impl Engine {
             1.0 / TICK_HZ,
         )));
         game(&mut app);
-        while app.plugins_state() == PluginsState::Adding {
-            bevy::tasks::tick_global_task_pools_on_main_thread();
-        }
-        app.finish();
-        app.cleanup();
+        locus_engine::finish(&mut app);
         app.update();
         Self(app)
     }

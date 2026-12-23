@@ -19,6 +19,8 @@ pub enum Kind {
     Struct(Vec<(String, Kind)>),
     /// One of several shapes: a word, or an object whose one key is the variant's name.
     Variants(Vec<(String, Option<Kind>)>),
+    /// Any number of these.
+    List(Box<Kind>),
     /// Null, or the kind inside.
     Optional(Box<Kind>),
     /// No field for it: shown as JSON, not edited.
@@ -146,7 +148,12 @@ fn list(schema: &Value, within: impl Fn(&Value) -> Kind) -> Kind {
         (_, Some(count)) if schema["maxItems"].as_u64() == Some(count) => {
             vec![&schema["items"]; count.min(AXES.len() as u64 + 1) as usize]
         }
-        _ => return Kind::Raw,
+        _ => {
+            return match within(&schema["items"]) {
+                Kind::Raw => Kind::Raw,
+                item => Kind::List(Box::new(item)),
+            };
+        }
     };
     let numbers = (items.iter()).all(|item| matches!(within(item), Kind::Number(_)));
     let about = [&schema["title"], &schema["typePath"], &schema["x-type"]];
@@ -288,6 +295,7 @@ pub fn blank(kind: &Kind) -> Value {
             Some((name, Some(inner))) => json!({ name: blank(inner) }),
             first => json!(first.map(|(name, _)| name)),
         },
+        Kind::List(_) => json!([]),
         Kind::Optional(_) | Kind::Raw => Value::Null,
     }
 }
@@ -591,6 +599,11 @@ mod tests {
             (
                 "a list of any length",
                 json!({"type": "array", "items": {"type": "number"}}),
+                Kind::List(Box::new(number_kind())),
+            ),
+            (
+                "a list of who knows what",
+                json!({"type": "array"}),
                 Kind::Raw,
             ),
             ("a map", json!({"type": "object"}), Kind::Raw),
@@ -620,7 +633,15 @@ mod tests {
         let transform = json!({"translation": [1, 2, 3], "scale": {"x": 1, "y": 1}});
         let shape = json!({"Box": {"half": [1, 2]}});
         let whole = Place::component("C");
+        let heard = json!([{"target": 1}, {"target": 2}]);
         let rows = [
+            (
+                "in a list of structs",
+                whole.inside("1").field("target"),
+                &heard,
+                "",
+                json!([{"target": 1}, {"target": 9}]),
+            ),
             ("the whole", whole.clone(), &transform, "", json!(9)),
             (
                 "a list's item",

@@ -1,5 +1,5 @@
-//! Makes a new project: a directory with a scene, a script, a playtest and what an agent has to know. The scene, the
-//! TypeScript script and the playtest are those of `examples/runner`; the rest is in `template`.
+//! Makes a new project: a directory with a scene, a script, a playtest and what an agent has to know. The scenes, the
+//! input, the TypeScript scripts and the playtest are those of `examples/runner`; the rest is in `template`.
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
@@ -9,31 +9,51 @@ use std::process::{Command, Stdio};
 /// What the first script is written in. A project can have scripts in both.
 pub struct Language {
     extension: &'static str,
-    player: &'static str,
+    /// The first scripts, by name.
+    scripts: [(&'static str, &'static str); 2],
     /// The part of `AGENTS.md` about scripts.
     guide: &'static str,
 }
 
 pub const TYPESCRIPT: Language = Language {
     extension: "ts",
-    player: include_str!("../../../examples/runner/scripts/player.ts"),
+    scripts: [
+        (
+            "player",
+            include_str!("../../../examples/runner/scripts/player.ts"),
+        ),
+        (
+            "coin",
+            include_str!("../../../examples/runner/scripts/coin.ts"),
+        ),
+    ],
     guide: include_str!("../template/typescript.md"),
 };
 pub const RUST: Language = Language {
     extension: "rs",
-    player: include_str!("../template/player.rs"),
+    scripts: [
+        ("player", include_str!("../template/player.rs")),
+        ("coin", include_str!("../template/coin.rs")),
+    ],
     guide: include_str!("../template/rust.md"),
 };
 
 /// Directories that a project has even while they are empty.
 const DIRECTORIES: [&str; 3] = ["assets", "scenes", "scripts"];
 
+const INPUT: &str = "input.json";
+
 /// The files that are the same in every language, but for the words that `create` fills in.
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 8] = [
     (
         "scenes/main.bsn",
         include_str!("../../../examples/runner/scenes/main.bsn"),
     ),
+    (
+        "scenes/coin.bsn",
+        include_str!("../../../examples/runner/scenes/coin.bsn"),
+    ),
+    (INPUT, include_str!("../../../examples/runner/input.json")),
     (
         "playtest.jsonl",
         include_str!("../../../examples/runner/playtest.jsonl"),
@@ -45,7 +65,7 @@ const FILES: [(&str, &str); 6] = [
     (".gitignore", include_str!("../template/gitignore")),
 ];
 
-/// Only the engine knows its components, so it writes these itself.
+/// Only the engine knows its components, so it writes these itself. The actions in them are those of `INPUT`.
 const TYPINGS: [&str; 2] = ["locus.d.ts", "tsconfig.json"];
 
 /// Has the engine write `locus.d.ts` into a project, and a `tsconfig.json` if it has none.
@@ -92,15 +112,23 @@ pub fn create(project: &Path, language: &Language, engine: &Path) -> io::Result<
     }
     // Elsewhere and first, so that without an engine nothing is left half made.
     let typings = tempfile::tempdir()?;
+    let input = FILES.iter().find(|(file, _)| *file == INPUT);
+    fs::write(typings.path().join(INPUT), input.expect("a row").1)?;
     write_typings(engine, typings.path())?;
 
     let project = absolute(project)?;
     let name = project.file_name().unwrap_or(project.as_os_str());
-    let script = format!("scripts/player.{}", language.extension);
+    let [player, coin] = (language.scripts).map(|(name, _)| {
+        (
+            format!("{name}.ts"),
+            format!("{name}.{}", language.extension),
+        )
+    });
     // The guide first, as it has words to fill in too.
     let words = [
         ("{guide}", language.guide.trim_end()),
-        ("scripts/player.ts", &script),
+        (&player.0, &player.1),
+        (&coin.0, &coin.1),
         ("{name}", &name.to_string_lossy()),
     ];
     for directory in DIRECTORIES {
@@ -114,7 +142,9 @@ pub fn create(project: &Path, language: &Language, engine: &Path) -> io::Result<
         let fill = |text: String, (word, with): &(&str, &str)| text.replace(word, with);
         put(file, &words.iter().fold(text.to_owned(), fill))?;
     }
-    put(&script, language.player)?;
+    for (name, text) in language.scripts {
+        put(&format!("scripts/{name}.{}", language.extension), text)?;
+    }
     for file in TYPINGS {
         put(file, &fs::read_to_string(typings.path().join(file))?)?;
     }

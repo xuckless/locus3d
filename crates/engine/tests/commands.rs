@@ -6,7 +6,11 @@ use std::collections::BTreeSet;
 
 use bevy::gizmos::transform_gizmo::{TransformGizmoCamera, TransformGizmoState};
 use bevy::input::ButtonState;
-use bevy::input::mouse::{AccumulatedMouseMotion, MouseButtonInput};
+use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
+use bevy::input::mouse::{
+    AccumulatedMouseMotion, MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel,
+};
+use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use common::{Engine, command};
@@ -58,6 +62,7 @@ fn every_command_in_every_mode() {
         (json!({"do": "status"}), ALWAYS),
         (json!({"do": "types"}), ALWAYS),
         (json!({"do": "scripts"}), ALWAYS),
+        (json!({"do": "connections"}), ALWAYS),
         (
             json!({"do": "query", "with": ["Shape"], "fetch": ["Shape"]}),
             ALWAYS,
@@ -91,6 +96,10 @@ fn every_command_in_every_mode() {
             [false, true, true],
         ),
         (json!({"do": "rebind", "action": "jump"}), ALWAYS),
+        (
+            json!({"do": "emit", "id": 0, "signal": "rang"}),
+            [false, true, true],
+        ),
         (json!({"do": "stop"}), ALWAYS),
         (json!({"do": "new_scene"}), EDIT),
         (json!({"do": "open", "path": file}), EDIT),
@@ -720,6 +729,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
     let names: Vec<_> = types.iter().map(|of| of.name.as_str()).collect();
     let expected = [
         "Camera3d",
+        "Connections",
         "DirectionalLight",
         "Instance",
         "Lens",
@@ -793,6 +803,24 @@ fn write_diary(
         keys.just_released(key),
         motion.delta.x,
     ));
+}
+
+/// What a person did in the frame of the Play was meant for the editor.
+#[test]
+fn a_game_starts_without_the_input_of_the_frame_it_starts_in() {
+    let mut engine = Engine::with(|app| {
+        app.init_resource::<Diary>()
+            .add_systems(FixedUpdate, write_diary);
+    });
+    engine.key(KeyCode::KeyW, ButtonState::Pressed);
+    engine.motion(3.0, 0.0);
+    engine.call(json!({"do": "play"}));
+    engine.0.update();
+    engine.key(KeyCode::KeyW, ButtonState::Pressed);
+    engine.0.update();
+    let diary = &engine.0.world().resource::<Diary>().0;
+    assert_eq!(diary[0], (false, false, false, 0.0));
+    assert!(diary.contains(&(true, true, false, 0.0)), "{diary:?}");
 }
 
 /// A press is new for one tick, whether the ticks come one a frame, many a frame or in a Step.
@@ -920,6 +948,9 @@ fn looking_sees_what_the_commands_before_it_did() {
             json!({"do": "look", "from": {"eye": [100, 5, 0], "at": [100, 0, 0]}}),
             json!({"do": "cast", "from": [100, 5, 0], "direction": [0, -2, 0]}),
             json!({"do": "cast", "from": [100, 5, 0], "direction": [0, 1, 0]}),
+            json!({"do": "set", "id": 0, "component": "Transform", "path": "translation.y", "value": 2}),
+            json!({"do": "pick", "x": 640, "y": 660}),
+            json!({"do": "pick", "x": 640, "y": 60}),
         ]
         .map(command)
         .into(),
@@ -945,8 +976,25 @@ fn looking_sees_what_the_commands_before_it_did() {
             .all(|(a, b)| (a - b).abs() < 0.1),
         "{seen:?}"
     );
-    assert_eq!(answers[6], Reply::Picked(Some(Id(1))));
-    assert_eq!(answers[8], Reply::Picked(None));
+    let picked = |answer: &Reply| match answer {
+        Reply::Picked(picked) => picked.clone(),
+        other => panic!("{other:?}"),
+    };
+    let near = |a: [f32; 3], b: [f32; 3]| Vec3::from(a).distance(b.into()) < 1e-2;
+    let on_near = picked(&answers[6]).unwrap();
+    assert_eq!(on_near.id, Some(Id(1)));
+    assert!(near(on_near.point, [0.0, 0.0, 0.5]) && near(on_near.normal, [0.0, 0.0, 1.0]));
+    // Straight ahead, along the ground.
+    assert_eq!(picked(&answers[8]), None);
+    let ground = picked(&answers[13]).unwrap();
+    // 300 of the 360 pixels down from the middle, from 2 m up.
+    let ahead = 2.0 / (300.0 / 360.0 * 22.5_f32.to_radians().tan());
+    assert!(
+        ground.id.is_none() && near(ground.normal, [0.0, 1.0, 0.0]),
+        "{ground:?}"
+    );
+    assert!(near(ground.point, [0.0, 0.0, 10.0 - ahead]), "{ground:?}");
+    assert_eq!(picked(&answers[14]), None, "the sky");
     let Reply::Seen(seen) = &answers[9] else {
         panic!()
     };
@@ -1028,18 +1076,223 @@ impl Engine {
     }
 
     fn button(&mut self, state: ButtonState) {
+        self.press(MouseButton::Left, state);
+    }
+
+    fn press(&mut self, button: MouseButton, state: ButtonState) {
         let mut windows = self
             .0
             .world_mut()
             .query_filtered::<bevy::prelude::Entity, With<PrimaryWindow>>();
         let window = windows.single(self.0.world()).unwrap();
         self.0.world_mut().write_message(MouseButtonInput {
-            button: MouseButton::Left,
+            button,
             state,
             window,
         });
         self.0.update();
     }
+}
+
+impl Engine {
+    fn key(&mut self, key_code: KeyCode, state: ButtonState) {
+        self.0.world_mut().write_message(KeyboardInput {
+            key_code,
+            logical_key: Key::Unidentified(NativeKey::Unidentified),
+            state,
+            text: None,
+            repeat: false,
+            window: bevy::prelude::Entity::PLACEHOLDER,
+        });
+    }
+
+    fn motion(&mut self, x: f32, y: f32) {
+        let delta = vec2(x, y);
+        self.0.world_mut().write_message(MouseMotion { delta });
+    }
+
+    /// Where the person looks from.
+    fn eye(&mut self) -> Transform {
+        let world = self.0.world_mut();
+        let mut eyes = world.query_filtered::<&Transform, With<TransformGizmoCamera>>();
+        *eyes.single(world).unwrap()
+    }
+
+    /// Where a point of the world is seen, in pixels of the view.
+    fn seen_at(&mut self, point: Vec3) -> Vec2 {
+        let eye = self.eye();
+        let seen = eye.rotation.inverse() * (point - eye.translation);
+        let scale = 360.0 / 22.5_f32.to_radians().tan() / -seen.z;
+        vec2(640.0 + seen.x * scale, 360.0 - seen.y * scale)
+    }
+}
+
+/// The scheme in `pointer`, each row from the same start: 8 m before the origin and 3 m up, turned to it.
+#[test]
+fn drags_and_keys_move_the_view_and_nothing_else() {
+    use MouseButton::{Left, Middle, Right};
+    let start = with_view().eye();
+    let reach = start.translation.length();
+    let second = 60.0;
+    let left = start.translation - start.right() * reach;
+    let rows: [(&str, MouseButton, &[KeyCode], Vec2, Vec3); 8] = [
+        (
+            "orbit",
+            Left,
+            &[],
+            vec2(100.0, 0.0),
+            Quat::from_rotation_y(-0.8) * start.translation,
+        ),
+        // Past the edge of a view that is 1280 wide, where the pointer's place would end.
+        (
+            "orbit far",
+            Left,
+            &[],
+            vec2(2000.0, 0.0),
+            Quat::from_rotation_y(-16.0) * start.translation,
+        ),
+        ("pan", Middle, &[], vec2(50.0, 30.0), Vec3::NAN),
+        (
+            "shift pan",
+            Left,
+            &[KeyCode::ShiftLeft],
+            vec2(50.0, 30.0),
+            Vec3::NAN,
+        ),
+        ("look", Right, &[], vec2(40.0, 10.0), start.translation),
+        ("fly on", Right, &[KeyCode::KeyW], Vec2::ZERO, Vec3::ZERO),
+        ("fly left", Right, &[KeyCode::KeyA], Vec2::ZERO, left),
+        (
+            "fly nowhere",
+            Right,
+            &[KeyCode::KeyE, KeyCode::KeyQ],
+            Vec2::ZERO,
+            start.translation,
+        ),
+    ];
+    for (what, button, keys, motion, place) in rows {
+        let mut engine = with_view();
+        engine.point(640.0, 360.0);
+        let (scene, status) = (engine.scene(), engine.status());
+        for key in keys {
+            engine.key(*key, ButtonState::Pressed);
+        }
+        engine.press(button, ButtonState::Pressed);
+        for _ in 0..second as usize {
+            engine.motion(motion.x / second, motion.y / second);
+            engine.0.update();
+        }
+        // The pointer leaves the view, which hides its place; the release comes all the same.
+        engine.point(-50.0, 360.0);
+        let eye = engine.eye();
+        match place.is_nan() {
+            // The pivot follows the pointer.
+            true => {
+                let seen = engine.seen_at(Vec3::ZERO);
+                assert!(
+                    seen.distance(vec2(640.0, 360.0) + motion) < 0.5,
+                    "{what}: {seen}"
+                );
+                assert!(eye.rotation.angle_between(start.rotation) < 1e-3, "{what}");
+            }
+            // One frame more passed while the pointer left.
+            false => {
+                let off = eye.translation.distance(place);
+                assert!(
+                    off < reach / second * 1.5,
+                    "{what}: {eye:?} is not at {place}"
+                );
+            }
+        }
+        engine.press(button, ButtonState::Released);
+        let still = engine.eye();
+        engine.motion(100.0, 100.0);
+        engine.0.update();
+        assert_eq!(engine.eye(), still, "{what}: let go");
+        assert_eq!((engine.scene(), engine.status()), (scene, status), "{what}");
+    }
+}
+
+#[test]
+fn the_wheel_goes_to_what_is_under_the_pointer() {
+    let mut engine = with_view();
+    engine.spawn(
+        json!({"Shape": {"Sphere": {"radius": 1}}, "Transform": {"translation": [3, 1, 0]}}),
+    );
+    engine.0.update();
+    let at = engine.seen_at(vec3(3.0, 1.0, 0.0));
+    engine.point(at.x, at.y);
+    let pick = json!({"do": "pick", "x": at.x, "y": at.y});
+    let picked = |engine: &mut Engine| match engine.call(pick.clone()) {
+        Reply::Picked(Some(picked)) => Vec3::from(picked.point),
+        other => panic!("{other:?}"),
+    };
+    let (point, before) = (picked(&mut engine), engine.eye());
+    for (lines, left) in [(1.0, 0.9), (-1.0, 1.0)] {
+        engine.0.world_mut().write_message(MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: lines,
+            window: bevy::prelude::Entity::PLACEHOLDER,
+            phase: TouchPhase::Moved,
+        });
+        engine.0.update();
+        let distance = engine.eye().translation.distance(point);
+        let expected = before.translation.distance(point) * left;
+        assert!((distance - expected).abs() < 1e-2, "{distance} {expected}");
+        assert!(engine.seen_at(point).distance(at) < 0.1);
+        assert!(picked(&mut engine).distance(point) < 1e-2);
+    }
+}
+
+/// Neither before Play, nor while a game without a camera is shown through the editor's.
+#[test]
+fn moving_the_view_is_no_input_to_the_game_and_the_games_input_does_not_move_the_view() {
+    let mut engine = Engine::with(|app| {
+        app.insert_resource(Screen::Editor)
+            .init_resource::<Heard>()
+            .add_systems(FixedUpdate, hear);
+    });
+    engine.call(json!({"do": "new_scene"}));
+    engine.point(640.0, 360.0);
+    engine.key(KeyCode::KeyW, ButtonState::Pressed);
+    engine.press(MouseButton::Right, ButtonState::Pressed);
+    engine.motion(30.0, 0.0);
+    engine.0.update();
+    engine.call(json!({"do": "play"}));
+    for _ in 0..3 {
+        engine.0.update();
+    }
+    let eye = engine.eye();
+    assert_eq!(
+        std::mem::take(&mut engine.0.world_mut().resource_mut::<Heard>().0),
+        0
+    );
+    engine.motion(30.0, 0.0);
+    for _ in 0..3 {
+        engine.0.update();
+    }
+    assert!(
+        engine.0.world().resource::<Heard>().0 > 0,
+        "now it is the game's"
+    );
+    assert_eq!(engine.eye(), eye);
+}
+
+/// The ticks that had any input.
+#[derive(Resource, Default)]
+struct Heard(usize);
+
+fn hear(
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    mut heard: ResMut<Heard>,
+) {
+    let quiet = keys.get_pressed().next().is_none()
+        && buttons.get_pressed().next().is_none()
+        && motion.delta == Vec2::ZERO;
+    heard.0 += usize::from(!quiet);
 }
 
 /// In one go with the spawn, whose bounds are not worked out yet.

@@ -47,6 +47,14 @@ pub enum Command {
     /// List the scripts that entities use, by file, with their state and last error. Waits until all are built. In a scene
     /// being edited each is built and started once to check it; nothing of it runs.
     Scripts {},
+    /// List who hears whose signals: every entry of a Connections component, with what is wrong with it, such as a target
+    /// that is gone or a function its script does not export. Waits until all scripts are built.
+    ///
+    /// Give the entity that emits the component Connections: [{"signal": "touched", "target": 7, "function": "open"}]
+    /// calls the exported function open(self, data, from) of entity 7's script. The engine emits "touched" and "parted"
+    /// when a body begins and ends to touch another, whose id is the data, and "removed" when an entity is deleted, with
+    /// its components as data. Scripts and the emit command emit any other.
+    Connections {},
     /// Find entities that have every component in `with` and none in `without`. Values of the types in `fetch` come back.
     /// With empty lists: every entity in the scene.
     Query {
@@ -138,6 +146,15 @@ pub enum Command {
         #[serde(default)]
         bindings: Option<Vec<Binding>>,
     },
+    /// Emit a signal of an entity, as its script could. Those that its Connections name are called at the end of the next
+    /// tick. Only while the game runs or is paused.
+    Emit {
+        id: Id,
+        signal: String,
+        /// Any JSON.
+        #[serde(default)]
+        data: Value,
+    },
     /// End the game and put the scene back as it was before Play.
     Stop {},
 
@@ -158,7 +175,8 @@ pub enum Command {
     Focus { ids: Vec<Id> },
     /// Choose what dragging the gizmo in the view does.
     UseTool { tool: Tool },
-    /// The entity seen at a point of the view, in pixels from its top left.
+    /// What is seen at a point of the view, in pixels from its top left: the entity, and where in the world its surface is
+    /// hit, to put something there. Where no entity is, the ground: the plane at height 0. Nothing for the sky.
     Pick { x: f32, y: f32 },
     /// Say in words what a picture would show: the entities in view, nearest first, with their place in the picture.
     /// Cheaper than a screenshot.
@@ -229,6 +247,16 @@ pub struct Hit {
     /// Which way the surface faces there.
     pub normal: [f32; 3],
     pub distance: f32,
+}
+
+/// What is at a point of the view.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Picked {
+    /// None: the ground, with no entity there.
+    pub id: Option<Id>,
+    pub point: [f32; 3],
+    /// Which way the surface faces there.
+    pub normal: [f32; 3],
 }
 
 /// What the gizmo on the selected entities does.
@@ -412,6 +440,17 @@ pub struct Script {
     pub error: Option<ScriptError>,
 }
 
+/// A function that is called on `target` when `from` emits a signal.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Connection {
+    pub from: Id,
+    pub signal: String,
+    pub target: Id,
+    pub function: String,
+    /// Why it can't be called.
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "is", content = "value", rename_all = "snake_case")]
 pub enum Reply {
@@ -419,10 +458,11 @@ pub enum Reply {
     Status(Status),
     Types(Vec<Type>),
     Scripts(Vec<Script>),
+    Connections(Vec<Connection>),
     Entities(Vec<Entity>),
     Entity(Entity),
     Spawned(Id),
-    Picked(Option<Id>),
+    Picked(Option<Picked>),
     /// One reply an edit, in order.
     Batch(Vec<Reply>),
     Seen(Vec<Seen>),

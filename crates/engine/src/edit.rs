@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use bevy::prelude::*;
 use bevy::reflect::TypeRegistry;
 use locus_protocol::{Command, CommandError, Components, Entity as Shown, Id, Mode, Reply};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::author::{Authored, component_of};
 use crate::ids::{Ids, SceneId};
@@ -15,6 +15,7 @@ use crate::look::Selection;
 use crate::mode::Game;
 use crate::scene::SceneFile;
 use crate::script::Project;
+use crate::signal;
 
 /// An entity as people and agents made it.
 #[derive(Clone, Debug, PartialEq)]
@@ -389,6 +390,14 @@ pub fn carry_out(
         after.insert(id, saved);
     }
     world.resource_mut::<Ids>().next = next;
+    if world.resource::<Game>().mode() != Mode::Edit {
+        for (id, _) in after.iter().filter(|(_, saved)| saved.is_none()) {
+            // One made in this very edit was never there.
+            let _ = signal::emit(world, *id, signal::REMOVED, |world| {
+                json!(read(world, *id).map(|record| record.components))
+            });
+        }
+    }
     apply(world, &after);
     record(world, before, after, gesture);
     Ok(reply)

@@ -36,20 +36,29 @@ fn tick(mine: &[Id], dt: f32) {
         }
     }
 
-    // Named by place on the keyboard; also "MouseLeft".
-    if down("KeyW").unwrap() { info!("held") }
-    if pressed("KeyW").unwrap() { info!("went down since the last tick") }
-    if released("KeyW").unwrap() { info!("was let go since the last tick") }
-    let (right, downwards) = pointer().unwrap(); // pixels since the last tick
+    let (right, forward) = value("move").unwrap(); // of an action of input.json; the second is 0 if it has one axis
+    if down("jump").unwrap() { info!("held") } // also a key by its place, "KeyW", or "MouseLeft"
+    if pressed("jump").unwrap() { rumble(1.0, 0.5, 0.2).unwrap() } // went down since the last tick; motors, seconds
+    if released("jump").unwrap() { use_context("walking", true).unwrap() } // turns a context of input.json on or off
+    let moved = pointer().unwrap(); // pixels right and down since the last tick
 
     let lights = query(&["DirectionalLight", "Transform"], &[]).unwrap(); // ids of those that have all of these
     let scenery = query(&["Shape"], &["Script"]).unwrap(); // that have the first, not the second
-    info!("{ticks} {right} {downwards} {lights:?} {scenery:?}"); // also warn! and error!
+    info!("{ticks} {right} {forward} {moved:?} {lights:?} {scenery:?}"); // also warn! and error!
 
     let numbers = read_transforms(mine).unwrap(); // fast for thousands: 10 numbers each, translation, rotation, scale
     write_transforms(mine, &numbers).unwrap();
+
+    for &id in mine {
+        emit(id, "ticked", json!({"ticks": ticks})).unwrap(); // calls what its Connections say
+    }
 }
-script!(tick);
+
+// For a signal: the entity that hears it, the data as any type that serde reads, and the one that emitted it.
+fn heard(this: Id, data: Value, from: Id) {
+    info!("{this} {data} {from}");
+}
+script!(tick, heard); // the tick, then every function for signals
 ```
 
 There are no files, threads, clocks or other crates. A tick that takes more than 2 seconds is ended.

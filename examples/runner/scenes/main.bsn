@@ -66,4 +66,12 @@ bevy_ecs::hierarchy::Children [
         rotation: glam::Quat { x: -0.17364818, y: 0.0, z: 0.0, w: 0.9848077 },
     }
     bevy_camera::visibility::Visibility::Inherited
+    --
+    #Coin
+    locus::Id(5)
+    locus::Instance("scenes/coin.bsn")
+    bevy_transform::components::transform::Transform {
+        translation: glam::Vec3 { x: 1.5, y: 0.9, z: 4.0 },
+    }
+    bevy_camera::visibility::Visibility::Inherited
 ]

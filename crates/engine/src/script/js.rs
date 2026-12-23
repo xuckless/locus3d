@@ -12,6 +12,7 @@ use super::Program;
 use super::host::Host;
 use super::js_values::{IMPORTS, ToJs, name, string};
 use super::watchdog::{BUDGET, Watchdog};
+use crate::signal::Call;
 
 /// The module scripts import.
 const MODULE: &str = "locus";
@@ -28,7 +29,7 @@ thread_local! {
 }
 
 /// What one call into a script leaves behind besides its result. Lives in the isolate.
-struct Call {
+struct Entry {
     started: Instant,
     context: Global<v8::Context>,
     rejected: Option<Global<v8::Value>>,
@@ -69,7 +70,7 @@ impl Js {
         action: impl for<'s, 'i> FnOnce(&mut PinScope<'s, 'i>) -> Option<T>,
     ) -> Result<T, ScriptError> {
         let Self { isolate, watchdog } = self;
-        isolate.set_slot(Call {
+        isolate.set_slot(Entry {
             started: Instant::now(),
             context: context.clone(),
             rejected: None,
@@ -79,7 +80,7 @@ impl Js {
             v8::scope_with_context!(let scope, isolate, context);
             v8::tc_scope!(let scope, scope);
             let result = watchdog.watch(|| action(scope));
-            let call = scope.remove_slot::<Call>().expect("set above");
+            let call = scope.remove_slot::<Entry>().expect("set above");
             let rejected = call.rejected.map(|value| Local::new(scope, value));
             let failed = |place: Option<(usize, usize)>, text: String| ScriptError {
                 line: place.map(|(line, _)| line as u32),
@@ -136,7 +137,7 @@ unsafe extern "C" fn on_timeout(mut isolate: v8::UnsafeRawIsolatePtr, _: *mut st
     // SAFETY: V8 calls this with the isolate it is running.
     let isolate = unsafe { v8::Isolate::ref_from_raw_isolate_ptr_mut(&mut isolate) };
     v8::scope!(let scope, isolate);
-    let context = match scope.get_slot::<Call>() {
+    let context = match scope.get_slot::<Entry>() {
         Some(call) if call.started.elapsed() >= BUDGET => call.context.clone(),
         // The request came late: that script is done, and another call may be running.
         _ => return,
@@ -148,7 +149,7 @@ unsafe extern "C" fn on_timeout(mut isolate: v8::UnsafeRawIsolatePtr, _: *mut st
     let at = frame.map_or((0, 0), |frame| {
         (frame.get_line_number(), frame.get_column())
     });
-    scope.get_slot_mut::<Call>().expect("matched above").stuck = Some(at);
+    scope.get_slot_mut::<Entry>().expect("matched above").stuck = Some(at);
     scope.terminate_execution();
 }
 
@@ -161,7 +162,7 @@ unsafe extern "C" fn on_reject(message: v8::PromiseRejectMessage) {
         v8::PromiseRejectEvent::PromiseHandlerAddedAfterReject => None,
         _ => return,
     };
-    if let Some(call) = scope.get_slot_mut::<Call>() {
+    if let Some(call) = scope.get_slot_mut::<Entry>() {
         call.rejected = rejected;
     }
 }
@@ -171,6 +172,8 @@ pub struct JsProgram {
     path: String,
     context: Global<v8::Context>,
     tick: Global<v8::Function>,
+    module: Global<v8::Module>,
+    functions: Vec<String>,
     /// Moves the script's clock on.
     pass: Global<v8::Function>,
 }
@@ -187,6 +190,17 @@ fn export<'s>(
         scope,
         Local::<v8::Function>::try_from(found).ok()?,
     ))
+}
+
+/// The names of the functions a module exports for signals.
+fn functions(scope: &PinScope, module: Local<v8::Module>) -> Option<Vec<String>> {
+    let exports = module.get_module_namespace().to_object(scope)?;
+    let names = exports.get_own_property_names(scope, Default::default())?;
+    let names = (0..names.length()).filter_map(|index| names.get_index(scope, index));
+    let functions =
+        names.filter(|name| (exports.get(scope, *name)).is_some_and(|export| export.is_function()));
+    let functions = functions.map(|name| name.to_rust_string_lossy(scope));
+    Some(functions.filter(|name| name != "tick").collect())
 }
 
 impl JsProgram {
@@ -222,22 +236,30 @@ impl JsProgram {
                     let module = compile(scope, path, source)?;
                     module.instantiate_module(scope, resolve)?;
                     module.evaluate(scope)?;
-                    Some((export(scope, module, "tick")?, pass))
+                    let tick = export(scope, module, "tick")?;
+                    let functions = functions(scope, module)?;
+                    Some((tick, Global::new(scope, module), functions, pass))
                 },
             );
-            let (tick, pass) = started?;
+            let (tick, module, functions, pass) = started?;
             Ok(Self {
                 path: path.into(),
                 context,
                 tick,
+                module,
+                functions,
                 pass,
             })
         })
     }
 }
 
-impl Program for JsProgram {
-    fn tick(&mut self, world: &mut World, mine: &[u64], dt: f32) -> Result<(), ScriptError> {
+impl JsProgram {
+    fn run(
+        &self,
+        world: &mut World,
+        call: impl for<'s, 'i> FnOnce(&mut PinScope<'s, 'i>) -> Option<Local<'s, v8::Value>>,
+    ) -> Result<(), ScriptError> {
         JS.with(|js| {
             let mut js = js.borrow_mut();
             js.host().enter(world);
@@ -245,18 +267,41 @@ impl Program for JsProgram {
                 &self.path,
                 &self.context,
                 "the script gave no answer",
-                |scope| {
-                    let this = v8::undefined(scope).into();
-                    let dt = dt.to_js(scope);
-                    Local::new(scope, &self.pass).call(scope, this, &[dt])?;
-                    let mine = mine.to_vec().to_js(scope);
-                    Local::new(scope, &self.tick)
-                        .call(scope, this, &[mine, dt])
-                        .map(|_| ())
-                },
+                |scope| call(scope).map(|_| ()),
             );
             js.host().leave(world);
             result
+        })
+    }
+}
+
+impl Program for JsProgram {
+    fn tick(&mut self, world: &mut World, mine: &[u64], dt: f32) -> Result<(), ScriptError> {
+        self.run(world, |scope| {
+            let this = v8::undefined(scope).into();
+            let dt = dt.to_js(scope);
+            Local::new(scope, &self.pass).call(scope, this, &[dt])?;
+            let mine = mine.to_vec().to_js(scope);
+            Local::new(scope, &self.tick).call(scope, this, &[mine, dt])
+        })
+    }
+
+    fn functions(&self) -> &[String] {
+        &self.functions
+    }
+
+    fn receive(&mut self, world: &mut World, call: &Call) -> Result<(), ScriptError> {
+        self.run(world, |scope| {
+            let this = v8::undefined(scope).into();
+            let module = Local::new(scope, &self.module);
+            let function = export(scope, module, &call.function)?;
+            let data = string(scope, &call.data);
+            let arguments = [
+                call.target.0.to_js(scope),
+                v8::json::parse(scope, data)?,
+                call.from.0.to_js(scope),
+            ];
+            Local::new(scope, &function).call(scope, this, &arguments)
         })
     }
 

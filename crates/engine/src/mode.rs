@@ -14,6 +14,8 @@
 //! | Save | yes | writes the scene that Stop brings back | the same |
 //! | Hold | from the first tick of the game | from the next tick | from the next tick |
 //! | Scripts | builds and starts them, to check | what runs, and what went wrong | the same |
+//! | Connections | checks them | the same | the same |
+//! | Emit | refused | called at the end of the next tick | the same |
 //! | UseContext | refused | until the game ends | the same |
 //! | the rest | yes | yes | yes |
 //!
@@ -32,6 +34,7 @@ use locus_protocol::{Command, CommandError, Mode};
 
 use crate::edit::{self, Records};
 use crate::{TICK_HZ, action, input, script};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
     Play,

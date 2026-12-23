@@ -1,6 +1,6 @@
-//! The view: frames from the engine to the editor that started it, and the pointer back. Typed messages over a unix
-//! socket that keeps message bounds, with dmabufs beside them (SCM_RIGHTS). The engine gets its end as stdin.
-//! Only pixels and pointer: whatever an agent should be able to do too is a `locus_protocol::Command`.
+//! The view: frames from the engine to the editor that started it, and the pointer and the keys back. Typed messages over
+//! a unix socket that keeps message bounds, with dmabufs beside them (SCM_RIGHTS). The engine gets its end as stdin.
+//! Only what a window gives and takes: whatever an agent should be able to do too is a `locus_protocol::Command`.
 
 use std::{
     io::{self, IoSlice, IoSliceMut},
@@ -68,6 +68,14 @@ pub enum Input {
     },
     Wheel {
         lines: f32,
+    },
+    /// Without the repeats. The editor lets go of every key when the view loses the focus.
+    Key {
+        /// Where the key is: a name of Bevy's `KeyCode`.
+        code: String,
+        /// What it means: a name of Bevy's `Key`, or the text it types.
+        key: String,
+        pressed: bool,
     },
 }
 

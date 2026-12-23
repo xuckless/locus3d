@@ -19,12 +19,15 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
 use bevy::prelude::*;
-use locus_protocol::{Id, Level, Mode, Script as Listed, ScriptError, ScriptState};
+use locus_protocol::{
+    CommandError, Connection, Id, Level, Mode, Script as Listed, ScriptError, ScriptState,
+};
 
 pub use host::wit::input::Moment;
 
 use crate::ids::{Ids, SceneId};
 use crate::mode::Game;
+use crate::signal::{self, Call, Connections, Signals};
 use crate::{execute, server};
 use build::{Artifact, LANGUAGES, unplaced};
 use wasm::Wasm;
@@ -45,13 +48,18 @@ pub struct Project(pub PathBuf);
 /// A started script, whatever runs it.
 trait Program {
     fn tick(&mut self, world: &mut World, mine: &[u64], dt: f32) -> Result<(), ScriptError>;
+    /// The functions that signals can call.
+    fn functions(&self) -> &[String];
+    /// Calls one of them.
+    fn receive(&mut self, world: &mut World, call: &Call) -> Result<(), ScriptError>;
     /// Takes what it said since the last time.
     fn said(&mut self) -> Vec<(Level, String)>;
 }
 
 enum Build {
     Going(Receiver<Result<Artifact, ScriptError>>),
-    Done(Result<Artifact, ScriptError>),
+    /// With the functions that signals can call.
+    Done(Result<(Artifact, Vec<String>), ScriptError>),
 }
 
 enum Run {
@@ -198,6 +206,7 @@ impl File {
         self.build = Build::Done(match started {
             Ok((artifact, mut program)) => {
                 let first = program.said();
+                let functions = program.functions().to_vec();
                 if mode != Mode::Edit {
                     if !matches!(self.run, Run::Never) {
                         said.push((Level::Info, "reloaded".into()));
@@ -205,7 +214,7 @@ impl File {
                     said.extend(first);
                     self.run = Run::Running(program);
                 }
-                Ok(artifact)
+                Ok((artifact, functions))
             }
             Err(error) => {
                 said.push((Level::Error, placed(file, &error)));
@@ -213,6 +222,51 @@ impl File {
             }
         });
         said
+    }
+
+    /// Whether the next tick waits for it: a new version of a running script is not waited for.
+    fn is_awaited(&self) -> bool {
+        matches!((&self.build, &self.run), (Build::Going(_), Run::Never))
+    }
+
+    /// Those that signals can call, if it could be started.
+    fn functions(&self) -> Option<&[String]> {
+        match (&self.run, &self.build) {
+            (Run::Running(program), _) => Some(program.functions()),
+            (_, Build::Done(Ok((_, functions)))) => Some(functions),
+            _ => None,
+        }
+    }
+
+    /// Runs something of the script, which is started first if it has not been in this game. One that fails stands still
+    /// from then on.
+    fn run(
+        &mut self,
+        world: &mut World,
+        name: &str,
+        wasm: &Wasm,
+        run: impl FnOnce(&mut dyn Program, &mut World) -> Result<(), ScriptError>,
+    ) {
+        if let (Run::Never, Build::Done(Ok((artifact, _)))) = (&self.run, &self.build) {
+            let Project(project) = world.resource();
+            self.run = match artifact.start(project, name, wasm) {
+                Ok(program) => Run::Running(program),
+                Err(error) => {
+                    say(world, name, vec![(Level::Error, placed(name, &error))]);
+                    Run::Failed(error)
+                }
+            };
+        }
+        let Run::Running(program) = &mut self.run else {
+            return;
+        };
+        let result = run(&mut **program, world);
+        let mut said = program.said();
+        if let Err(error) = result {
+            said.push((Level::Error, placed(name, &error)));
+            self.run = Run::Failed(error);
+        }
+        say(world, name, said);
     }
 }
 
@@ -268,11 +322,9 @@ fn all(world: &mut World, fits: fn(&File) -> bool) -> bool {
     (used.keys()).all(|file| scripts.files.get(file).is_some_and(fits))
 }
 
-/// Whether the next tick can run: a new version of a running script is not waited for.
+/// Whether the next tick can run.
 pub fn built(world: &mut World) -> bool {
-    all(world, |file| {
-        !matches!((&file.build, &file.run), (Build::Going(_), Run::Never))
-    })
+    all(world, |file| !file.is_awaited())
 }
 
 /// Whether `list` knows about the files as they are now.
@@ -307,6 +359,73 @@ pub fn list(world: &mut World) -> Vec<Listed> {
     used.into_iter().map(row).collect()
 }
 
+/// The `Connections` command.
+pub fn connections(world: &mut World) -> Vec<Connection> {
+    with(world, |world, scripts| {
+        let mut emitters = world.query::<(&SceneId, &Connections)>();
+        let mut all: Vec<Connection> = emitters
+            .iter(world)
+            .flat_map(|(id, connections)| connections.0.iter().map(move |to| (id.0, to)))
+            .map(|(from, to)| Connection {
+                from,
+                signal: to.signal.clone(),
+                target: Id(to.target),
+                function: to.function.clone(),
+                error: trouble(world, scripts, Id(to.target), &to.function),
+            })
+            .collect();
+        // Those of one entity stay in its order.
+        all.sort_by_key(|connection| connection.from);
+        all
+    })
+}
+
+fn script_of(world: &World, id: Id) -> Option<&str> {
+    let script = world.get::<Script>(world.resource::<Ids>().get(id)?)?;
+    (!script.file.is_empty()).then_some(&script.file)
+}
+
+/// Why a signal can't call a function of an entity.
+fn trouble(world: &World, scripts: &Scripts, target: Id, function: &str) -> Option<String> {
+    if world.resource::<Ids>().get(target).is_none() {
+        return Some(CommandError::NoEntity(target).to_string());
+    }
+    let Some(file) = script_of(world, target) else {
+        return Some(format!("entity {} has no Script", target.0));
+    };
+    match scripts.files.get(file).and_then(File::functions) {
+        None => Some(format!("{file} does not run; `scripts` says why")),
+        Some(known) if known.iter().any(|known| known == function) => None,
+        Some(known) => Some(format!(
+            "{file} exports no function {function:?} for signals; it has {known:?}"
+        )),
+    }
+}
+
+/// At the end of a tick: calls the functions that the signals since the last one lead to.
+pub fn deliver(world: &mut World) {
+    with(world, |world, scripts| {
+        while let Some(call) = signal::next(world) {
+            let name = script_of(world, call.target).map(str::to_owned);
+            if let Some(name) = &name
+                && scripts.files.get(name).is_none_or(File::is_awaited)
+            {
+                signal::postpone(world, call);
+                continue;
+            }
+            if let Some(trouble) = trouble(world, scripts, call.target, &call.function) {
+                signal::tell(world, format!("{call}: {trouble}"));
+                continue;
+            }
+            let name = name.expect("without one there is trouble");
+            let file = scripts.files.get_mut(&name).expect("asked above");
+            file.run(world, &name, &scripts.wasm, |program, world| {
+                program.receive(world, &call)
+            });
+        }
+    });
+}
+
 /// For a game that has just begun: the files as they are now, and nothing of an earlier run.
 pub fn begin(world: &mut World) {
     end(world);
@@ -315,6 +434,7 @@ pub fn begin(world: &mut World) {
 
 /// For a game that has just ended.
 pub fn end(world: &mut World) {
+    world.insert_resource(Signals::default());
     for file in world.non_send_mut::<Scripts>().files.values_mut() {
         file.run = Run::Never;
     }
@@ -324,42 +444,20 @@ pub fn end(world: &mut World) {
 fn tick(world: &mut World) {
     let used = used(world);
     let dt = world.resource::<Time>().delta_secs();
-    let Project(project) = world.resource::<Project>().clone();
     with(world, |world, Scripts { files, wasm }| {
         for (name, ids) in used {
             // One that came into use in the middle of a frame is not there yet.
             let Some(file) = files.get_mut(&name) else {
                 continue;
             };
-            if let (Run::Never, Build::Done(Ok(artifact))) = (&file.run, &file.build) {
-                file.run = match artifact.start(&project, &name, wasm) {
-                    Ok(program) => Run::Running(program),
-                    Err(error) => {
-                        say(world, &name, vec![(Level::Error, placed(&name, &error))]);
-                        Run::Failed(error)
-                    }
-                };
-            }
-            let Run::Running(program) = &mut file.run else {
-                continue;
-            };
             // The scripts before it may have taken some away.
-            let still = |id: &Id| {
-                let entity = world.resource::<Ids>().get(*id)?;
-                let script = world.get::<Script>(entity)?;
-                (script.file == name).then_some(id.0)
-            };
-            let mine: Vec<u64> = ids.iter().filter_map(still).collect();
-            if mine.is_empty() {
-                continue;
+            let still = |id: &Id| script_of(world, *id) == Some(&name);
+            let mine: Vec<u64> = (ids.iter().filter(|id| still(id))).map(|id| id.0).collect();
+            if !mine.is_empty() {
+                file.run(world, &name, wasm, |program, world| {
+                    program.tick(world, &mine, dt)
+                });
             }
-            let result = program.tick(world, &mine, dt);
-            let mut said = program.said();
-            if let Err(error) = result {
-                said.push((Level::Error, placed(&name, &error)));
-                file.run = Run::Failed(error);
-            }
-            say(world, &name, said);
         }
     });
 }

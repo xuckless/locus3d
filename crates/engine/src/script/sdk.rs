@@ -12,7 +12,7 @@ pub mod bindings {
     });
 }
 
-use bindings::locus::script::{entities, input, physics};
+use bindings::locus::script::{entities, input, physics, signals};
 use serde::{Serialize, de::DeserializeOwned};
 
 pub use bindings::locus::script::logging::{Level, log};
@@ -60,19 +60,28 @@ pub fn spawn(components: impl Serialize, parent: Option<Id>) -> Result<Id> {
 }
 pub use entities::{despawn, read_transforms, write_transforms};
 
-/// Held in this tick.
-pub fn down(key: &str) -> Result<bool> {
-    input::is(key, input::Moment::Down)
+/// Held in this tick: an action of the project's input.json, or else a key or a button of the mouse.
+pub fn down(name: &str) -> Result<bool> {
+    input::is(name, input::Moment::Down)
 }
 /// Went down since the last tick.
-pub fn pressed(key: &str) -> Result<bool> {
-    input::is(key, input::Moment::Pressed)
+pub fn pressed(name: &str) -> Result<bool> {
+    input::is(name, input::Moment::Pressed)
 }
 /// Was let go since the last tick.
-pub fn released(key: &str) -> Result<bool> {
-    input::is(key, input::Moment::Released)
+pub fn released(name: &str) -> Result<bool> {
+    input::is(name, input::Moment::Released)
 }
-pub use input::pointer;
+pub use input::{pointer, rumble, use_context};
+/// How much of an action there is: right and up for a 2D axis, else the second is 0.
+pub fn value(action: &str) -> Result<(f32, f32)> {
+    let amount = input::value(action)?;
+    Ok((amount[0], amount.get(1).copied().unwrap_or_default()))
+}
+/// Calls the functions that the entity's Connections name for this signal, at the end of this tick.
+pub fn emit(entity: Id, signal: &str, data: impl Serialize) -> Result<()> {
+    signals::emit(entity, signal, &text(data)?)
+}
 pub use physics::{cast, get_velocity as velocity, push, set_velocity};
 
 #[macro_export]
@@ -82,19 +91,40 @@ macro_rules! warn { ($($text:tt)*) => { $crate::log($crate::Level::Warn, &format
 #[macro_export]
 macro_rules! error { ($($text:tt)*) => { $crate::log($crate::Level::Error, &format!($($text)*)) } }
 
-/// Exports `$tick: fn(&[Id], f32)` as the script. A panic tells its message before it traps, because the trap itself only
-/// knows where it was.
+/// A panic tells its message before it traps, because the trap itself only knows where it was.
+#[doc(hidden)]
+pub fn tell_panics() {
+    std::panic::set_hook(Box::new(|panic| {
+        log(Level::Error, panic.payload_as_str().unwrap_or("panicked"));
+    }));
+}
+
+/// The data of a signal as the type its function takes.
+#[doc(hidden)]
+pub fn data<T: DeserializeOwned>(json: &str) -> T {
+    serde_json::from_str(json).unwrap_or_else(|error| panic!("the signal's data {json}: {error}"))
+}
+
+/// Exports `$tick: fn(&[Id], f32)` as the script, and after it the functions that signals call, each a
+/// `fn(this: Id, data: T, from: Id)` with any `T` that serde reads, such as `Value`.
 #[macro_export]
 macro_rules! script {
-    ($tick:path) => {
+    ($tick:path $(, $function:ident)* $(,)?) => {
         struct Exported;
         impl $crate::bindings::Guest for Exported {
             fn tick(mine: Vec<$crate::Id>, dt: f32) {
-                std::panic::set_hook(Box::new(|panic| {
-                    let text = panic.payload_as_str().unwrap_or("panicked");
-                    $crate::log($crate::Level::Error, text);
-                }));
+                $crate::tell_panics();
                 $tick(&mine, dt)
+            }
+            fn functions() -> Vec<String> {
+                vec![$(stringify!($function).into()),*]
+            }
+            fn receive(function: String, _this: $crate::Id, _data: String, _from: $crate::Id) {
+                $crate::tell_panics();
+                match function.as_str() {
+                    $(stringify!($function) => $function(_this, $crate::data(&_data), _from),)*
+                    _ => unreachable!("the engine calls only what `functions` names"),
+                }
             }
         }
         $crate::bindings::export_script!(Exported with_types_in $crate::bindings);

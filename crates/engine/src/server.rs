@@ -204,7 +204,16 @@ fn announce(world: &mut World) {
     };
     if logs.len() > LINES {
         let left_out = logs.len() - LINES;
-        logs.truncate(LINES);
+        // Those that matter most, and in the order they came.
+        let mut kept: Vec<(usize, Log)> = logs.into_iter().enumerate().collect();
+        kept.sort_by_key(|(_, log)| match log.level {
+            Level::Error => 0,
+            Level::Warn => 1,
+            Level::Info => 2,
+        });
+        kept.truncate(LINES);
+        kept.sort_by_key(|(place, _)| *place);
+        logs = kept.into_iter().map(|(_, log)| log).collect();
         logs.push(Log {
             level: Level::Warn,
             from: module_path!().into(),

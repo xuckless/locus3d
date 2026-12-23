@@ -89,13 +89,20 @@ fn all_that_the_guide_shows_works() {
             "AGENTS.md",
             "README.md",
             "scenes/main.bsn",
+            "scenes/coin.bsn",
             "playtest.jsonl",
         ] {
-            assert!(!read(file).contains(['{', '}']) || !read(file).contains("{name}"));
+            let other = match extension {
+                "rs" => ".ts\"",
+                _ => ".rs\"",
+            };
+            for left in ["{name}", "{guide}", other] {
+                assert!(!read(file).contains(left), "{file} says {left}");
+            }
         }
         let blocks = blocks(&guide);
         let kinds: Vec<&str> = blocks.iter().map(|(kind, _)| *kind).collect();
-        assert_eq!(kinds, ["sh", "sh", "bsn", extension, "jsonl"]);
+        assert_eq!(kinds, ["sh", "sh", "bsn", extension, "sh", "jsonl"]);
         for (kind, code) in blocks {
             match kind {
                 "sh" => {
@@ -136,13 +143,14 @@ fn all_that_the_guide_shows_works() {
                     fs::write(game.join(&file), code).unwrap();
                     desk.plays(&format!(
                         r#"{{"do": "open", "path": "scenes/main.bsn"}}
-{{"do": "insert", "id": 1, "components": {{"Script": {{"file": "{file}"}}}}}}
+{{"do": "insert", "id": 1, "components": {{"Script": {{"file": "{file}"}}, "Connections": [{{"signal": "ticked", "target": 1, "function": "heard"}}]}}}}
 {{"do": "pause"}}
-{{"do": "hold", "keys": ["KeyW"], "pointer": [1, 2]}}
+{{"do": "hold", "actions": {{"jump": 1}}, "pointer": [1, 2]}}
 {{"do": "step", "ticks": 2}}
 {{"do": "hold"}}
 {{"do": "step", "ticks": 2}}
-{{"command": {{"do": "scripts"}}, "expect": {{"value": [{{"file": "{file}", "state": "running", "error": null}}]}}}}"#
+{{"command": {{"do": "scripts"}}, "expect": {{"value": [{{"state": "running"}}, {{"file": "{file}", "state": "running", "error": null}}]}}}}
+{{"command": {{"do": "connections"}}, "expect": {{"value": [{{"error": null}}, {{"error": null}}]}}}}"#
                     ));
                 }
             }

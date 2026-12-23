@@ -25,7 +25,8 @@ pub struct Branch {
 }
 
 /// The first of these types an entity has gives its icon in the tree. A type the engine lacks is skipped.
-pub const ICONS: [(&str, &str); 6] = [
+pub const ICONS: [(&str, &str); 7] = [
+    ("Instance", "clapperboard"),
     ("Camera3d", "video"),
     ("DirectionalLight", "sun"),
     ("PointLight", "lightbulb"),
@@ -49,6 +50,14 @@ impl Known {
 
     pub fn has_type(&self, name: &str) -> bool {
         self.types.iter().any(|known| known.name == name)
+    }
+
+    /// The scene file an entity stands for or is part of, by its path in the project.
+    pub fn instanced(&self, id: Id) -> Option<&str> {
+        let find = |id| self.entities.iter().find(|entity| entity.id == id);
+        let mut line = std::iter::successors(find(id), |entity| find(entity.parent?));
+        line.find_map(|entity| entity.components.get("Instance")?.as_str())
+            .filter(|file| !file.is_empty())
     }
 
     /// What is wrong with the script of an entity, and its file.
@@ -165,6 +174,34 @@ pub mod tests {
         ];
         for (name, entities, expected) in rows {
             assert_eq!(text(&known(entities, &[]).tree()), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_instance_and_what_is_in_it_name_their_file() {
+        let mut scene = known(
+            &[
+                (1, None),
+                (2, Some(1)),
+                (3, Some(2)),
+                (4, Some(3)),
+                (5, None),
+            ],
+            &[],
+        );
+        for (index, file) in [(1, "tree.bsn"), (2, "leaf.bsn"), (4, "")] {
+            let instance = Components::from([("Instance".into(), file.into())]);
+            scene.entities[index].components = instance;
+        }
+        let rows = [
+            (1, None),
+            (2, Some("tree.bsn")),
+            (3, Some("leaf.bsn")),
+            (4, Some("leaf.bsn")),
+            (5, None),
+        ];
+        for (id, expected) in rows {
+            assert_eq!(scene.instanced(Id(id)), expected, "{id}");
         }
     }
 

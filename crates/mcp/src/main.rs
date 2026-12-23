@@ -31,7 +31,7 @@ used; otherwise see engine_list, engine_connect and engine_start.
 - Make related edits in one batch: all or nothing, and one undo.
 - Playtest: play, pause, hold the keys, step some ticks, check with look, query or screenshot, then stop (which puts \
 the scene back). pause, hold and step give the same result every time.
-- After writing a script or an odd result, call scripts for the state and last error of each, and read engine_log.";
+- After writing a script or an odd result, call scripts for the state and last error of each, connections for signals that go nowhere, and read engine_log.";
 
 struct Server {
     tools: Vec<Tool>,

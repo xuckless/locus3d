@@ -1,6 +1,6 @@
-//! The engine's side of the editor's viewport: frames go out as shared GPU memory, the pointer and the size come in. The
-//! pointer goes on through Bevy's window and input messages, so neither the editing tools nor a game can tell the panel
-//! from a window.
+//! The engine's side of the editor's viewport: frames go out as shared GPU memory, the pointer, the keys
+//! and the size come in. They go on through Bevy's window and input messages, so neither the editing tools nor a game can
+//! tell the panel from a window.
 
 mod dmabuf;
 mod export;
@@ -15,6 +15,7 @@ use std::thread;
 use std::time::Duration;
 
 use bevy::camera::RenderTarget;
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::input::touch::TouchPhase;
 use bevy::input::{ButtonState, InputSystems};
@@ -23,6 +24,7 @@ use bevy::window::{CursorMoved, PrimaryWindow, WindowResized};
 use locus_view::{Button, Input, Socket, ToEditor, ToEngine};
 
 use crate::cameras::Canvas;
+use crate::input::named;
 use crate::picture;
 use export::{ExportPlugin, Viewport};
 use ring::SlotEvent;
@@ -164,9 +166,13 @@ fn listen(world: &mut World) {
 fn pass(world: &mut World, input: &Input, pointer: &mut Option<Vec2>) {
     let mut windows = world.query_filtered::<(Entity, &mut Window), With<PrimaryWindow>>();
     let (window, mut state) = windows.single_mut(world).expect("the window in name");
-    match *input {
+    let button_state = |pressed: bool| match pressed {
+        true => ButtonState::Pressed,
+        false => ButtonState::Released,
+    };
+    match input {
         Input::Resize { width, height } => {
-            let size = uvec2(width, height).clamp(UVec2::ONE, UVec2::splat(WIDEST));
+            let size = uvec2(*width, *height).clamp(UVec2::ONE, UVec2::splat(WIDEST));
             state.resolution.set_physical_resolution(size.x, size.y);
             let image = world.resource::<Viewport>().image.clone();
             if let Some(mut image) = world.resource_mut::<Assets<Image>>().get_mut(&image) {
@@ -178,25 +184,21 @@ fn pass(world: &mut World, input: &Input, pointer: &mut Option<Vec2>) {
                 height: size.y as f32,
             });
         }
-        Input::PointerMove { x, y } => move_to(world, vec2(x, y), pointer),
+        Input::PointerMove { x, y } => move_to(world, vec2(*x, *y), pointer),
         Input::PointerButton {
             button,
             x,
             y,
             pressed,
         } => {
-            move_to(world, vec2(x, y), pointer);
+            move_to(world, vec2(*x, *y), pointer);
             world.write_message(MouseButtonInput {
                 button: match button {
                     Button::Left => MouseButton::Left,
                     Button::Middle => MouseButton::Middle,
                     Button::Right => MouseButton::Right,
                 },
-                state: if pressed {
-                    ButtonState::Pressed
-                } else {
-                    ButtonState::Released
-                },
+                state: button_state(*pressed),
                 window,
             });
         }
@@ -204,9 +206,28 @@ fn pass(world: &mut World, input: &Input, pointer: &mut Option<Vec2>) {
             world.write_message(MouseWheel {
                 unit: MouseScrollUnit::Line,
                 x: 0.0,
-                y: lines,
+                y: *lines,
                 window,
                 phase: TouchPhase::Moved,
+            });
+        }
+        Input::Key { code, key, pressed } => {
+            let Some(key_code) = named(code) else {
+                return warn!("the editor sent a key with no such place: {code}");
+            };
+            let logical_key = named(key).unwrap_or_else(|| Key::Character(key.as_str().into()));
+            let text = match &logical_key {
+                Key::Character(text) if *pressed => Some(text.clone()),
+                Key::Space if *pressed => Some(" ".into()),
+                _ => None,
+            };
+            world.write_message(KeyboardInput {
+                key_code,
+                logical_key,
+                state: button_state(*pressed),
+                text,
+                repeat: false,
+                window,
             });
         }
     }
