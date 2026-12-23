@@ -3,7 +3,7 @@
 
 use crate::{
     js::JsProgram,
-    plugin::Program,
+    plugin::{Engines, Program},
     report::{At, ScriptError, Stage},
     wasm::WasmProgram,
 };
@@ -29,10 +29,12 @@ pub enum Artifact {
 }
 
 impl Artifact {
-    pub fn start(self, path: &Path) -> Result<Box<dyn Program>, ScriptError> {
+    pub fn start(self, path: &Path, engines: &Engines) -> Result<Box<dyn Program>, ScriptError> {
         Ok(match self {
-            Self::JavaScript(source) => Box::new(JsProgram::start(path, &source)?),
-            Self::Component(component) => Box::new(WasmProgram::start(path, &component)?),
+            Self::JavaScript(source) => Box::new(JsProgram::start(path, &source, &engines.js)?),
+            Self::Component(component) => {
+                Box::new(WasmProgram::start(path, &component, &engines.wasm)?)
+            }
         })
     }
 }

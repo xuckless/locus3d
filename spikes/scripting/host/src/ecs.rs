@@ -5,7 +5,7 @@ use bevy::{
     ecs::{component::ComponentId, query::QueryBuilder, reflect::ReflectComponent},
     prelude::*,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 wasmtime::component::bindgen!({
     path: "../wit",
@@ -32,21 +32,23 @@ enum Phase {
 pub struct EcsHost {
     world: World,
     phase: Phase,
+    /// The script that is running, for its log lines.
     script: PathBuf,
 }
 
 impl EcsHost {
-    pub fn new(script: PathBuf) -> Self {
+    pub fn new() -> Self {
         Self {
             world: World::new(),
             phase: Phase::Outside,
-            script,
+            script: PathBuf::new(),
         }
     }
 
-    /// Takes the game world for a tick. Swapping it in keeps the engines' host state `'static`
+    /// Takes the game world for a tick of `script`. Swapping it in keeps the engines' host state `'static`
     /// without a raw pointer. Every `enter` needs a `leave` with the same world.
-    pub fn enter(&mut self, world: &mut World) {
+    pub fn enter(&mut self, script: &Path, world: &mut World) {
+        script.clone_into(&mut self.script);
         std::mem::swap(&mut self.world, world);
         self.phase = Phase::Ticking;
     }

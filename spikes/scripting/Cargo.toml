@@ -7,7 +7,7 @@ exclude = ["script-sdk", "wasvy-probe/guest"]
 [profile.release]
 debug = "line-tables-only"
 
-# For the hand-run measurements: the settings of Lumen's own release profile.
+# For the hand-run measurements: close to a shipped game's build.
 [profile.measure]
 inherits = "release"
 lto = "fat"

@@ -143,8 +143,8 @@ const IMPORT: &str = "import { query } from 'locus:script/ecs@0.1.0';\n";
 
 #[test]
 fn a_broken_edit_is_reported_and_the_engine_runs_on() {
+    // No column: the engine notices these wherever it next checks, so only the line is certain.
     let line = |line, column| At::Line { line, column };
-    let function = |name: &str| At::Function(name.into());
     let query = |body: &str| format!("{IMPORT}{body}");
     let rust =
         |body: &str| format!("fn tick(_dt: f32) {{\n    {body}\n}}\nscript_sdk::script!(tick);\n");
@@ -153,18 +153,21 @@ fn a_broken_edit_is_reported_and_the_engine_runs_on() {
         ("syntax", "ts", "export function tick(dt: number) {\n  const = 1;\n}".into(), Stage::Compile, line(2, Some(9)), ""),
         ("enum", "ts", "\nenum A { B }\nexport function tick() {}".into(), Stage::Compile, line(2, Some(1)), "enum"),
         ("no_tick", "ts", "export const tock = 1;".into(), Stage::Load, At::Unknown, "does not export tick"),
-        ("top_throw", "ts", "const a = 1;\nthrow new Error('boom');\nexport function tick() {}".into(), Stage::Load, line(2, None), "boom"),
+        ("top_throw", "ts", "const a = 1;\nthrow new Error('boom');\nexport function tick() {}".into(), Stage::Load, line(2, Some(7)), "boom"),
         ("bad_import", "ts", "import 'nowhere';\nexport function tick() {}".into(), Stage::Load, At::Unknown, "nowhere"),
-        ("too_early", "ts", query("query(['Enemy']);\nexport function tick() {}"), Stage::Load, line(2, None), "only be called inside tick"),
-        ("throw", "ts", "export function tick() {\n  throw new Error('boom');\n}".into(), Stage::Tick, function("tick"), "boom"),
-        ("type_error", "ts", "export function tick() { hit(null); }\nfunction hit(e: any) { e.health -= 1; }".into(), Stage::Tick, function("hit"), "TypeError"),
-        ("wit_error", "ts", query("export function tick() { query(['Nobody']); }"), Stage::Tick, function("tick"), "unknown-component"),
-        ("rejection", "ts", "export async function tick() { throw new Error('late'); }".into(), Stage::Tick, function("tick"), "late"),
-        ("overflow", "ts", "export function tick() { tick(); }".into(), Stage::Tick, function("tick"), "RangeError"),
+        ("too_early", "ts", query("query(['Enemy']);\nexport function tick() {}"), Stage::Load, line(2, Some(1)), "only be called inside tick"),
+        ("throw", "ts", "export function tick() {\n  throw new Error('boom');\n}".into(), Stage::Tick, line(2, Some(3)), "boom"),
+        ("type_error", "ts", "export function tick() { hit(null); }\nfunction hit(e: any) { e.health -= 1; }".into(), Stage::Tick, line(2, Some(24)), "TypeError"),
+        ("wit_error", "ts", query("export function tick() { query(['Nobody']); }"), Stage::Tick, line(2, Some(26)), "unknown-component"),
+        ("rejection", "ts", "export async function tick() { throw new Error('late'); }".into(), Stage::Tick, line(1, Some(38)), "late"),
+        ("overflow", "ts", "export function tick() { tick(); }".into(), Stage::Tick, line(1, None), "RangeError"),
+        ("endless", "ts", "export function tick() {\n  for (;;) {}\n}".into(), Stage::Tick, line(2, None), "ran for more than"),
+        ("endless_load", "ts", "for (;;) {}\nexport function tick() {}".into(), Stage::Load, line(1, None), "ran for more than"),
         ("types", "rs", rust("let _: u32 = \"no\";"), Stage::Compile, line(2, Some(18)), "mismatched types"),
         ("panic", "rs", rust("panic!(\"boom\");"), Stage::Tick, line(2, Some(5)), "unreachable"),
         ("bounds", "rs", rust("let v = std::hint::black_box(vec![0u8]);\n    drop(v[3]);"), Stage::Tick, line(3, Some(11)), "unreachable"),
         ("wit_error", "rs", rust("script_sdk::ecs::query(&[\"Nobody\".to_owned()]).unwrap();"), Stage::Tick, line(2, Some(52)), "unreachable"),
+        ("endless", "rs", rust("let mut n = 0u64;\n    while std::hint::black_box(n) < u64::MAX {\n        n = n * 3 % 7;\n    }"), Stage::Tick, line(3, None), "ran for more than"),
         ("no_export", "rs", "pub fn tock() {}".into(), Stage::Load, At::Unknown, "no export `tick`"),
     ];
     for (name, language, source, stage, at, message) in cases {
@@ -177,7 +180,10 @@ fn a_broken_edit_is_reported_and_the_engine_runs_on() {
         if stage == Stage::Tick {
             game.outcome().unwrap();
         }
-        let error = game.outcome().expect_err(&name);
+        let mut error = game.outcome().expect_err(&name);
+        if let (At::Line { column, .. }, At::Line { column: None, .. }) = (&mut error.at, &at) {
+            *column = None;
+        }
         assert_eq!((error.stage, &error.at), (stage, &at), "{name}: {error}");
         assert!(error.message.contains(message), "{name}: {error}");
         assert_eq!(error.script, game.script, "{name}");

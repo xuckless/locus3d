@@ -3,8 +3,9 @@
 
 use crate::{
     build::{Artifact, build},
+    js::{JsEngine, SharedJs},
     report::{ScriptError, ScriptEvent, ScriptLog},
-    wasm,
+    wasm::WasmEngine,
 };
 use bevy::prelude::*;
 use std::{
@@ -31,7 +32,10 @@ impl Plugin for ScriptPlugin {
             state: State::Empty,
         });
         let scripts = Scripts {
-            engine: wasm::engine(),
+            engines: Engines {
+                js: JsEngine::shared(),
+                wasm: WasmEngine::new(),
+            },
             scripts: scripts.collect(),
         };
         app.init_resource::<ScriptLog>()
@@ -41,8 +45,13 @@ impl Plugin for ScriptPlugin {
     }
 }
 
+pub struct Engines {
+    pub js: SharedJs,
+    pub wasm: WasmEngine,
+}
+
 struct Scripts {
-    engine: wasmtime::Engine,
+    engines: Engines,
     scripts: Vec<Script>,
 }
 
@@ -70,7 +79,7 @@ enum State {
 
 fn reload(world: &mut World) {
     let mut log = Vec::new();
-    let Scripts { engine, scripts } = &mut *world.non_send_mut::<Scripts>();
+    let Scripts { engines, scripts } = &mut *world.non_send_mut::<Scripts>();
     for script in scripts {
         match &script.build {
             // Comparing whole files is exact and cheap at this size; the engine proper should
@@ -81,7 +90,7 @@ fn reload(world: &mut World) {
                 };
                 if script.source.as_ref() != Some(&source) {
                     script.source = Some(source.clone());
-                    let (path, engine) = (script.path.clone(), engine.clone());
+                    let (path, engine) = (script.path.clone(), engines.wasm.engine.clone());
                     let (done, result) = channel();
                     thread::spawn(move || done.send(build(&path, source, &engine)));
                     script.build = Build::Running(result);
@@ -92,7 +101,7 @@ fn reload(world: &mut World) {
                     continue;
                 };
                 script.build = Build::Idle;
-                match result.and_then(|artifact| artifact.start(&script.path)) {
+                match result.and_then(|artifact| artifact.start(&script.path, engines)) {
                     Ok(program) => {
                         script.state = State::Running(program);
                         log.push(ScriptEvent::Loaded(script.path.clone()));

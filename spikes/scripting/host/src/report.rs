@@ -29,12 +29,7 @@ pub enum Stage {
 /// Where an error happened, as exactly as the host can tell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum At {
-    Line {
-        line: u32,
-        column: Option<u32>,
-    },
-    /// Lumen records only function names for errors thrown inside functions.
-    Function(String),
+    Line { line: u32, column: Option<u32> },
     Unknown,
 }
 
@@ -55,7 +50,6 @@ impl fmt::Display for ScriptError {
                 column: Some(column),
             } => write!(f, ":{line}:{column}")?,
             At::Line { line, column: None } => write!(f, ":{line}")?,
-            At::Function(name) => write!(f, " in {name}()")?,
             At::Unknown => {}
         }
         write!(f, " [{:?}] {}", self.stage, self.message)

@@ -197,7 +197,7 @@ pub struct Jsc {
 }
 
 impl Jsc {
-    pub fn new() -> Self {
+    pub fn create() -> Self {
         const FUNCTIONS: [(&str, Callback); 5] = [
             ("query", query),
             ("readTransforms", read_transforms),

@@ -36,7 +36,7 @@ fn set_transform<'js>(entity: BigInt<'js>, whole: Object<'js>) -> Result<()> {
 }
 
 impl QuickJs {
-    pub fn new() -> Self {
+    pub fn create() -> Self {
         let context = Context::full(&Runtime::new().unwrap()).unwrap();
         context
             .with(|ctx| -> Result<()> {

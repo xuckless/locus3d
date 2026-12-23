@@ -1,11 +1,7 @@
 //! Hand-run comparison of embedded JavaScript engines on one script.
 //! `js-bench [rounds]` starts each engine in its own process, round robin, and prints medians.
 
-mod jsc;
-mod lumen_engine;
-mod quickjs;
-mod world;
-
+use js_bench::{Js, jsc, lumen_engine, quickjs, v8_engine, world};
 use lumen::bytecode::Tier;
 use std::{
     collections::BTreeMap,
@@ -14,23 +10,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub trait Js {
-    fn eval(&mut self, source: &str);
-    fn call(&mut self, function: &str, dt: f64);
-}
-
 type Make = fn() -> Box<dyn Js>;
 /// Name, constructor, environment.
 type Row = (&'static str, Make, &'static [(&'static str, &'static str)]);
 /// The no-JIT rows stand in for platforms that forbid one.
-const ENGINES: [Row; 5] = [
+const ENGINES: [Row; 7] = [
     (
         "lumen",
         || Box::new(lumen_engine::Lumen::new(Tier::Jit)),
         &[],
     ),
-    ("jsc", || Box::new(jsc::Jsc::new()), &[]),
-    ("quickjs", || Box::new(quickjs::QuickJs::new()), &[]),
+    ("jsc", || Box::new(jsc::Jsc::create()), &[]),
+    ("quickjs", || Box::new(quickjs::QuickJs::create()), &[]),
     (
         "lumen-nojit",
         || Box::new(lumen_engine::Lumen::new(Tier::Bytecode)),
@@ -38,8 +29,14 @@ const ENGINES: [Row; 5] = [
     ),
     (
         "jsc-nojit",
-        || Box::new(jsc::Jsc::new()),
+        || Box::new(jsc::Jsc::create()),
         &[("JSC_useJIT", "0")],
+    ),
+    ("v8", || Box::new(v8_engine::V8::new("")), &[]),
+    (
+        "v8-nojit",
+        || Box::new(v8_engine::V8::new("--jitless")),
+        &[],
     ),
 ];
 

@@ -1,4 +1,4 @@
-/// Everything a locus3d script can do. Both hosts (Lumen for TypeScript, Wasmtime for components)
+/// Everything a locus3d script can do. Both hosts (V8 for TypeScript, Wasmtime for components)
 /// implement this one file. ECS calls only work while `tick` runs.
 package locus:script@0.1.0;
 
