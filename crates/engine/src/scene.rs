@@ -7,8 +7,8 @@
 use std::any::TypeId;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use bevy::prelude::*;
 use bevy::reflect::enums::VariantInfo;
@@ -37,7 +37,15 @@ const WITHOUT: &str = "locus::Without";
 #[derive(Resource, Default)]
 pub struct SceneFile(pub Option<PathBuf>);
 
-fn file_error(path: &Path, error: impl ToString) -> CommandError {
+/// Beside it first, so that a crash or a full disk leaves the old file whole.
+pub fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+    let mut beside = OsString::from(path);
+    beside.push(".new");
+    fs::write(&beside, text)?;
+    fs::rename(&beside, path)
+}
+
+pub fn file_error(path: &Path, error: impl ToString) -> CommandError {
     CommandError::File(format!("{}: {}", path.display(), error.to_string()))
 }
 
@@ -109,11 +117,7 @@ pub fn save(world: &mut World, path: Option<&Path>) -> Result<(), CommandError> 
     let text = to_text(&records, world.resource(), &registry);
     drop(registry);
     let text = text.map_err(|error| file_error(&path, error))?;
-    // Beside it first, so that a crash or a full disk leaves the old file whole.
-    let mut beside = OsString::from(&path);
-    beside.push(".new");
-    (fs::write(&beside, text).and_then(|()| fs::rename(&beside, &path)))
-        .map_err(|error| file_error(&path, error))?;
+    write_whole(&path, &text).map_err(|error| file_error(&path, error))?;
     world.resource_mut::<History>().mark_saved();
     world.insert_resource(SceneFile(Some(path)));
     // The file may be one that is used as an instance next.

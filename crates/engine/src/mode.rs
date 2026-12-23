@@ -14,6 +14,7 @@
 //! | Save | yes | writes the scene that Stop brings back | the same |
 //! | Hold | from the first tick of the game | from the next tick | from the next tick |
 //! | Scripts | builds and starts them, to check | what runs, and what went wrong | the same |
+//! | UseContext | refused | until the game ends | the same |
 //! | the rest | yes | yes | yes |
 //!
 //! No tick runs before the scripts in use are built (`script`): Playing stands still until then, and a Step waits while
@@ -30,7 +31,7 @@ use bevy_transform_interpolation::{
 use locus_protocol::{Command, CommandError, Mode};
 
 use crate::edit::{self, Records};
-use crate::{TICK_HZ, input, script};
+use crate::{TICK_HZ, action, input, script};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
     Play,
@@ -116,7 +117,7 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<Game>()
         .insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
         .init_schedule(TickStart)
-        .add_systems(TickStart, (count, input::deliver).chain())
+        .add_systems(TickStart, (count, input::deliver, action::feed).chain())
         // A command that stops the clock does so when this frame's time has already been measured.
         .configure_sets(
             RunFixedMainLoop,
@@ -163,6 +164,7 @@ pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
         }
         Mode::Edit => {
             input::let_go(world);
+            action::reset(world);
             edit::replace_all(world, &run.before);
             Game::Edit
         }
@@ -189,6 +191,7 @@ fn begin(world: &mut World) -> Run {
     world.insert_resource(Time::<Physics>::default());
     world.insert_resource(Time::new_with(Substeps));
     input::forget(world);
+    action::reset(world);
     Run { tick: 0, before }
 }
 

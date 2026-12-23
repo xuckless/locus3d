@@ -83,9 +83,9 @@ pub fn inner_id(instance: Id, id: Id) -> Id {
 }
 
 /// What tells one version of a file from the next; `None` when there is no file.
-type Stamp = Option<(SystemTime, u64)>;
+pub type Stamp = Option<(SystemTime, u64)>;
 
-fn stamp(project: &Path, file: &str) -> Stamp {
+pub fn stamp(project: &Path, file: &str) -> Stamp {
     let about = fs::metadata(project.join(file)).ok()?;
     Some((about.modified().ok()?, about.len()))
 }

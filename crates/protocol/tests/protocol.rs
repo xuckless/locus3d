@@ -48,6 +48,7 @@ fn commands_read_from_json() {
                 keys: vec!["KeyW".into()],
                 buttons: vec![PointerButton::Left],
                 pointer: [0.0, 0.0],
+                actions: [].into(),
             }),
         ),
         (

@@ -1,5 +1,6 @@
 //! The engine: Bevy and Avian set up the way every locus3d process runs them, and the commands that drive it.
 
+pub mod action;
 pub mod author;
 mod cameras;
 pub mod edit;
@@ -24,6 +25,7 @@ use std::time::{Duration, Instant};
 use avian3d::prelude::{PhysicsInterpolationPlugin, PhysicsPlugins, RigidBody};
 use bevy::app::PluginsState;
 use bevy::camera::RenderTarget;
+use bevy::gilrs::GilrsPlugin;
 use bevy::log::LogPlugin;
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
@@ -105,6 +107,11 @@ impl Plugin for EnginePlugin {
                 // It shows each frame one frame later.
                 .disable::<PipelinedRenderingPlugin>(),
         };
+        let plugins = match self.screen {
+            Screen::Window | Screen::Editor => plugins,
+            // Nobody plays here, and a gamepad that lies about must not disturb a playtest.
+            Screen::Headless | Screen::NoGpu => plugins.disable::<GilrsPlugin>(),
+        };
         if self.screen == Screen::Editor {
             app.insert_resource(view::vulkan_settings());
         }
@@ -138,6 +145,7 @@ impl Plugin for EnginePlugin {
             .add_plugins((
                 mode::plugin,
                 input::plugin,
+                action::plugin,
                 shape::plugin,
                 cameras::plugin,
                 picture::plugin,
