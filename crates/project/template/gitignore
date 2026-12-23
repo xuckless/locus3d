@@ -1,0 +1,5 @@
+# Builds of Rust scripts
+/.locus/
+# The picture that AGENTS.md has you take
+/view.png
+node_modules/

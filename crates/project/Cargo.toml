@@ -1,0 +1,10 @@
+[package]
+name = "locus-project"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# No Bevy here: the command line and the editor use it.
+[dependencies]
+tempfile.workspace = true

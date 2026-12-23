@@ -29,6 +29,21 @@ fn point_at_edits(schema: &mut Value) {
     }
 }
 
+/// The definitions that a schema refers to, itself or through others.
+fn used(definitions: &Map<String, Value>, schema: &Value) -> Map<String, Value> {
+    let mut used = Map::new();
+    let mut open = vec![schema.to_string()];
+    while let Some(text) = open.pop() {
+        for (name, definition) in definitions {
+            if !used.contains_key(name) && text.contains(&format!("\"#/$defs/{name}\"")) {
+                used.insert(name.clone(), definition.clone());
+                open.push(definition.to_string());
+            }
+        }
+    }
+    used
+}
+
 /// Every command. Panics only if `Command` stops being a tagged enum of documented structs, which the protocol tests.
 pub fn all() -> Vec<Described> {
     let mut schema = schema_for!(Command).to_value();
@@ -57,7 +72,10 @@ pub fn all() -> Vec<Described> {
             if let Some(Value::Object(properties)) = input.get_mut("properties") {
                 properties.remove("do");
             }
-            input.insert("$defs".into(), definitions.clone().into());
+            let used = used(&definitions, &json!(input));
+            if !used.is_empty() {
+                input.insert("$defs".into(), used.into());
+            }
             Described {
                 name: name_of(variant),
                 description: variant["description"]

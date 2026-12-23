@@ -5,13 +5,16 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use locus_mcp::command;
-use locus_mcp::engine::{Engines, Life};
+use locus_mcp::engine::{Engines, Life, program};
+use locus_project::{Language, RUST, TYPESCRIPT};
 use locus_protocol::Command;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 const USAGE: &str = "usage:
-  locus tools                          the commands and their arguments
+  locus new <directory> [--rust]       make a project, with its first script in TypeScript or in Rust
+  locus types                          write the project's locus.d.ts again, after an engine update
+  locus tools [command]                the commands; of one, the schema of its arguments
   locus do [--engine <socket>] <json>  send one command, for example '{\"do\": \"status\"}'
   locus start [scene]                  start a headless engine that stays until quit
   locus run <file>                     play a file of commands against a fresh headless engine";
@@ -100,9 +103,30 @@ fn tools() {
     let _ = io::stdout().write_all(text.as_bytes());
 }
 
+fn new(directory: &str, language: &Language) -> Result<(), String> {
+    locus_project::create(directory.as_ref(), language, &program()?)
+        .map_err(|error| error.to_string())?;
+    println!(
+        "{directory} is ready. AGENTS.md says how to work in it; `locus run playtest.jsonl` there plays it."
+    );
+    Ok(())
+}
+
 fn run(engines: &Engines, args: &[&str]) -> Result<(), String> {
     match args {
+        ["new", directory] if !directory.starts_with('-') => new(directory, &TYPESCRIPT)?,
+        ["new", directory, "--rust"] | ["new", "--rust", directory] => new(directory, &RUST)?,
+        ["types"] => locus_project::write_typings(&program()?, ".".as_ref())
+            .map_err(|error| error.to_string())?,
         ["tools"] => tools(),
+        ["tools", name] => {
+            let described = command::all()
+                .into_iter()
+                .find(|command| command.name == *name);
+            let described = described
+                .ok_or_else(|| format!("there is no command {name:?}. See `locus tools`."))?;
+            println!("{}\n{:#}", described.description, json!(described.input));
+        }
         ["do", "--engine", socket, command] => {
             engines.connect(socket.as_ref())?;
             return run(engines, &["do", command]);

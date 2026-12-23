@@ -1,4 +1,4 @@
-{"do": "open", "path": "scenes/runner.bsn"}
+{"do": "open", "path": "scenes/main.bsn"}
 {"command": {"do": "scripts"}, "expect": {"value": [{"file": "scripts/player.ts", "entities": [1], "state": "ready", "error": null}]}}
 {"do": "pause"}
 {"do": "hold", "keys": ["KeyW"]}

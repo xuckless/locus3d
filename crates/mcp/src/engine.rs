@@ -100,6 +100,16 @@ fn probe(socket: &Path) -> Option<Status> {
     }
 }
 
+/// The `locus-engine` program: the one beside ours, unless `LOCUS_ENGINE` names another.
+pub fn program() -> Result<PathBuf, String> {
+    match env::var_os("LOCUS_ENGINE") {
+        Some(program) => Ok(program.into()),
+        None => Ok(env::current_exe()
+            .map_err(|error| error.to_string())?
+            .with_file_name("locus-engine")),
+    }
+}
+
 impl Engines {
     fn use_socket(&self, socket: &Path) -> io::Result<Connection> {
         let (client, events) = Client::connect(socket)?;
@@ -190,12 +200,7 @@ impl Engines {
     }
 
     pub fn start(&self, scene: Option<&Path>, life: Life) -> Result<Value, String> {
-        let program = match env::var_os("LOCUS_ENGINE") {
-            Some(program) => PathBuf::from(program),
-            None => env::current_exe()
-                .map_err(|error| error.to_string())?
-                .with_file_name("locus-engine"),
-        };
+        let program = program()?;
         let stderr = private_file("engine", "log")?;
         let log = File::create(&stderr).map_err(|error| error.to_string())?;
         // Its stdout must not reach ours, which carries MCP.

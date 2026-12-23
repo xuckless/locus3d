@@ -1,0 +1,192 @@
+//! New projects in the real engine: their playtest passes, and all that their `AGENTS.md` shows is run as it stands there.
+//! The engine is the one beside `locus`, which `cargo nextest run` builds with it. It needs a Vulkan driver.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command as Process, Output};
+
+use tempfile::TempDir;
+
+const LANGUAGES: [(&str, &[&str]); 2] =
+    [("ts", &["new", "game"]), ("rs", &["new", "game", "--rust"])];
+
+/// A directory for a project, "game", which is the runtime directory of its engines too.
+struct Desk(TempDir);
+
+impl Desk {
+    fn new() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+
+    fn game(&self) -> PathBuf {
+        self.0.path().join("game")
+    }
+
+    /// A command as someone with `locus` in their PATH would give it.
+    fn command(&self, program: &str, args: &[&str], at: &Path) -> Process {
+        let programs = Path::new(env!("CARGO_BIN_EXE_locus")).parent().unwrap();
+        let path = std::env::var("PATH").unwrap();
+        let mut command = Process::new(program);
+        command
+            .args(args)
+            .current_dir(at)
+            .env("PATH", format!("{}:{path}", programs.display()))
+            .env("XDG_RUNTIME_DIR", self.0.path())
+            .env_remove("LOCUS_ENGINE");
+        command
+    }
+
+    fn succeeds(&self, program: &str, args: &[&str], at: &Path) -> String {
+        let engine = Path::new(env!("CARGO_BIN_EXE_locus")).with_file_name("locus-engine");
+        assert!(
+            engine.exists(),
+            "cargo build -p locus-engine makes the engine that this test needs"
+        );
+        let output = self.command(program, args, at).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {}", text(&output));
+        text(&output)
+    }
+
+    /// Plays these lines in the project.
+    fn plays(&self, lines: &str) {
+        fs::write(self.game().join("test.jsonl"), lines).unwrap();
+        self.succeeds("locus", &["run", "test.jsonl"], &self.game());
+    }
+}
+
+impl Drop for Desk {
+    /// An engine that a failed test has left.
+    fn drop(&mut self) {
+        let _ = (self.command("locus", &["do", r#"{"do": "quit"}"#], self.0.path())).output();
+    }
+}
+
+fn text(output: &Output) -> String {
+    [&output.stdout, &output.stderr]
+        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+        .concat()
+}
+
+/// The language and text of each block of code.
+fn blocks(guide: &str) -> Vec<(&str, &str)> {
+    let blocks = guide.split("```").skip(1).step_by(2);
+    blocks
+        .map(|block| block.split_once('\n').unwrap())
+        .collect()
+}
+
+#[test]
+fn all_that_the_guide_shows_works() {
+    for (extension, args) in LANGUAGES {
+        let desk = Desk::new();
+        let game = desk.game();
+        desk.succeeds("locus", args, desk.0.path());
+        desk.succeeds("locus", &["run", "playtest.jsonl"], &game);
+
+        let read = |file: &str| fs::read_to_string(game.join(file)).unwrap();
+        let guide = read("AGENTS.md");
+        for file in [
+            "AGENTS.md",
+            "README.md",
+            "scenes/main.bsn",
+            "playtest.jsonl",
+        ] {
+            assert!(!read(file).contains(['{', '}']) || !read(file).contains("{name}"));
+        }
+        let blocks = blocks(&guide);
+        let kinds: Vec<&str> = blocks.iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(kinds, ["sh", "sh", "bsn", extension, "jsonl"]);
+        for (kind, code) in blocks {
+            match kind {
+                "sh" => {
+                    desk.succeeds("sh", &["-ec", code], &game);
+                }
+                "bsn" => {
+                    fs::write(game.join("scenes/guide.bsn"), code).unwrap();
+                    desk.plays(
+                        r#"{"do": "open", "path": "scenes/guide.bsn"}
+{"do": "pause"}
+{"do": "step", "ticks": 60}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"name": "Player", "components": {"Transform": {"translation": [0, 0.9, 0]}}}}, "within": 0.01}"#,
+                    );
+                }
+                "jsonl" => desk.plays(code),
+                _ => {
+                    for function in read("locus.d.ts").split("export function ").skip(1) {
+                        let camel = function.split(['(', '<']).next().unwrap();
+                        // Rust has the same names in its own style, and `query` for both.
+                        let snake: String = (camel.chars())
+                            .flat_map(|c| {
+                                [
+                                    c.is_uppercase().then_some('_'),
+                                    Some(c.to_ascii_lowercase()),
+                                ]
+                            })
+                            .flatten()
+                            .collect();
+                        let known = [camel, &snake]
+                            .iter()
+                            .any(|name| code.contains(&format!("{name}(")));
+                        let known = known
+                            || (kind, camel) == ("rs", "queryWithout")
+                            || code.contains(&format!("{snake}::<"));
+                        assert!(known, "the {kind} example leaves out {camel}");
+                    }
+                    let file = format!("scripts/guide.{kind}");
+                    fs::write(game.join(&file), code).unwrap();
+                    desk.plays(&format!(
+                        r#"{{"do": "open", "path": "scenes/main.bsn"}}
+{{"do": "insert", "id": 1, "components": {{"Script": {{"file": "{file}"}}}}}}
+{{"do": "pause"}}
+{{"do": "hold", "keys": ["KeyW"], "pointer": [1, 2]}}
+{{"do": "step", "ticks": 2}}
+{{"do": "hold"}}
+{{"do": "step", "ticks": 2}}
+{{"command": {{"do": "scripts"}}, "expect": {{"value": [{{"file": "{file}", "state": "running", "error": null}}]}}}}"#
+                    ));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_project_is_made_whole_or_not_at_all() {
+    let desk = Desk::new();
+    let at = desk.0.path();
+    let refused = |engine: Option<&str>, part: &str| {
+        let mut command = desk.command("locus", &["new", "game"], at);
+        if let Some(engine) = engine {
+            command.env("LOCUS_ENGINE", engine);
+        }
+        let output = command.output().unwrap();
+        assert!(!output.status.success());
+        assert!(text(&output).contains(part), "{}", text(&output));
+    };
+    refused(
+        Some("/nowhere/locus-engine"),
+        "/nowhere/locus-engine can't be run",
+    );
+    refused(Some("false"), "false ended with");
+    assert!(!desk.game().exists());
+
+    fs::create_dir(desk.game()).unwrap();
+    let mine = desk.game().join("AGENTS.md");
+    fs::write(&mine, "mine").unwrap();
+    refused(None, "game is not empty");
+    assert_eq!(fs::read_to_string(&mine).unwrap(), "mine");
+    assert_eq!(fs::read_dir(desk.game()).unwrap().count(), 1);
+}
+
+#[test]
+#[ignore = "needs tsc"]
+fn the_typescript_has_no_type_errors() {
+    let desk = Desk::new();
+    let game = desk.game();
+    desk.succeeds("locus", &["new", "game"], desk.0.path());
+    let guide = fs::read_to_string(game.join("AGENTS.md")).unwrap();
+    let blocks = blocks(&guide);
+    let (_, code) = blocks.iter().find(|(kind, _)| *kind == "ts").unwrap();
+    fs::write(game.join("scripts/guide.ts"), code).unwrap();
+    desk.succeeds("tsc", &["-p", "."], &game);
+}

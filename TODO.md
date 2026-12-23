@@ -18,7 +18,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Typed command protocol over a private socket: query, spawn, edit, undo, play, screenshot. One schema for editor, scripts and agents
 - [x] MCP server over that protocol; headless runs, without a display and, on a software Vulkan driver, without a GPU
 - [x] `locus` command line: the same commands for agents without MCP, and playtest files that CI can run
-- [ ] A new project comes with an `AGENTS.md` that teaches an agent the engine, its commands and its scripts
+- [x] `locus new`: a project with a scene, a playtest and an `AGENTS.md` that teaches an agent the engine, its commands and its scripts; every example in it is run by a test
 - [x] Editor: hierarchy, inspector, console, viewport with picking and gizmos
 - [ ] Editor: open a project, asset browser
 - [ ] Viewport from the spike: four-buffer ring, engine off by itself when the editor goes. Still to add: a heartbeat for a frozen engine, drags that leave the panel, the editor's GPU chosen on two-GPU machines, the engine's memory growth under constant resizing
@@ -27,7 +27,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [ ] Scenes: instance a scene in a scene (Godot's workflow), signals
 - [x] Fixed tick (60 Hz) with interpolation; the same playtest gives the same state (seen on one machine)
 - [x] Both script hosts in the engine, with hot reload, typings made from the schema and an example (`examples/runner`)
-- [ ] Script templates for a new project: TypeScript first, then Rust
+- [x] Script templates for a new project: TypeScript, or Rust with `--rust`
 - [ ] Input actions: contexts, rebinding, deadzones, haptics (bevy_enhanced_input)
 
 **Exit:** edit a scene, press play, change a script while it runs. An agent can do the same through MCP.
