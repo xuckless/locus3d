@@ -1,0 +1,428 @@
+//! The one model behind the interface: the engine's life, and what it last said about the scene. Panels draw from it and
+//! change the scene only through it.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use futures_channel::mpsc::{UnboundedSender, unbounded};
+use futures_util::StreamExt;
+use locus_protocol::{
+    ClientError, Command, Components, Entity as Thing, Event, Id, Level, Log, Reply, Status,
+};
+use locus_view::Input;
+use parallax::{gpui::LiveImage, prelude::*};
+use serde_json::Value;
+
+use crate::{
+    engine::{Engine, News},
+    known::{Branch, ICONS, Known},
+    life::{Happening, Life},
+    schema::{self, Place},
+};
+
+/// How often the engine's silence is looked at.
+const WATCH: Duration = Duration::from_millis(500);
+/// The console keeps this many lines, and drops the oldest `LOG_CUT` at once when it has more.
+const LOG_MOST: usize = 10_000;
+const LOG_CUT: usize = 1_000;
+
+/// Whether the scene is being read from the engine.
+#[derive(Clone, Copy, PartialEq)]
+enum Reading {
+    Idle,
+    Busy,
+    /// It changed while being read: read it again.
+    Outdated,
+}
+
+pub struct Model {
+    binary: PathBuf,
+    /// What a restart opens.
+    scene: Option<PathBuf>,
+    pub life: Life,
+    /// The process behind `life`; none once it has ended.
+    engine: Option<Engine>,
+    /// Counts the processes, so news of an earlier one can be told apart.
+    pub run: u32,
+    news: UnboundedSender<(u32, News)>,
+    pub picture: LiveImage,
+    pub frames_per_second: Option<f32>,
+    pub known: Known,
+    reading: Reading,
+    pub log: Vec<Log>,
+    /// Lines cut from the front of `log` so far.
+    pub log_cut: usize,
+}
+
+/// The engine would not do something. Why, for a person.
+pub struct Refused(pub String);
+
+impl EventEmitter<Refused> for Model {}
+
+impl Model {
+    pub fn new(binary: PathBuf, scene: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        let (news, mut heard) = unbounded();
+        cx.spawn(async move |model, cx| {
+            while let Some((run, news)) = heard.next().await {
+                if (model.update(cx, |model, cx| model.hear(run, news, cx))).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |model, cx| {
+            loop {
+                cx.background_executor().timer(WATCH).await;
+                if model.update(cx, |model, cx| model.watch(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        let mut model = Self {
+            binary,
+            scene,
+            life: Life::Starting,
+            engine: None,
+            run: 0,
+            news,
+            picture: LiveImage::new(),
+            frames_per_second: None,
+            known: Known::default(),
+            reading: Reading::Idle,
+            log: Vec::new(),
+            log_cut: 0,
+        };
+        model.launch(cx);
+        model
+    }
+
+    fn launch(&mut self, cx: &mut Context<Self>) {
+        self.run += 1;
+        self.forget();
+        let started = Engine::start(
+            &self.binary,
+            self.scene.as_deref(),
+            self.picture.clone(),
+            self.run,
+            self.news.clone(),
+        );
+        match started {
+            Ok(engine) => self.engine = Some(engine),
+            Err(error) => {
+                let why = format!("{} did not start: {error}.", self.binary.display());
+                self.happen(Happening::Gone(why), cx);
+            }
+        }
+    }
+
+    /// What was known of a process that is no longer ours.
+    fn forget(&mut self) {
+        self.known = Known::default();
+        self.frames_per_second = None;
+        self.reading = Reading::Idle;
+    }
+
+    /// The one place where `life` changes, and what each new state brings with it.
+    pub fn happen(&mut self, happening: Happening, cx: &mut Context<Self>) {
+        let Some(next) = self.life.next(happening) else {
+            return;
+        };
+        self.life = next;
+        match &self.life {
+            Life::Starting => {
+                if let Some(old) = self.engine.take() {
+                    old.kill();
+                }
+                self.launch(cx);
+            }
+            Life::Running => self.meet(cx),
+            Life::NotResponding => self.frames_per_second = None,
+            Life::Ended(why) => {
+                let text = format!("The engine is gone. {why}");
+                self.engine = None;
+                self.forget();
+                self.write(Log {
+                    level: Level::Error,
+                    from: "editor".into(),
+                    text,
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    fn watch(&mut self, cx: &mut Context<Self>) {
+        if let Some(engine) = &self.engine {
+            self.happen(
+                match engine.silence() > self.life.patience() {
+                    true => Happening::Silence,
+                    false => Happening::Heard,
+                },
+                cx,
+            );
+        }
+    }
+
+    fn hear(&mut self, run: u32, news: News, cx: &mut Context<Self>) {
+        if run != self.run {
+            return;
+        }
+        match news {
+            News::Ready => self.happen(Happening::Ready, cx),
+            News::Gone(why) => self.happen(Happening::Gone(why), cx),
+            News::Rate(rate) => self.frames_per_second = Some(rate),
+            News::Event(Event::Changed(status)) => self.changed(status, cx),
+            News::Event(Event::Log(log)) => self.write(log),
+        }
+        cx.notify();
+    }
+
+    fn write(&mut self, log: Log) {
+        self.log.push(log);
+        if self.log.len() > LOG_MOST {
+            self.log.drain(..LOG_CUT);
+            self.log_cut += LOG_CUT;
+        }
+    }
+
+    pub fn clear_log(&mut self, cx: &mut Context<Self>) {
+        self.log_cut += self.log.len();
+        self.log.clear();
+        cx.notify();
+    }
+
+    /// Learns the types and the state of an engine that has just begun to listen.
+    fn meet(&mut self, cx: &mut Context<Self>) {
+        let types = self.ask(Command::Types {}, cx);
+        let status = self.ask(Command::Status {}, cx);
+        let run = self.run;
+        cx.spawn(async move |model, cx| {
+            let (types, status) = (types.await, status.await);
+            model.update(cx, |model, cx| {
+                if run != model.run {
+                    return;
+                }
+                if let Some(Reply::Types(types)) = types {
+                    model.known.types = types;
+                }
+                if let Some(Reply::Status(status)) = status {
+                    // The types decide what is read, so what was read without them does not count.
+                    model.known.status = None;
+                    model.changed(status, cx);
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    fn changed(&mut self, status: Status, cx: &mut Context<Self>) {
+        let seen = |status: &Status| (status.revision, status.selected.clone());
+        let same = self.known.status.as_ref().map(seen) == Some(seen(&status));
+        self.scene.clone_from(&status.scene);
+        self.known.status = Some(status);
+        if !same {
+            self.read(cx);
+        }
+    }
+
+    /// Reads the scene again, once however often this is called while it is being read.
+    fn read(&mut self, cx: &mut Context<Self>) {
+        if self.reading != Reading::Idle {
+            self.reading = Reading::Outdated;
+            return;
+        }
+        self.reading = Reading::Busy;
+        let run = self.run;
+        let fetch = (ICONS.iter().map(|(name, _)| name.to_string()))
+            .filter(|name| self.known.has_type(name))
+            .collect();
+        let entities = self.ask(
+            Command::Query {
+                with: Vec::new(),
+                without: Vec::new(),
+                fetch,
+            },
+            cx,
+        );
+        let shown =
+            (self.known.selected().first().copied()).map(|id| self.quietly(Command::Get { id }));
+        cx.spawn(async move |model, cx| {
+            let entities = entities.await;
+            let shown = match shown {
+                Some(get) => get.await,
+                None => None,
+            };
+            model.update(cx, |model, cx| {
+                if run != model.run {
+                    return;
+                }
+                if let Some(Reply::Entities(entities)) = entities {
+                    model.known.entities = entities;
+                }
+                // Deleted meanwhile, or nothing selected: nothing to show.
+                model.known.shown = match shown {
+                    Some(Ok(Reply::Entity(entity))) => Some(entity),
+                    _ => None,
+                };
+                if std::mem::replace(&mut model.reading, Reading::Idle) == Reading::Outdated {
+                    model.read(cx);
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    /// The bare answer; `None` when the engine is gone.
+    fn quietly(
+        &self,
+        command: Command,
+    ) -> impl Future<Output = Option<Result<Reply, ClientError>>> + use<> {
+        let answer = self.engine.as_ref().map(|engine| engine.ask(command));
+        async move { answer?.await.ok() }
+    }
+
+    /// Asks the engine, and tells the person if it refuses. `None` then, or when the engine is gone, which shows by itself.
+    pub fn ask(&self, command: Command, cx: &mut Context<Self>) -> Task<Option<Reply>> {
+        let answer = self.quietly(command);
+        cx.spawn(async move |model, cx| match answer.await? {
+            Ok(reply) => Some(reply),
+            // Only a call with a time limit is slow.
+            Err(ClientError::Gone | ClientError::Slow(_)) => None,
+            Err(ClientError::Refused(error)) => {
+                let tell = |model: &mut Self, cx: &mut Context<Self>| {
+                    cx.emit(Refused(error.to_string()));
+                    // The panels may already show what was asked for.
+                    model.read(cx);
+                };
+                model.update(cx, tell).ok();
+                None
+            }
+        })
+    }
+
+    pub fn tell(&self, command: Command, cx: &mut Context<Self>) {
+        self.ask(command, cx).detach();
+    }
+
+    pub fn input(&mut self, input: Input) {
+        if let Some(engine) = &mut self.engine {
+            engine.input(input);
+        }
+    }
+
+    /// Puts a value in the shown entity, here at once and in the engine as one undo step.
+    pub fn edit(&mut self, place: &Place, new: Value, cx: &mut Context<Self>) {
+        let Some(shown) = &mut self.known.shown else {
+            return;
+        };
+        let id = shown.id;
+        let Some(component) = shown.components.get_mut(&place.component) else {
+            return;
+        };
+        let Some(edit) = place.edit(component, new) else {
+            return;
+        };
+        schema::apply(component, &edit);
+        let command = match edit.path.is_empty() {
+            true => Command::Insert {
+                id,
+                components: Components::from([(place.component.clone(), edit.value)]),
+            },
+            false => Command::Set {
+                id,
+                component: place.component.clone(),
+                path: edit.path,
+                value: edit.value,
+            },
+        };
+        self.tell(command, cx);
+        cx.notify();
+    }
+
+    /// Makes an entity and selects it.
+    pub fn add(&self, components: Components, parent: Option<Id>, cx: &mut Context<Self>) {
+        let made = self.ask(Command::Spawn { components, parent }, cx);
+        cx.spawn(async move |model, cx| {
+            if let Some(Reply::Spawned(id)) = made.await {
+                let select = Command::Select { ids: vec![id] };
+                model.update(cx, |model, cx| model.tell(select, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Copies the selected entities with all under them, beside the originals, and selects the copies. One batch, so one
+    /// undo step, a level of the tree: a spawn can't name a parent made in the same batch.
+    pub fn duplicate(&self, cx: &mut Context<Self>) {
+        fn below(branches: &[Branch], id: Id) -> Option<&Branch> {
+            (branches.iter()).find_map(|b| {
+                if b.id == id {
+                    Some(b)
+                } else {
+                    below(&b.children, id)
+                }
+            })
+        }
+        let tree = self.known.tree();
+        let parent = |id| self.known.entities.iter().find(|e| e.id == id)?.parent;
+        let mut level: Vec<(Branch, Option<Id>)> = (self.known.selected_roots().into_iter())
+            .filter_map(|id| Some((below(&tree, id)?.clone(), parent(id))))
+            .collect();
+        cx.spawn(async move |model, cx| {
+            let mut copies = None;
+            while !level.is_empty() {
+                let gets = model.update(cx, |model, cx| {
+                    let get =
+                        |(branch, _): &(Branch, _)| model.ask(Command::Get { id: branch.id }, cx);
+                    level.iter().map(get).collect::<Vec<_>>()
+                })?;
+                let mut edits = Vec::new();
+                for (get, (_, parent)) in gets.into_iter().zip(&level) {
+                    let Some(Reply::Entity(Thing { components, .. })) = get.await else {
+                        return Ok(());
+                    };
+                    edits.push(Command::Spawn {
+                        components,
+                        parent: *parent,
+                    });
+                }
+                let made = model.update(cx, |model, cx| model.ask(Command::Batch { edits }, cx))?;
+                let Some(Reply::Batch(replies)) = made.await else {
+                    return Ok(());
+                };
+                let ids: Vec<Id> = (replies.iter())
+                    .filter_map(|reply| match reply {
+                        Reply::Spawned(id) => Some(*id),
+                        _ => None,
+                    })
+                    .collect();
+                level = (level.into_iter().zip(&ids))
+                    .flat_map(|((branch, _), id)| {
+                        branch.children.into_iter().map(|child| (child, Some(*id)))
+                    })
+                    .collect();
+                copies.get_or_insert(ids);
+            }
+            let ids = copies.unwrap_or_default();
+            model.update(cx, |model, cx| model.tell(Command::Select { ids }, cx))
+        })
+        .detach();
+    }
+
+    /// The open scene's file.
+    pub fn scene(&self) -> Option<&Path> {
+        self.scene.as_deref()
+    }
+
+    /// The editor is about to end. An engine that listens ends by itself when its view closes.
+    pub fn leave(&mut self) {
+        if self.life == Life::NotResponding
+            && let Some(engine) = self.engine.take()
+        {
+            engine.kill();
+        }
+    }
+}

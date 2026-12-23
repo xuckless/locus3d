@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Runs the editor in a Mutter of its own, without a screen, and plays a script of input and screenshots to it. Run by
+hand, to look at the result. From spikes/viewport/drive.py.
+
+Nothing reaches the desktop: Mutter gets a runtime directory and a bus of its own (only PipeWire, which carries the
+screenshots, is the user's), and the pointer is Mutter's virtual one. The bus starts no services: a second document
+portal unmounts the desktop's own /run/user/<id>/doc. The
+GPU is the real one, which Weston's software renderer (`cargo parallax shot`) can't offer dmabufs on.
+
+usage: drive.py <output directory> <step>...
+The environment may name: ENGINE (the binary the editor starts; default the stand-in), SCENE (a scene file to open),
+DRIVE_SCREEN (WIDTHxHEIGHT), BUILD (the directory with the binaries).
+steps: key KEYS (such as ctrl-shift-z) | type TEXT | click X Y | double X Y | menu X Y (right click)
+       move X Y | down | up | wheel N | drag X Y SECONDS | wait SECONDS | shot NAME | kill (SIGKILL to the engine) | stall (SIGSTOP) | wake (SIGCONT)
+"""
+
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+DISPLAY = "locus-editor-drive"
+SIZE = os.environ.get("DRIVE_SCREEN", "1600x1000")
+BUILD = Path(os.environ.get("BUILD", Path(__file__).parents[3] / "target/editor/debug"))
+ENGINE = os.environ.get("ENGINE", BUILD / "examples/stand-in")
+SCENE = [os.environ["SCENE"]] if "SCENE" in os.environ else []
+LEFT, RIGHT = 0x110, 0x111
+# Linux's key codes (input-event-codes.h) by the names the editor's action table uses.
+ROWS = {16: "qwertyuiop", 30: "asdfghjkl", 44: "zxcvbnm,./", 2: "1234567890-="}
+CODES = {letter: first + index for first, row in ROWS.items() for index, letter in enumerate(row)}
+CODES |= {f"f{n}": 58 + n for n in range(1, 11)}
+CODES |= {"ctrl": 29, "shift": 42, "alt": 56, "enter": 28, "escape": 1, "delete": 111, "backspace": 14, "tab": 15,
+          "space": 57, " ": 57, "up": 103, "down": 108, "left": 105, "right": 106}
+# A session bus with no service directory.
+BUS = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
+
+if os.environ.get("EDITOR_DRIVE") != "inner":
+    with tempfile.TemporaryDirectory(prefix="editor-drive-") as runtime:
+        inner = os.environ | {
+            "EDITOR_DRIVE": "inner",
+            "PIPEWIRE_REMOTE": os.environ["XDG_RUNTIME_DIR"] + "/pipewire-0",
+            "XDG_RUNTIME_DIR": runtime,
+            "GIO_USE_VFS": "local",
+        }
+        config = Path(runtime) / "bus.conf"
+        config.write_text(BUS)
+        command = ["dbus-run-session", f"--config-file={config}", "--", sys.executable, *sys.argv]
+        raise SystemExit(subprocess.run(command, env=inner).returncode)
+
+from gi.repository import Gio, GLib  # noqa: E402
+
+out = Path(sys.argv[1])
+out.mkdir(parents=True, exist_ok=True)
+children = []
+
+
+def start(name, command, **env):
+    log = open(out / f"{name}.log", "w")
+    child = subprocess.Popen(command, stdout=log, stderr=log, env=os.environ | env)
+    children.append(child)
+    return child
+
+
+def call(path, interface, method, signature=None, *args, name=None):
+    parameters = GLib.Variant(signature, args) if signature else None
+    reply = bus.call_sync(name or interface, path, interface, method, parameters, None, 0, 10000, None)
+    return reply.unpack()
+
+
+def engine_pid(editor):
+    found = subprocess.run(["pgrep", "-P", str(editor.pid)], capture_output=True, text=True)
+    return int(found.stdout.split()[0])
+
+
+try:
+    start("mutter", ["mutter", "--headless", "--wayland", "--no-x11", "--wayland-display", DISPLAY, "--virtual-monitor", SIZE])
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    remote, cast = "org.gnome.Mutter.RemoteDesktop", "org.gnome.Mutter.ScreenCast"
+    for _ in range(100):
+        try:
+            (session,) = call("/org/gnome/Mutter/RemoteDesktop", remote, "CreateSession")
+            break
+        except GLib.Error:
+            time.sleep(0.1)
+    session_id = call(session, "org.freedesktop.DBus.Properties", "Get", "(ss)", remote + ".Session", "SessionId", name=remote)[0]
+    options = {"remote-desktop-session-id": GLib.Variant("s", session_id)}
+    (casting,) = call("/org/gnome/Mutter/ScreenCast", cast, "CreateSession", "(a{sv})", options)
+    # The pointer is drawn into the picture.
+    options = {"cursor-mode": GLib.Variant("u", 1)}
+    (stream,) = call(casting, cast + ".Session", "RecordMonitor", "(sa{sv})", "", options, name=cast)
+    node = []
+    bus.signal_subscribe(cast, cast + ".Stream", "PipeWireStreamAdded", stream, None, 0, lambda *a: node.append(a[5].unpack()[0]))
+    call(session, remote + ".Session", "Start", name=remote)
+    while not node:
+        GLib.MainContext.default().iteration(True)
+
+    def pointer(method, signature, *args):
+        call(session, remote + ".Session", method, signature, *args, name=remote)
+
+    at = [0.0, 0.0]
+
+    def move(x, y):
+        at[:] = [float(x), float(y)]
+        pointer("NotifyPointerMotionAbsolute", "(sdd)", stream, *at)
+
+    def shot(name):
+        source = ["pipewiresrc", f"path={node[0]}", "num-buffers=1", "always-copy=true"]
+        file = f"location={out / name}.png"
+        subprocess.run(["gst-launch-1.0", "-q", *source, "!", "videoconvert", "!", "pngenc", "!", "filesink", file], check=True, timeout=20)
+
+    def drag(x, y, seconds):
+        begin, end, steps = list(at), (float(x), float(y)), max(1, int(float(seconds) * 125))
+        for step in range(1, steps + 1):
+            move(*(a + (b - a) * step / steps for a, b in zip(begin, end)))
+            time.sleep(1 / 125)
+
+    def press(names):
+        codes = [CODES[name] for name in names]
+        for down, order in ((True, codes), (False, codes[::-1])):
+            for code in order:
+                pointer("NotifyKeyboardKeycode", "(ub)", code, down)
+                time.sleep(0.01)
+
+    def write(text):
+        for letter in text:
+            press(["shift", letter.lower()] if letter.isupper() else [letter])
+
+    def button(which, down):
+        pointer("NotifyPointerButton", "(ib)", which, down)
+        time.sleep(0.03)
+
+    def click(x, y, which=LEFT, times=1):
+        move(x, y)
+        time.sleep(0.05)
+        for _ in range(times):
+            button(which, True)
+            button(which, False)
+
+    STEPS = {
+        "key": (1, lambda keys: press(keys.split("-"))),
+        "type": (1, write),
+        "click": (2, click),
+        "double": (2, lambda x, y: click(x, y, times=2)),
+        "menu": (2, lambda x, y: click(x, y, RIGHT)),
+        "move": (2, move),
+        "down": (0, lambda: pointer("NotifyPointerButton", "(ib)", LEFT, True)),
+        "up": (0, lambda: pointer("NotifyPointerButton", "(ib)", LEFT, False)),
+        "wheel": (1, lambda n: pointer("NotifyPointerAxisDiscrete", "(ui)", 0, int(n))),
+        "drag": (3, drag),
+        "wait": (1, lambda seconds: time.sleep(float(seconds))),
+        "shot": (1, shot),
+        "kill": (0, lambda: os.kill(engine_pid(editor), signal.SIGKILL)),
+        "stall": (0, lambda: os.kill(engine_pid(editor), signal.SIGSTOP)),
+        "wake": (0, lambda: os.kill(engine_pid(editor), signal.SIGCONT)),
+    }
+
+    editor = start("editor", [BUILD / "locus-editor", "--engine", ENGINE, *SCENE], WAYLAND_DISPLAY=DISPLAY, DISPLAY="", RUST_BACKTRACE="1")
+    # Mutter makes the virtual pointer and keyboard on their first use, which it then loses.
+    move(1, 1)
+    press(["shift"])
+    words = iter(sys.argv[2:])
+    for word in words:
+        count, step = STEPS[word]
+        step(*(next(words) for _ in range(count)))
+        if editor.poll() is not None:
+            raise SystemExit(f"the editor ended with {editor.returncode} after {word}")
+finally:
+    for child in reversed(children):
+        child.terminate()
+        child.wait()

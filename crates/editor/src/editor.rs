@@ -1,0 +1,481 @@
+//! The window: the menu bar over the docked panels, the command palette, and the questions before work is lost.
+
+use std::path::{Path, PathBuf};
+
+use locus_protocol::Command;
+use parallax::{
+    gpui::{Div, Keystroke, PathFilter, PathPromptOptions},
+    icons::icon,
+    platform::behaviour::device_behaviour,
+    prelude::*,
+    widgets::{
+        ControlSize, DropdownMenu, MenuItem, Modals, Status, Toast, Toasts, WindowChrome,
+        menu::shortcut_text,
+    },
+};
+use parallax_command_palette::{Command as Palette, CommandItem, CommandState};
+use parallax_dock_panels::{DockArea, DockLayout, DockPlacement, DockSkin, Panel, panel_handle};
+
+use crate::{
+    actions::{ACTIONS, Act, Do, MENUS, Row, Run},
+    console::Console,
+    inspector::Inspector,
+    known::Known,
+    model::{Model, Refused},
+    scene::ScenePanel,
+    viewport::Viewport,
+};
+
+const SCENE_FILE: &str = "bsn";
+
+/// What was asked for that would lose unsaved changes.
+#[derive(Clone, Copy, Debug)]
+pub enum After {
+    New,
+    Open,
+    Quit,
+}
+
+pub struct Editor {
+    model: Entity<Model>,
+    docks: Entity<DockArea>,
+    scene: Entity<ScenePanel>,
+    palette: Entity<CommandState>,
+    /// Where the actions are heard. Panels' menus and buttons send them here.
+    home: FocusHandle,
+}
+
+/// Opens the editor's window. The model outlives it, so a window closed over unsaved changes comes back with `asking`.
+pub fn open(model: Entity<Model>, asking: Option<After>, cx: &mut App) {
+    let behaviour = match device_behaviour() {
+        Ok(behaviour) => behaviour,
+        Err(error) => return log::error!("no window: {error}"),
+    };
+    let mut theme = Theme::neutral(Appearance::Dark, &behaviour);
+    // An editor is dense, and worked with a mouse.
+    theme.size.min_touch_target = px(24.);
+    theme.set(cx);
+    let options = WindowChrome::Client.options(WindowOptions {
+        app_id: Some("locus3d".into()),
+        window_min_size: Some(size(px(800.), px(500.))),
+        ..Default::default()
+    });
+    cx.open_window(options, move |window, cx| {
+        let editor = cx.new(|cx| Editor::new(model, window, cx));
+        if let Some(after) = asking {
+            // Dialogs open in `Root`, which the window has only after this.
+            let editor = editor.clone();
+            window.defer(cx, move |window, cx| {
+                editor.update(cx, |editor, cx| editor.guard(after, window, cx));
+            });
+        }
+        cx.new(|cx| Root::new(editor, window, cx))
+    })
+    .detach_and_log_err(cx);
+}
+
+/// A menu's row for an action, with its key.
+pub fn action_item(row: &'static Row, known: &Known) -> MenuItem {
+    MenuItem::new(row.title)
+        .leading(|_, _| icon(row.icon).size(px(14.)))
+        .action(Box::new(Do(row.act)))
+        .disabled(!row.possible(known))
+}
+
+/// The palette's row for an action. Its own rows can't find keys that are bound in another context (PARALLAX.md).
+fn palette_row(row: &'static Row) -> impl Fn(&mut Window, &mut App) -> Div + 'static {
+    move |_, cx| {
+        let key = row.key.and_then(|key| Keystroke::parse(key).ok());
+        let quiet = cx.theme().colors.muted_foreground;
+        div()
+            .flex()
+            .w_full()
+            .items_center()
+            .gap_2()
+            // Clear of the list's scrollbar.
+            .pr_5()
+            .child(icon(row.icon).size(px(16.)).color(quiet))
+            .child(div().flex_1().child(row.title))
+            .children(key.map(|key| {
+                let os = cx.platform_info().os;
+                div()
+                    .text_xs()
+                    .text_color(quiet)
+                    .child(shortcut_text(&key.modifiers, &key.key, os))
+            }))
+    }
+}
+
+impl Editor {
+    fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let home = cx.focus_handle();
+        home.focus(window, cx);
+        // Keys reach the actions through the focus, so it is never nowhere.
+        cx.on_focus_lost(window, |editor, window, cx| editor.home.focus(window, cx))
+            .detach();
+        cx.observe_in(&model, window, |editor, _, window, cx| {
+            window.set_window_title(&editor.title(cx));
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe_in(&model, window, |_, _, Refused(why), window, cx| {
+            warn(why, window, cx);
+        })
+        .detach();
+        let closing = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            let quit = |editor: &mut Self, cx: &mut Context<Self>| {
+                editor.guard(After::Quit, window, cx);
+            };
+            closing.update(cx, quit).is_err()
+        });
+        let scene = cx.new(|cx| ScenePanel::new(model.clone(), home.clone(), cx));
+        let viewport = cx.new(|cx| Viewport::new(model.clone(), home.clone(), cx));
+        let inspector = cx.new(|cx| Inspector::new(model.clone(), window, cx));
+        let console = cx.new(|cx| Console::new(model.clone(), cx));
+        fn tabs<P: Panel>(panel: Entity<P>, cx: &mut App) -> DockLayout {
+            DockLayout::tabs().panel_view(panel_handle(panel), cx)
+        }
+        let (docks, _) = DockSkin::dock_area("editor", Some(1), window, cx);
+        docks.update(cx, |docks, cx| {
+            docks.set_center(tabs(viewport, cx), window, cx);
+            let sides = [
+                (DockPlacement::Left, tabs(scene.clone(), cx), 250.),
+                (DockPlacement::Right, tabs(inspector, cx), 360.),
+                (DockPlacement::Bottom, tabs(console, cx), 180.),
+            ];
+            for (at, layout, size) in sides {
+                docks.set_dock(at, layout, window, cx);
+                docks.set_dock_size(at, px(size), window, cx);
+            }
+        });
+        Self {
+            model,
+            docks,
+            scene,
+            palette: cx.new(|cx| CommandState::new(window, cx)),
+            home,
+        }
+    }
+
+    /// The scene's name, with a dot when it differs from its file.
+    fn title(&self, cx: &App) -> String {
+        let model = self.model.read(cx);
+        let mark = if model.known.unsaved() { "• " } else { "" };
+        format!("{mark}{}", self.file_name(cx))
+    }
+
+    fn file_name(&self, cx: &App) -> String {
+        let scene = self.model.read(cx).scene().and_then(Path::file_name);
+        scene.map_or("Untitled scene".into(), |name| {
+            name.to_string_lossy().into_owned()
+        })
+    }
+
+    fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        let known = &self.model.read(cx).known;
+        match act.row().run {
+            Run::Command(command) => {
+                if let Some(command) = command(known) {
+                    self.model.update(cx, |model, cx| model.tell(command, cx));
+                }
+            }
+            Run::Editor(allows) if allows(known) => self.do_here(act, window, cx),
+            Run::Editor(_) => {}
+        }
+    }
+
+    /// The table's `Run::Editor` rows.
+    fn do_here(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        match act {
+            Act::New => self.guard(After::New, window, cx),
+            Act::Open => self.guard(After::Open, window, cx),
+            Act::Quit => self.guard(After::Quit, window, cx),
+            Act::Save => self.save(None, window, cx),
+            Act::SaveAs => self.save_as(None, window, cx),
+            Act::Duplicate => self.model.update(cx, |model, cx| model.duplicate(cx)),
+            Act::Rename => self.scene.update(cx, |scene, cx| scene.rename(window, cx)),
+            Act::Palette => self.find_action(window, cx),
+            // Theirs are commands.
+            Act::Undo
+            | Act::Redo
+            | Act::Delete
+            | Act::Focus
+            | Act::Select
+            | Act::Move
+            | Act::Rotate
+            | Act::Scale
+            | Act::Play
+            | Act::Pause
+            | Act::Step
+            | Act::Stop => {}
+        }
+    }
+
+    /// Does it at once, or asks first when it would lose changes.
+    fn guard(&mut self, after: After, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.model.read(cx).known.unsaved() {
+            return self.go_on(after, window, cx);
+        }
+        let (editor, name) = (cx.entity(), self.file_name(cx));
+        let opened = Modals::open(window, cx, move |dialog, _, _| {
+            let answer =
+                |id: &'static str,
+                 label: &'static str,
+                 variant,
+                 then: fn(&mut Self, After, &mut Window, &mut Context<Self>)| {
+                    let editor = editor.clone();
+                    Button::new(id)
+                        .label(label)
+                        .variant(variant)
+                        .on_click(move |_, window, cx| {
+                            report(Modals::close(window, cx));
+                            editor.update(cx, |editor, cx| then(editor, after, window, cx));
+                        })
+                };
+            dialog
+                .alert()
+                .title(format!("Save the changes to {name}?"))
+                .description("They are lost if you don't.")
+                .footer(answer(
+                    "cancel",
+                    "Cancel",
+                    ButtonVariant::Ghost,
+                    |_, _, _, _| {},
+                ))
+                .footer(answer(
+                    "discard",
+                    "Don't Save",
+                    ButtonVariant::Secondary,
+                    Self::go_on,
+                ))
+                .footer(answer(
+                    "save",
+                    "Save",
+                    ButtonVariant::Primary,
+                    |editor, after, window, cx| {
+                        editor.save(Some(after), window, cx);
+                    },
+                ))
+        });
+        report(opened);
+    }
+
+    fn go_on(&mut self, after: After, window: &mut Window, cx: &mut Context<Self>) {
+        match after {
+            After::New => self
+                .model
+                .update(cx, |model, cx| model.tell(Command::NewScene {}, cx)),
+            After::Open => self.open_scene(window, cx),
+            After::Quit => {
+                self.model.update(cx, |model, _| model.leave());
+                cx.quit();
+            }
+        }
+    }
+
+    fn open_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Open Scene".into()),
+        };
+        let chosen = cx.prompt_for_paths_filtered(options, scene_files());
+        cx.spawn_in(window, async move |editor, cx| {
+            let chosen = chosen.await;
+            editor.update_in(cx, |editor, window, cx| match chosen {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        editor
+                            .model
+                            .update(cx, |model, cx| model.tell(Command::Open { path }, cx));
+                    }
+                }
+                Ok(Err(error)) => warn(&format!("No file dialog: {error}"), window, cx),
+                // Cancelled.
+                Ok(Ok(None)) | Err(_) => {}
+            })
+        })
+        .detach();
+    }
+
+    /// Saves to the scene's file, or to one the person chooses when it has none.
+    fn save(&mut self, after: Option<After>, window: &mut Window, cx: &mut Context<Self>) {
+        match self.model.read(cx).scene() {
+            Some(_) => self.save_to(None, after, window, cx),
+            None => self.save_as(after, window, cx),
+        }
+    }
+
+    fn save_as(&mut self, after: Option<After>, window: &mut Window, cx: &mut Context<Self>) {
+        let scene = self.model.read(cx).scene();
+        let directory = match scene.and_then(Path::parent) {
+            Some(parent) => parent.to_path_buf(),
+            None => std::env::current_dir().unwrap_or_default(),
+        };
+        let name = match scene {
+            Some(_) => self.file_name(cx),
+            None => format!("scene.{SCENE_FILE}"),
+        };
+        let chosen = cx.prompt_for_new_path_filtered(&directory, Some(&name), scene_files());
+        cx.spawn_in(window, async move |editor, cx| {
+            let chosen = chosen.await;
+            editor.update_in(cx, |editor, window, cx| match chosen {
+                Ok(Ok(Some(path))) => {
+                    let named = match path.extension() {
+                        Some(_) => path,
+                        None => path.with_extension(SCENE_FILE),
+                    };
+                    editor.save_to(Some(named), after, window, cx);
+                }
+                Ok(Err(error)) => warn(&format!("No file dialog: {error}"), window, cx),
+                // Cancelled.
+                Ok(Ok(None)) | Err(_) => {}
+            })
+        })
+        .detach();
+    }
+
+    /// Saves, and goes on with `after` once the file is written. If it fails, nothing is lost and the engine says why.
+    fn save_to(
+        &mut self,
+        path: Option<PathBuf>,
+        after: Option<After>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = self
+            .model
+            .update(cx, |model, cx| model.ask(Command::Save { path }, cx));
+        cx.spawn_in(window, async move |editor, cx| {
+            if saved.await.is_some()
+                && let Some(after) = after
+            {
+                editor
+                    .update_in(cx, |editor, window, cx| editor.go_on(after, window, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn find_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (editor, model, palette) = (cx.entity(), self.model.clone(), self.palette.clone());
+        palette.update(cx, |palette, cx| palette.set_query("", window, cx));
+        let opened = Modals::open(window, cx, move |dialog, _, cx| {
+            let known = &model.read(cx).known;
+            let rows: Vec<&Row> = (ACTIONS.iter())
+                .filter(|row| row.act != Act::Palette && row.possible(known))
+                .collect();
+            let items = rows.iter().map(|row| {
+                CommandItem::new()
+                    .label(row.title)
+                    .keywords([format!("{:?}", row.menu)])
+                    .child(palette_row(row))
+            });
+            let (editor, palette) = (editor.clone(), palette.clone());
+            let list = Palette::new(&palette)
+                .bordered(false)
+                .placeholder("Find an action")
+                .items(items.collect::<Vec<_>>())
+                .on_confirm(move |at, window, cx| {
+                    report(Modals::close(window, cx));
+                    if let Some(row) = rows.get(at.row) {
+                        editor.update(cx, |editor, cx| editor.act(row.act, window, cx));
+                    }
+                });
+            dialog.close_button(false).content(move |_, _, _| list)
+        });
+        report(opened);
+        self.palette
+            .clone()
+            .update(cx, |palette, cx| palette.focus(window, cx));
+    }
+
+    fn menu_bar(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let known = &self.model.read(cx).known;
+        let menus = MENUS.map(|menu| {
+            let name = format!("{menu:?}");
+            let items = ACTIONS
+                .iter()
+                .filter(|row| row.menu == menu)
+                .flat_map(|row| {
+                    let line = row.starts_group.then(MenuItem::separator);
+                    line.into_iter().chain([action_item(row, known)])
+                });
+            DropdownMenu::new(SharedString::from(name.clone()))
+                .action_context(self.home.clone())
+                .trigger(
+                    Button::new(SharedString::from(format!("{name}-button")))
+                        .label(name)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ControlSize::Small),
+                )
+                .items(items.collect::<Vec<_>>())
+        });
+        div()
+            .relative()
+            .flex()
+            .items_center()
+            .size_full()
+            .children(menus)
+            // In the middle, whatever the menus take.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_sm()
+                    .text_color(cx.theme().colors.muted_foreground)
+                    .child(self.title(cx)),
+            )
+    }
+}
+
+fn scene_files() -> Vec<PathFilter> {
+    vec![PathFilter::new("Scenes").extensions([SCENE_FILE])]
+}
+
+fn warn(why: &str, window: &mut Window, cx: &mut App) {
+    let toast = Toast::new("That did not work")
+        .description(why.to_string())
+        .status(Status::Warning);
+    report(Toasts::show(window, cx, toast).map(drop));
+}
+
+/// Overlays fail only in a window without `Root`, which ours has.
+fn report(result: Result<(), parallax::widgets::Error>) {
+    if let Err(error) = result {
+        log::error!("{error}");
+    }
+}
+
+impl Render for Editor {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let chrome = WindowChrome::Client;
+        let bar = self.menu_bar(cx);
+        let docks = div().size_full().child(self.docks.clone());
+        let scaffold = Scaffold::new("window").window_chrome(chrome).fixed();
+        // Around the title bar too: its menus take the focus, and the keys must still be heard.
+        div()
+            .id("editor")
+            .size_full()
+            .key_context("Editor")
+            .track_focus(&self.home)
+            .on_action(cx.listener(|editor, Do(act), window, cx| editor.act(*act, window, cx)))
+            .child(match chrome.draws_bar(window) {
+                true => scaffold.title_bar_child(bar).child(docks),
+                false => scaffold.child(
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .child(div().h(px(36.)).flex_none().child(bar))
+                        .child(div().flex_1().min_h_0().child(docks)),
+                ),
+            })
+    }
+}
