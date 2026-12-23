@@ -1,0 +1,13 @@
+{
+  "name": "locus-script-types",
+  "private": true,
+  "description": "Generates script.d.ts from the WIT and type-checks the scripts.",
+  "scripts": {
+    "types": "jco guest-types ../wit --world-name script --out-dir generated",
+    "check": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@bytecodealliance/jco": "1.44.0",
+    "typescript": "7.1.2"
+  }
+}

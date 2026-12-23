@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+members = ["host", "bench", "wasvy-probe"]
+default-members = ["host"]
+exclude = ["script-sdk", "wasvy-probe/guest"]
+
+[profile.release]
+debug = "line-tables-only"
+
+# For the hand-run measurements: the settings of Lumen's own release profile.
+[profile.measure]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

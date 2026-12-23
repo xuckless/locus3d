@@ -7,7 +7,8 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Archive the Three.js/Odin code, clear main
 - [x] Cargo workspace; Vulkan-only Bevy window with a saved screenshot
 - [x] Editor spike: a Bevy process shown in a docked Parallax panel, with resize, mouse input, a translucent toolbar on top, engine killed and restarted; input lag measured. Go, on NVIDIA and Wayland (`spikes/viewport/README.md`)
-- [ ] Script spike: one WIT interface, a TypeScript script on Lumen and a Rust component on Wasmtime, both hot reloaded; Lumen measured against JavaScriptCore and QuickJS
+- [x] Script spike: one WIT interface, a TypeScript script on Lumen and a Rust component on Wasmtime, both hot reloaded; Lumen measured against JavaScriptCore and QuickJS. The design holds; Lumen was fastest at nothing, so the JavaScript engine is open again (`spikes/scripting/README.md`)
+- [ ] Choose the JavaScript engine (owner), after V8 is measured in the same bench
 - [x] Ragdoll spike: PD-driven joints following an animated pose in Avian. Go, with two open failures carried to phase 3 (`spikes/ragdoll/README.md`)
 
 **Exit:** every spike has a written result, and `AGENTS.md` is amended where one failed.

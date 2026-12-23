@@ -1,0 +1,67 @@
+/// Everything a locus3d script can do. Both hosts (Lumen for TypeScript, Wasmtime for components)
+/// implement this one file. ECS calls only work while `tick` runs.
+package locus:script@0.1.0;
+
+interface ecs {
+    /// Bevy's entity bits. Opaque to scripts.
+    type entity = u64;
+
+    record vec3 {
+        x: f32,
+        y: f32,
+        z: f32,
+    }
+
+    record quat {
+        x: f32,
+        y: f32,
+        z: f32,
+        w: f32,
+    }
+
+    record transform {
+        translation: vec3,
+        rotation: quat,
+        scale: vec3,
+    }
+
+    enum ecs-error {
+        no-such-entity,
+        no-transform,
+        unknown-component,
+        wrong-length,
+    }
+
+    /// Entities that have every named component. Names are Rust type names, short ("Enemy") or full.
+    query: func(components: list<string>) -> result<list<entity>, ecs-error>;
+
+    get-transform: func(entity: entity) -> result<transform, ecs-error>;
+    set-transform: func(entity: entity, value: transform) -> result<_, ecs-error>;
+
+    /// Many transforms in one call: 10 floats per entity, in entity order
+    /// (translation xyz, rotation xyzw, scale xyz).
+    read-transforms: func(entities: list<entity>) -> result<list<f32>, ecs-error>;
+    write-transforms: func(entities: list<entity>, values: list<f32>) -> result<_, ecs-error>;
+
+    /// A new entity with a transform and the named components at their default values.
+    spawn: func(components: list<string>, at: transform) -> result<entity, ecs-error>;
+    despawn: func(entity: entity) -> result<_, ecs-error>;
+}
+
+interface logging {
+    enum level {
+        info,
+        warn,
+        error,
+    }
+
+    log: func(level: level, message: string);
+}
+
+world script {
+    import ecs;
+    import logging;
+
+    /// Runs once per fixed simulation tick. `dt` is the tick length in seconds.
+    export tick: func(dt: f32);
+}
