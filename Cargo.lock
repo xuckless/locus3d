@@ -369,7 +369,7 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
- "parking_lot",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "windows-sys 0.61.2",
  "wl-clipboard-rs",
@@ -3226,7 +3226,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be17b688510d934ce13f48a2beba700e11583e281e0fda99c22bb256a14eda73"
 dependencies = [
  "bitflags 2.13.2",
- "fontdb 0.23.0",
+ "fontdb",
  "harfrust 0.5.2",
  "linebender_resource_handle",
  "log",
@@ -4294,19 +4294,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fontdb"
-version = "0.24.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2660c5e9157bf76d2db1294e4a9feba604ef610819a3b591088d0d8392a3290f"
-dependencies = [
- "fontconfig-parser",
- "log",
- "memmap2",
- "slotmap",
- "tinyvec",
-]
-
-[[package]]
 name = "fontique"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4900,6 +4887,15 @@ dependencies = [
  "foldhash 0.2.0",
  "serde",
  "serde_core",
+]
+
+[[package]]
+name = "hashlink"
+version = "0.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fe4badf6aa94b0c8888a01da97c6c5b5757556ca683880f3bc77ff3ca3d2aae"
+dependencies = [
+ "hashbrown 0.17.2",
 ]
 
 [[package]]
@@ -5838,6 +5834,15 @@ name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+dependencies = [
+ "scopeguard",
+]
+
+[[package]]
+name = "lock_api"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65d91b22da179613dcf4d6ec8349563f52a363f6849e03b00dd0a185ec4a59af"
 dependencies = [
  "scopeguard",
 ]
@@ -7192,8 +7197,6 @@ dependencies = [
 [[package]]
 name = "parallax"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f59b91309919a103dd3d68820f5a023ce55f06e604402ec06dca134160de38e6"
 dependencies = [
  "log",
  "parallax-android",
@@ -7211,9 +7214,7 @@ dependencies = [
 
 [[package]]
 name = "parallax-accesskit-atspi-common"
-version = "0.21.2-parallax.gpui.0.3.1.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "892762da167b23d74decb60eb5c332527101922d282a43a165c5fc3e8c8e1cb2"
+version = "0.21.2-parallax.gpui.0.3.1.0.gpui.20261220.8.ga923622"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_consumer 0.39.3",
@@ -7225,9 +7226,7 @@ dependencies = [
 
 [[package]]
 name = "parallax-accesskit-macos"
-version = "0.27.3-parallax.gpui.0.3.1.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba9f65a6ac5dca34313d8a00c2897dfb490d13ee40a741dbbc310aeb3b53991f"
+version = "0.27.3-parallax.gpui.0.3.1.0.gpui.20261220.8.ga923622"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_consumer 0.39.3",
@@ -7239,9 +7238,7 @@ dependencies = [
 
 [[package]]
 name = "parallax-accesskit-unix"
-version = "0.24.2-parallax.gpui.0.3.1.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e658b0c66bb8969b77e05c75932cfe459a66a3756b282c55848ab4ef5a069320"
+version = "0.24.2-parallax.gpui.0.3.1.0.gpui.20261220.8.ga923622"
 dependencies = [
  "accesskit 0.25.2",
  "async-channel",
@@ -7257,9 +7254,7 @@ dependencies = [
 
 [[package]]
 name = "parallax-accesskit-windows"
-version = "0.35.3-parallax.gpui.0.3.1.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a6fbd4230fe917e197001482bf00a125f1268d1e5d333ec1f2d4f19c8fef596"
+version = "0.35.3-parallax.gpui.0.3.1.0.gpui.20261220.8.ga923622"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_consumer 0.39.3",
@@ -7272,8 +7267,6 @@ dependencies = [
 [[package]]
 name = "parallax-android"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5d8007e47035a8c871749efb9f856a5f34fb09d45e99da77a8ce69baa7d918f"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_consumer 0.39.3",
@@ -7299,8 +7292,6 @@ dependencies = [
 [[package]]
 name = "parallax-command-palette"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a080a0ce1a876c17b6f545cf12b653c5894640283a3ffd48793e6e7234ac5383"
 dependencies = [
  "parallax",
  "parallax-kit-base",
@@ -7310,8 +7301,6 @@ dependencies = [
 [[package]]
 name = "parallax-dock-panels"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26b5a8967e91d593ddea405eef1d382f393e8b379c2fa959ed33fa575aa628bb"
 dependencies = [
  "parallax",
  "parallax-kit-base",
@@ -7321,8 +7310,6 @@ dependencies = [
 [[package]]
 name = "parallax-ext"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49ab314ce64729022c58ece5ec68f9b74f7910709973f3a821b55bb61fe28b36"
 dependencies = [
  "parallax-gpui",
  "parallax-platform",
@@ -7331,9 +7318,7 @@ dependencies = [
 
 [[package]]
 name = "parallax-gpui"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "312766fafff79165d019609a07428361a759e1d90764aae1eae593149fe41197"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "accesskit 0.25.2",
  "anyhow",
@@ -7341,14 +7326,15 @@ dependencies = [
  "async-task",
  "backtrace",
  "bitflags 2.13.2",
+ "blocking",
  "derive_more",
  "etagere",
  "futures",
  "getrandom 0.3.4",
  "half",
+ "hashlink",
  "heapless 0.9.4",
  "heifer-isobmff",
- "icu_properties",
  "icu_segmenter",
  "image",
  "inventory",
@@ -7369,7 +7355,7 @@ dependencies = [
  "parallax-gpui-sum-tree",
  "parallax-gpui-util",
  "parking",
- "parking_lot",
+ "parking_lot 0.13.0",
  "pin-project",
  "pollster",
  "profiling",
@@ -7400,38 +7386,30 @@ dependencies = [
 
 [[package]]
 name = "parallax-gpui-apple"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07f3d9aba0b79361a988386f17f8a225cf93c8a7757c2ea1b73c5c36404d7292"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "anyhow",
  "async-task",
  "block2 0.6.2",
- "cbindgen",
  "core-foundation 0.10.1",
  "core-foundation-sys",
  "core-graphics 0.24.0",
  "core-text",
  "dispatch2",
- "etagere",
  "futures",
- "image",
  "libc",
  "log",
  "mach2 0.8.1",
  "objc2 0.6.5",
  "objc2-core-foundation",
- "objc2-core-graphics",
  "objc2-core-text",
- "objc2-core-video",
  "objc2-foundation 0.3.2",
- "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
  "objc2-security",
  "objc2-uniform-type-identifiers 0.3.2",
  "parallax-gpui",
  "parallax-gpui-util",
- "parking_lot",
+ "parking_lot 0.13.0",
  "pathfinder_geometry",
  "smallvec",
  "thiserror 2.0.24",
@@ -7440,9 +7418,7 @@ dependencies = [
 
 [[package]]
 name = "parallax-gpui-d3d11"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d59b6df8d09a3a3e166d3732950fdffec42d28fb26133b1ae6367a7dfefd5b7a"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "anyhow",
  "etagere",
@@ -7451,16 +7427,13 @@ dependencies = [
  "log",
  "parallax-gpui",
  "parallax-gpui-util",
- "parking_lot",
  "windows",
  "windows-numerics",
 ]
 
 [[package]]
 name = "parallax-gpui-derive-refineable"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b7725c981d768b3aabd2b51620877d9ebc28d8310faf094bc45a4f40cde370c"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7469,27 +7442,22 @@ dependencies = [
 
 [[package]]
 name = "parallax-gpui-http-client"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "420fa0835f2dd82abdb37f30f5b7a4248fe7e7f788eeae9a8dd0d3d2997d00f9"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "anyhow",
  "bytes",
  "futures",
  "http",
  "http-body",
- "parking_lot",
+ "parking_lot 0.13.0",
  "serde",
  "serde_json",
- "serde_urlencoded",
  "url",
 ]
 
 [[package]]
 name = "parallax-gpui-ios"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc9a015c39f25879fd1c6592458eb299ca7feffbb85764b591fddf55cd09532a"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -7503,16 +7471,15 @@ dependencies = [
  "objc2-uniform-type-identifiers 0.3.2",
  "parallax-gpui",
  "parallax-gpui-apple",
- "parking_lot",
+ "parallax-gpui-metal",
+ "parking_lot 0.13.0",
  "raw-window-handle",
  "uuid",
 ]
 
 [[package]]
 name = "parallax-gpui-linux"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "633c4ef59890cdebd1f2075af0b20fc685c8dc535b918b8868ff56fe8c410371"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "accesskit 0.25.2",
  "anyhow",
@@ -7535,10 +7502,9 @@ dependencies = [
  "parallax-gpui-http-client",
  "parallax-gpui-util",
  "parallax-gpui-wgpu",
- "parking_lot",
+ "parking_lot 0.13.0",
  "raw-window-handle",
  "smallvec",
- "strum 0.28.0",
  "url",
  "uuid",
  "wayland-backend",
@@ -7554,9 +7520,7 @@ dependencies = [
 
 [[package]]
 name = "parallax-gpui-macos"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef822f3c503af66cf3f0f924b5f2ddfbaf7a014a49db754cf16a52db73cb5fe6"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "accesskit 0.25.2",
  "anyhow",
@@ -7568,22 +7532,23 @@ dependencies = [
  "dispatch2",
  "foreign-types",
  "futures",
- "image",
- "itertools 0.14.0",
  "log",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-graphics",
  "objc2-core-video",
  "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
  "objc2-uniform-type-identifiers 0.3.2",
  "objc2-user-notifications 0.3.2",
  "parallax-accesskit-macos",
  "parallax-gpui",
  "parallax-gpui-apple",
+ "parallax-gpui-metal",
  "parallax-gpui-scheduler",
  "parallax-gpui-util",
- "parking_lot",
+ "parking_lot 0.13.0",
  "raw-window-handle",
  "semver",
  "serde_json",
@@ -7594,9 +7559,7 @@ dependencies = [
 
 [[package]]
 name = "parallax-gpui-macros"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ecb9adef1bf927fa8ad5ccde3c18c3b33af336b6a56e72d27d077eca5389518"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "heck",
  "proc-macro-crate",
@@ -7606,10 +7569,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "parallax-gpui-metal"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
+dependencies = [
+ "anyhow",
+ "block2 0.6.2",
+ "cbindgen",
+ "dispatch2",
+ "etagere",
+ "log",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-video",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "parallax-gpui",
+ "parking_lot 0.13.0",
+]
+
+[[package]]
 name = "parallax-gpui-platform"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2af6d660368c1aeb5b4a1ce74939fca6fa15440207717058fd165d16a6f161f"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -7623,33 +7605,28 @@ dependencies = [
 
 [[package]]
 name = "parallax-gpui-refineable"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f708c207c01136e826ab330a63e570fddcdb7a9d8aaa866b52a7ec8569dc9e3a"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "parallax-gpui-derive-refineable",
 ]
 
 [[package]]
 name = "parallax-gpui-scheduler"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96658feacd88b7d66fc7020fe0ae00f7fbb8d6d544ab0421d44ede8b87b446c9"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "async-task",
  "backtrace",
+ "blocking",
  "flume",
  "futures",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rand 0.9.5",
  "web-time",
 ]
 
 [[package]]
 name = "parallax-gpui-shared-string"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f079bc0d848985792c51c32fce742e67fd7b1b84ca60e4d8f9a258930bbe63f"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "schemars",
  "serde",
@@ -7658,9 +7635,7 @@ dependencies = [
 
 [[package]]
 name = "parallax-gpui-sum-tree"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31bd561fa875e6b148730a3beb8d8747dcf1aed03f700555fac3de006f55cb2"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "heapless 0.9.4",
  "rayon",
@@ -7668,9 +7643,7 @@ dependencies = [
 
 [[package]]
 name = "parallax-gpui-util"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5071733e5d0528db30a247949973c79652a978ec186c65ca6c54b862ae9612c1"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "anyhow",
  "log",
@@ -7680,9 +7653,7 @@ dependencies = [
 
 [[package]]
 name = "parallax-gpui-web"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5595fa62beb21812d67aa4764bea5c2e5aaef8cf17dc83593db3b968116aee93"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -7695,7 +7666,7 @@ dependencies = [
  "parallax-gpui-scheduler",
  "parallax-gpui-util",
  "parallax-gpui-wgpu",
- "parking_lot",
+ "parking_lot 0.13.0",
  "raw-window-handle",
  "smallvec",
  "unicode-properties",
@@ -7710,9 +7681,7 @@ dependencies = [
 
 [[package]]
 name = "parallax-gpui-wgpu"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29f9c6a3f30225a98c345c13a4173a12d7213b35f9bf7c698f25dac194ce7b03"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "anyhow",
  "ash",
@@ -7724,13 +7693,14 @@ dependencies = [
  "log",
  "parallax-gpui",
  "parallax-gpui-util",
- "parking_lot",
+ "parking_lot 0.13.0",
  "profiling",
  "raw-window-handle",
  "smallvec",
  "swash",
  "thiserror 2.0.24",
  "unicode-bidi",
+ "unicode-script",
  "unicode-segmentation",
  "wasm-bindgen",
  "web-sys",
@@ -7740,16 +7710,13 @@ dependencies = [
 
 [[package]]
 name = "parallax-gpui-windows"
-version = "0.3.1-parallax.0.gpui.20261214.3.gdbda355"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d0d8b94f1f5fbe00d01d87b0bc4605b258987724fe21c002497ca2f9ba1697a"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
 dependencies = [
  "accesskit 0.25.2",
  "anyhow",
  "dunce",
  "embed-resource",
  "futures",
- "image",
  "itertools 0.14.0",
  "log",
  "parallax-accesskit-windows",
@@ -7757,9 +7724,10 @@ dependencies = [
  "parallax-gpui-d3d11",
  "parallax-gpui-scheduler",
  "parallax-gpui-util",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rand 0.9.5",
  "raw-window-handle",
+ "serde_json",
  "smallvec",
  "unicode-bidi",
  "uuid",
@@ -7772,8 +7740,6 @@ dependencies = [
 [[package]]
 name = "parallax-icons"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "413e202eab311031dbbb0dfbbb6800c7c996a9764b00f2a0f6f0e73a3094aba4"
 dependencies = [
  "log",
  "parallax-gpui",
@@ -7783,8 +7749,6 @@ dependencies = [
 [[package]]
 name = "parallax-ios"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97ee2ac0e2dbbef3be6a87e1f30df26c3954f2b37576c87d8de75c3b0875930b"
 dependencies = [
  "accesskit 0.25.2",
  "accesskit_consumer 0.39.3",
@@ -7801,8 +7765,6 @@ dependencies = [
 [[package]]
 name = "parallax-kit-base"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0381b655581a9d0fa2f48d6e8500e53f1707bf66976f40031fc1266450cd102c"
 dependencies = [
  "anyhow",
  "parallax",
@@ -7816,8 +7778,6 @@ dependencies = [
 [[package]]
 name = "parallax-motion"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fe91180a9925e72d51fc5b6e5dd7da7a549d7b951840b7f38f259206e2bef99"
 dependencies = [
  "futures-channel",
  "parallax-gpui",
@@ -7828,8 +7788,6 @@ dependencies = [
 [[package]]
 name = "parallax-platform"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f69193b543d9476cd39b82bcb7438c4a36b0b78f5439a3311570fc78ef1a63e"
 dependencies = [
  "ashpd 0.13.13",
  "block2 0.6.2",
@@ -7857,8 +7815,6 @@ dependencies = [
 [[package]]
 name = "parallax-web"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3ac35bb1f954e23a4ecad929139b84f25ae50756a448412ce25aed28fb30331"
 dependencies = [
  "accesskit_consumer 0.39.3",
  "js-sys",
@@ -7872,8 +7828,6 @@ dependencies = [
 [[package]]
 name = "parallax-widgets"
 version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43f7f58ddea1547609e230d0bec297b160ce934668ff5aa888511525381b1ac8"
 dependencies = [
  "jiff",
  "log",
@@ -7903,8 +7857,18 @@ version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
 dependencies = [
- "lock_api",
- "parking_lot_core",
+ "lock_api 0.4.14",
+ "parking_lot_core 0.9.12",
+]
+
+[[package]]
+name = "parking_lot"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9cf937ca4e1d0b7578784559063422fc39ae7c5a00f02471f2614d5486fd226"
+dependencies = [
+ "lock_api 0.5.0",
+ "parking_lot_core 0.10.0",
 ]
 
 [[package]]
@@ -7916,6 +7880,18 @@ dependencies = [
  "cfg-if",
  "libc",
  "redox_syscall 0.5.18",
+ "smallvec",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "parking_lot_core"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cfff060068cc18aa7815010fcaf80c68c7fb9e85fc7f5c0f9bf142c21d19826"
+dependencies = [
+ "libc",
+ "redox_syscall 0.9.5",
  "smallvec",
  "windows-link 0.2.1",
 ]
@@ -9034,12 +9010,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ryu"
-version = "1.0.23"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
-
-[[package]]
 name = "same-file"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9243,18 +9213,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
-]
-
-[[package]]
-name = "serde_urlencoded"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3491c14715ca2294c4d6a88f15e84739788c1d030eed8c110436aafdaa2f3fd"
-dependencies = [
- "form_urlencoded",
- "itoa",
- "ryu",
- "serde",
 ]
 
 [[package]]
@@ -9509,7 +9467,7 @@ version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 dependencies = [
- "lock_api",
+ "lock_api 0.4.14",
 ]
 
 [[package]]
@@ -9518,7 +9476,7 @@ version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "023a211cb3138dbc438680b32560ad89f699977624c9f8dbb95a47d5b4c07dd3"
 dependencies = [
- "lock_api",
+ "lock_api 0.4.14",
 ]
 
 [[package]]
@@ -9553,7 +9511,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "nasm-rs",
- "parking_lot",
+ "parking_lot 0.12.5",
  "paste",
  "raw-cpuid",
  "static_assertions",
@@ -10814,7 +10772,6 @@ dependencies = [
  "data-url",
  "filtra_types",
  "flate2",
- "fontdb 0.24.0",
  "harfrust 0.16.2",
  "imagesize",
  "kurbo",
@@ -11576,7 +11533,7 @@ dependencies = [
  "naga 30.0.2",
  "naga-types 30.0.2",
  "once_cell",
- "parking_lot",
+ "parking_lot 0.12.5",
  "portable-atomic",
  "profiling",
  "raw-window-handle",
@@ -11734,7 +11691,7 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "once_cell",
  "ordered-float",
- "parking_lot",
+ "parking_lot 0.12.5",
  "portable-atomic",
  "portable-atomic-util",
  "profiling",
@@ -11836,9 +11793,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d69b34b28350a5c6690d7023ebf72be32c9d1abed381045a0b6bdc067f20ba8"
 dependencies = [
  "cfg-if",
- "lock_api",
+ "lock_api 0.4.14",
  "once_cell",
- "parking_lot",
+ "parking_lot 0.12.5",
  "portable-atomic",
  "portable-atomic-util",
 ]
@@ -13129,3 +13086,7 @@ dependencies = [
  "syn 3.0.10",
  "winnow 1.0.5",
 ]
+
+[[patch.unused]]
+name = "parallax-gpui-bench-metrics"
+version = "0.3.1-parallax.0.gpui.20261220.8.ga923622"
