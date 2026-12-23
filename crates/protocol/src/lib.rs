@@ -24,7 +24,8 @@ pub struct Id(pub u64);
 /// Component values by type name, short ("Transform") or full where two types share a short name.
 pub type Components = BTreeMap<String, Value>;
 
-/// One thing to do. Doc comments are what an agent reads as the tool's description.
+/// One thing to do. Doc comments are what an agent reads as the tool's description. Paths are absolute: the engine may run
+/// in another directory than the caller.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
@@ -71,6 +72,9 @@ pub enum Command {
         #[serde(default)]
         parent: Option<Id>,
     },
+    /// Do several edits as one: all of them or, if one fails, none; one undo step. Takes spawn, despawn, insert, remove,
+    /// set and reparent.
+    Batch { edits: Vec<Command> },
     /// Take back the last edit.
     Undo {},
     /// Do the last undone edit again.
@@ -82,6 +86,18 @@ pub enum Command {
     Pause {},
     /// While paused, run exactly this many fixed ticks.
     Step { ticks: u32 },
+    /// Play as a person would: what is held down from the next tick on, until the next `hold`. Empty lets go of
+    /// everything. Together with `step` a playtest gives the same result every time.
+    Hold {
+        /// Key names such as "KeyW", "Space", "ShiftLeft", "ArrowUp".
+        #[serde(default)]
+        keys: Vec<String>,
+        #[serde(default)]
+        buttons: Vec<PointerButton>,
+        /// How far the pointer moves each tick, in pixels right and down.
+        #[serde(default)]
+        pointer: [f32; 2],
+    },
     /// End the game and put the scene back as it was before Play.
     Stop {},
 
@@ -101,8 +117,26 @@ pub enum Command {
     UseTool { tool: Tool },
     /// The entity seen at a point of the view, in pixels from its top left.
     Pick { x: f32, y: f32 },
-    /// Save what the camera sees as a PNG. Answers once the file is written.
-    Screenshot { path: PathBuf },
+    /// Say in words what a picture would show: the entities in view, nearest first, with their place in the picture.
+    /// Cheaper than a screenshot.
+    Look {
+        #[serde(default)]
+        from: Option<Viewpoint>,
+    },
+    /// Find what a straight line from a point hits first: to measure, to place things on the ground, to test a line of
+    /// sight.
+    Cast {
+        from: [f32; 3],
+        /// Any length but zero.
+        direction: [f32; 3],
+    },
+    /// Save a picture as a PNG: what the scene's camera sees, or the view from any other place. Answers once the file is
+    /// written.
+    Screenshot {
+        path: PathBuf,
+        #[serde(default)]
+        from: Option<Viewpoint>,
+    },
     /// End the engine process.
     Quit {},
 }
@@ -115,6 +149,43 @@ pub enum Mode {
     Edit,
     Playing,
     Paused,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PointerButton {
+    Left,
+    Middle,
+    Right,
+}
+
+/// A place to look from, without moving any camera of the scene.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Viewpoint {
+    pub eye: [f32; 3],
+    /// The point in the middle of the picture.
+    pub at: [f32; 3],
+}
+
+/// An entity in view.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Seen {
+    pub id: Id,
+    pub name: Option<String>,
+    /// Left, top, right and bottom in pixels, cut at the picture's edges.
+    pub rect: [f32; 4],
+    /// Metres from the eye to its middle.
+    pub distance: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Hit {
+    pub id: Id,
+    pub point: [f32; 3],
+    /// Which way the surface faces there.
+    pub normal: [f32; 3],
+    pub distance: f32,
 }
 
 /// What the gizmo on the selected entities does.
@@ -171,6 +242,10 @@ pub enum Reply {
     Entity(Entity),
     Spawned(Id),
     Picked(Option<Id>),
+    /// One reply an edit, in order.
+    Batch(Vec<Reply>),
+    Seen(Vec<Seen>),
+    Hit(Option<Hit>),
 }
 
 /// Why a command did nothing. A failed command never leaves a half-made change.
@@ -179,12 +254,20 @@ pub enum Reply {
 pub enum CommandError {
     #[error("there is no entity {}", .0.0)]
     NoEntity(Id),
-    #[error("there is no component type {0:?}, or it can't be edited")]
-    NoType(String),
+    /// `close` holds the most alike names there are, for a caller that misspelt it.
+    #[error("there is no component type {name:?} that can be edited; close to it: {close:?}")]
+    NoType { name: String, close: Vec<String> },
     #[error("the entity has no {0}")]
     NoComponent(String),
     #[error("the value does not fit: {0}")]
     BadValue(String),
+    #[error("edit {index} of the batch: {error}")]
+    InBatch {
+        index: usize,
+        error: Box<CommandError>,
+    },
+    #[error("{0} can't be part of a batch")]
+    NotAnEdit(String),
     #[error("an entity can't be moved under itself or its own child")]
     ParentLoop,
     #[error("nothing to undo or redo")]

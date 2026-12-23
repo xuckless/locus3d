@@ -42,6 +42,29 @@ fn commands_read_from_json() {
             json!({"do": "step", "ticks": 2}),
             Some(Command::Step { ticks: 2 }),
         ),
+        (
+            json!({"do": "hold", "keys": ["KeyW"], "buttons": ["left"]}),
+            Some(Command::Hold {
+                keys: vec!["KeyW".into()],
+                buttons: vec![PointerButton::Left],
+                pointer: [0.0, 0.0],
+            }),
+        ),
+        (
+            json!({"do": "batch", "edits": [{"do": "despawn", "id": 4}]}),
+            Some(Command::Batch {
+                edits: vec![Command::Despawn { id: Id(4) }],
+            }),
+        ),
+        (
+            json!({"do": "look", "from": {"eye": [0, 2, 5], "at": [0, 0, 0]}}),
+            Some(Command::Look {
+                from: Some(Viewpoint {
+                    eye: [0.0, 2.0, 5.0],
+                    at: [0.0; 3],
+                }),
+            }),
+        ),
         (json!({"do": "step"}), None),
         (json!({"do": "step", "ticks": -1}), None),
         (json!({"do": "despawn", "id": 1, "extra": true}), None),

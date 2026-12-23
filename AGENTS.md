@@ -14,6 +14,7 @@ The earlier Odin Three.js replacement is on branch `archive/threejs-odin`, tag `
 - **Entities have lasting ids** (`Id`), kept through undo, play and stop, and saving. Commands name entities by them, never by Bevy's `Entity`.
 - **Undo and stop restore snapshots** of authored components, one mechanism for every edit; no command carries its own inverse. A component type is authored when it is registered as such; everything else is derived from those.
 - **Commands travel over a unix socket** in the user's runtime directory, never TCP or HTTP, which web pages and other users can reach.
+- **Agent friendly, by rule:** whatever a person can do in the editor, an agent can do headless with the same commands. Playtests are repeatable (`hold` and `step`), a scene can be read as text (`query`, `look`, `cast`) as well as seen, and an error says what would have worked.
 - **In-game UI** is Bevy UI. Shipped games do not carry Parallax.
 - **Physics:** Avian. Fixed-tick simulation, serialisable state, interpolated rendering.
 - **Scripting:** one WIT interface to the ECS, two hosts, both hot reloadable. TypeScript/JavaScript first, on embedded Lumen, for the game's own trusted scripts. Wasmtime components second: Rust, then any language; sandboxed, so also the path for mods.

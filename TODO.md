@@ -15,7 +15,9 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 ## Phase 1: Playable loop
 
 - [ ] Typed command protocol over Bevy's remote protocol: query, spawn, edit, undo, play, screenshot. One schema for editor, scripts and agents
-- [ ] MCP server over that protocol; headless runs
+- [ ] MCP server over that protocol; headless runs, without a display and, on a software Vulkan driver, without a GPU
+- [ ] `locus` command line: the same commands for agents without MCP, and playtest files that CI can run
+- [ ] A new project comes with an `AGENTS.md` that teaches an agent the engine, its commands and its scripts
 - [ ] Editor: open a project, hierarchy, inspector, asset browser, console, viewport with picking and gizmos
 - [ ] Viewport from the spike: four-buffer ring, engine off by itself when the editor goes. Still to add: a heartbeat for a frozen engine, drags that leave the panel, the editor's GPU chosen on two-GPU machines, the engine's memory growth under constant resizing
 - [ ] Parallax PR: take a dmabuf over with a proper queue-family barrier, and the matching release in the engine. Before AMD or Intel is tried
