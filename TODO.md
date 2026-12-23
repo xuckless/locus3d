@@ -8,7 +8,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Cargo workspace; Vulkan-only Bevy window with a saved screenshot
 - [ ] Editor spike: a Bevy process shown in a docked Parallax panel, with resize, mouse input, a translucent toolbar on top, engine killed and restarted; input lag measured
 - [ ] Script spike: one WIT interface, a TypeScript script on Lumen and a Rust component on Wasmtime, both hot reloaded; Lumen measured against JavaScriptCore and QuickJS
-- [ ] Ragdoll spike: PD-driven joints following an animated pose in Avian
+- [x] Ragdoll spike: PD-driven joints following an animated pose in Avian. Go, with two open failures carried to phase 3 (`spikes/ragdoll/README.md`)
 
 **Exit:** every spike has a written result, and `AGENTS.md` is amended where one failed.
 
@@ -37,7 +37,10 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 
 - [ ] Kinematic controller: capsule sweeps, slopes, steps
 - [ ] Animation graph and blending, root motion, foot IK by raycast
-- [ ] Active ragdoll: PD torque toward the animated pose, impact reactions, get up
+- [ ] Active ragdoll: PD torque toward the animated pose, impact reactions, get up. Drives run per substep, 60 Hz with 12 substeps
+- [ ] Fix Avian's spherical joint limits (patch, then a PR): swing is measured on the wrong axis, twist is distorted at large swing (0.44 rad past the limit in the spike)
+- [ ] Lying ragdolls miss their pose by about 0.4 rad where the floor blocks a limb: ease the drive on contact
+- [ ] Avian's substep count is global: measure what 12 costs a full scene
 - [ ] Motion matching
 
 ## Phase 4: World and look
