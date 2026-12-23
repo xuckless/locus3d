@@ -33,6 +33,9 @@ pub enum Command {
     Status {},
     /// List the component types that can be put on entities, with the JSON schema of their values.
     Types {},
+    /// List the scripts that entities use, by file, with their state and last error. Waits until all are built. In a scene
+    /// being edited each is built and started once to check it; nothing of it runs.
+    Scripts {},
     /// Find entities that have every component in `with` and none in `without`. Values of the types in `fetch` come back.
     /// With empty lists: every entity in the scene.
     Query {
@@ -80,12 +83,12 @@ pub enum Command {
     /// Do the last undone edit again.
     Redo {},
 
-    /// Run the game from the scene as it is now, or go on after a pause.
+    /// Run the game from the scene as it is now, or go on after a pause. The first tick waits until the scripts are built.
     Play {},
     /// Hold the simulation. The world stays as it is. From a scene being edited, start the game held before its first tick,
     /// so that a playtest with `step` always begins the same.
     Pause {},
-    /// While paused, run exactly this many fixed ticks.
+    /// While paused, run exactly this many fixed ticks. Waits until the scripts are built.
     Step { ticks: u32 },
     /// Play as a person would: what is held down from the next tick on, until the next `hold`. Empty lets go of
     /// everything. Together with `step` a playtest gives the same result every time.
@@ -236,12 +239,43 @@ pub struct Type {
     pub default: Value,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptState {
+    /// Built; it runs from the next tick on, if a game does.
+    Ready,
+    /// With an error: that of a newer version, which could not take its place.
+    Running,
+    /// It could not start, or a tick of it failed. The next change of the file gives it another chance.
+    Failed,
+}
+
+/// Why a script does not run, and where in its file, counted from 1.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScriptError {
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+    pub text: String,
+}
+
+/// A script file that entities use.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Script {
+    /// By its path in the project.
+    pub file: String,
+    /// Those whose Script component names it.
+    pub entities: Vec<Id>,
+    pub state: ScriptState,
+    pub error: Option<ScriptError>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "is", content = "value", rename_all = "snake_case")]
 pub enum Reply {
     Done,
     Status(Status),
     Types(Vec<Type>),
+    Scripts(Vec<Script>),
     Entities(Vec<Entity>),
     Entity(Entity),
     Spawned(Id),

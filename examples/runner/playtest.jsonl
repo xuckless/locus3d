@@ -1,0 +1,22 @@
+{"do": "open", "path": "scenes/runner.bsn"}
+{"command": {"do": "scripts"}, "expect": {"value": [{"file": "scripts/player.ts", "entities": [1], "state": "ready", "error": null}]}}
+{"do": "pause"}
+{"do": "hold", "keys": ["KeyW"]}
+{"do": "step", "ticks": 36}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 0.9, 1.029]}}}}, "within": 0.01}
+{"do": "hold", "keys": ["KeyW", "Space"]}
+{"do": "step", "ticks": 56}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 2.214, -3.638]}}}}, "within": 0.01}
+{"do": "hold"}
+{"do": "step", "ticks": 60}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 0.9, -3.638]}}}}, "within": 0.01}
+{"do": "hold", "keys": ["Space"]}
+{"do": "step", "ticks": 10}
+{"do": "hold"}
+{"do": "step", "ticks": 5}
+{"do": "hold", "keys": ["Space"]}
+{"do": "step", "ticks": 15}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 2.667, -3.638]}}}}, "within": 0.01}
+{"command": {"do": "scripts"}, "expect": {"value": [{"state": "running", "error": null}]}}
+{"do": "stop"}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 0.9, 4]}}}}, "within": 0.001}

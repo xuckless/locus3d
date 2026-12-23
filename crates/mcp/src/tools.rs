@@ -12,6 +12,7 @@ use crate::engine::{Engines, Life};
 const READ_ONLY: &[&str] = &[
     "status",
     "types",
+    "scripts",
     "query",
     "get",
     "pick",

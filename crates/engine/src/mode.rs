@@ -13,7 +13,11 @@
 //! | edits | history | not history, gone at Stop | not history, gone at Stop |
 //! | Save | yes | writes the scene that Stop brings back | the same |
 //! | Hold | from the first tick of the game | from the next tick | from the next tick |
+//! | Scripts | builds and starts them, to check | what runs, and what went wrong | the same |
 //! | the rest | yes | yes | yes |
+//!
+//! No tick runs before the scripts in use are built (`script`): Playing stands still until then, and a Step waits while
+//! the commands of other clients are answered.
 
 use avian3d::prelude::{Physics, Substeps};
 use bevy::app::{FixedMain, FixedMainScheduleOrder};
@@ -26,8 +30,7 @@ use bevy_transform_interpolation::{
 use locus_protocol::{Command, CommandError, Mode};
 
 use crate::edit::{self, Records};
-use crate::{TICK_HZ, input};
-
+use crate::{TICK_HZ, input, script};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
     Play,
@@ -117,21 +120,22 @@ pub fn plugin(app: &mut App) {
         // A command that stops the clock does so when this frame's time has already been measured.
         .configure_sets(
             RunFixedMainLoop,
-            RunFixedMainLoopSystems::FixedMainLoop.run_if(playing),
+            RunFixedMainLoopSystems::FixedMainLoop.run_if(ticking),
         )
         // With no tick drawn between, there is nothing to ease; and a held world shows exactly its last tick.
         .configure_sets(
             RunFixedMainLoop,
-            TransformEasingSystems::Ease.run_if(playing),
+            TransformEasingSystems::Ease.run_if(ticking),
         )
         // Bevy drops old messages only after a tick, so without ticks they would pile up.
-        .add_systems(First, signal_message_update_system.run_if(not(playing)));
+        .add_systems(First, signal_message_update_system.run_if(not(ticking)));
     (app.world_mut().resource_mut::<FixedMainScheduleOrder>()).insert_before(FixedFirst, TickStart);
     app.world_mut().resource_mut::<Time<Virtual>>().pause();
 }
 
-fn playing(game: Res<Game>) -> bool {
-    game.mode() == Mode::Playing
+/// Whether ticks run with the time.
+pub fn ticking(world: &World) -> bool {
+    world.resource::<Game>().mode() == Mode::Playing && !world.resource::<script::Waiting>().0
 }
 
 fn count(mut game: ResMut<Game>) {
@@ -169,6 +173,11 @@ pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
         Mode::Edit | Mode::Paused => clock.pause(),
     }
     world.insert_resource(game);
+    match (mode, next) {
+        (Mode::Edit, _) => script::begin(world),
+        (_, Mode::Edit) => script::end(world),
+        _ => {}
+    }
     Ok(())
 }
 

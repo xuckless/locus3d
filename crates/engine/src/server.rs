@@ -64,7 +64,8 @@ impl Server {
         let clients = Clients::default();
         let joined = clients.clone();
         thread::spawn(move || {
-            for (stream, number) in listener.incoming().zip(0..) {
+            // 0 is the engine itself.
+            for (stream, number) in listener.incoming().zip(1..) {
                 // One that is gone before it is greeted is no loss.
                 if let Ok(client) = stream.and_then(|stream| serve(stream, number, inbox.clone())) {
                     joined
@@ -154,7 +155,7 @@ fn serve(
                         client: client_number,
                         number,
                     });
-                    inbox.push(command, gesture, answer);
+                    inbox.push(client_number, command, gesture, answer);
                 }
                 Err(error) => answer(Err(CommandError::BadValue(error.to_string()))),
             }
@@ -189,15 +190,27 @@ pub fn plugin(app: &mut App) {
 
 /// Sends the news of the frame.
 fn announce(world: &mut World) {
-    let logs: Vec<Log> = match world.get_resource_mut::<Logs>() {
+    /// Lines of the log in one frame. A client gets no more than `BACKLOG` behind, and a script may say something in each
+    /// of a thousand ticks of a Step.
+    const LINES: usize = 200;
+    let mut logs: Vec<Log> = match world.get_resource_mut::<Logs>() {
         Some(mut logs) => logs
-            .0
+            .receiver
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner)
             .try_iter()
             .collect(),
         None => Vec::new(),
     };
+    if logs.len() > LINES {
+        let left_out = logs.len() - LINES;
+        logs.truncate(LINES);
+        logs.push(Log {
+            level: Level::Warn,
+            from: module_path!().into(),
+            text: format!("{left_out} more lines in this frame are only in the engine's own log"),
+        });
+    }
     let now = status(world);
     let Some(mut server) = world.get_resource_mut::<Server>() else {
         return;
@@ -220,21 +233,47 @@ fn announce(world: &mut World) {
     }
 }
 
-/// Warnings and errors on their way to the clients.
+/// The engine's warnings and errors, and all that scripts say, on their way to the clients.
 #[derive(Resource)]
-struct Logs(Mutex<Receiver<Log>>);
+struct Logs {
+    sender: mpsc::Sender<Log>,
+    receiver: Mutex<Receiver<Log>>,
+}
+
+/// Marks what is on its way to the clients already.
+const TOLD: &str = "script";
+
+/// Something a script says: for the clients, and for the engine's own log.
+pub fn say(world: &World, level: Level, from: &str, text: String) {
+    match level {
+        Level::Info => info!(target: TOLD, "{from}: {text}"),
+        Level::Warn => warn!(target: TOLD, "{from}: {text}"),
+        Level::Error => error!(target: TOLD, "{from}: {text}"),
+    }
+    if let Some(logs) = world.get_resource::<Logs>() {
+        let from = from.into();
+        // Both ends are in the same resource.
+        let _ = logs.sender.send(Log { level, from, text });
+    }
+}
 
 struct ToClients(mpsc::Sender<Log>);
 
 /// For Bevy's log plugin: copies warnings and errors for the clients.
 pub fn log_layer(app: &mut App) -> Option<BoxedLayer> {
-    let (sender, logs) = mpsc::channel();
-    app.insert_resource(Logs(Mutex::new(logs)));
+    let (sender, receiver) = mpsc::channel();
+    app.insert_resource(Logs {
+        sender: sender.clone(),
+        receiver: Mutex::new(receiver),
+    });
     Some(Box::new(ToClients(sender)))
 }
 
 impl<S: tracing::Subscriber> Layer<S> for ToClients {
     fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        if event.metadata().target() == TOLD {
+            return;
+        }
         let level = match *event.metadata().level() {
             tracing::Level::ERROR => Level::Error,
             tracing::Level::WARN => Level::Warn,

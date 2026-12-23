@@ -19,6 +19,8 @@ pub fn command(json: Value) -> Command {
     serde_json::from_value(json.clone()).unwrap_or_else(|error| panic!("{json}: {error}"))
 }
 
+// Each test file uses its own part of it.
+#[allow(dead_code)]
 impl Engine {
     pub fn new() -> Self {
         Self::with(|_| {})
@@ -57,7 +59,7 @@ impl Engine {
             self.0
                 .world()
                 .resource::<Inbox>()
-                .push(command, gesture, caller);
+                .push(0, command, gesture, caller);
         }
         while answers.lock().unwrap().len() < count {
             self.0.update();

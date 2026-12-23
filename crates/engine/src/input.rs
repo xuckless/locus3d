@@ -15,10 +15,18 @@ use bevy::prelude::*;
 use bevy::reflect::enums::{DynamicEnum, DynamicVariant, Enum, VariantInfo};
 use bevy::reflect::{TypeInfo, Typed};
 use bevy::window::{CursorGrabMode, CursorMoved, CursorOptions, PrimaryWindow};
-use locus_protocol::{CommandError, Mode, PointerButton};
+use locus_protocol::{CommandError, PointerButton};
 
 use crate::author::close;
-use crate::mode::Game;
+use crate::mode;
+use crate::script::Moment;
+
+/// The buttons of the mouse, as scripts call them.
+const BUTTONS: [(&str, MouseButton); 3] = [
+    ("MouseLeft", MouseButton::Left),
+    ("MouseMiddle", MouseButton::Middle),
+    ("MouseRight", MouseButton::Right),
+];
 
 /// What is down: a set small enough for a list.
 #[derive(Clone, Default, PartialEq)]
@@ -68,12 +76,12 @@ pub fn plugin(app: &mut App) {
                 swap.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
             ),
         )
-        // Else a key let go during a pause would stay down in the game.
+        // Else a key let go while the game stands still would stay down in the game.
         .add_systems(PreUpdate, follow.after(InputSystems));
 }
 
 fn follow(world: &mut World) {
-    if world.resource::<Game>().mode() != Mode::Playing {
+    if !mode::ticking(world) {
         swap(world);
         world.run_schedule(ReadInput);
         swap(world);
@@ -211,12 +219,46 @@ pub fn forget(world: &mut World) {
     world.insert_resource(Other::default());
 }
 
+/// Whether a key or a button of the mouse is down in this tick, or changed since the last.
+pub fn is(world: &World, name: &str, moment: Moment) -> Result<bool, CommandError> {
+    fn ask<T: Copy + Eq + std::hash::Hash + Send + Sync + 'static>(
+        world: &World,
+        of: T,
+        moment: Moment,
+    ) -> bool {
+        let input = world.resource::<ButtonInput<T>>();
+        match moment {
+            Moment::Down => input.pressed(of),
+            Moment::Pressed => input.just_pressed(of),
+            Moment::Released => input.just_released(of),
+        }
+    }
+    match BUTTONS.iter().find(|(button, _)| *button == name) {
+        Some((_, button)) => Ok(ask(world, *button, moment)),
+        None => Ok(ask(world, key(name)?, moment)),
+    }
+}
+
+/// How far the pointer moved since the last tick.
+pub fn pointer(world: &World) -> Vec2 {
+    world.resource::<AccumulatedMouseMotion>().delta
+}
+
+/// Of every key and button that `is` knows.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    let TypeInfo::Enum(info) = KeyCode::type_info() else {
+        unreachable!("KeyCode is an enum");
+    };
+    let keys = info
+        .iter()
+        .filter(|key| matches!(key, VariantInfo::Unit(_)));
+    keys.map(VariantInfo::name)
+        .chain(BUTTONS.map(|(name, _)| name))
+}
+
 fn key(name: &str) -> Result<KeyCode, CommandError> {
     named(name).ok_or_else(|| {
-        let TypeInfo::Enum(info) = KeyCode::type_info() else {
-            unreachable!("KeyCode is an enum");
-        };
-        let close = close(name, info.variant_names().iter().copied());
+        let close = close(name, names());
         CommandError::BadValue(format!(
             "there is no key {name:?}; close to it: {close:?}; keys are named by place, such as \"KeyW\" or \"Space\""
         ))

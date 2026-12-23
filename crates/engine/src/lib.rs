@@ -13,6 +13,7 @@ mod picture;
 mod pointer;
 pub mod scene;
 mod schema;
+pub mod script;
 pub mod server;
 pub mod shape;
 pub mod view;
@@ -32,6 +33,7 @@ use bevy::winit::WinitPlugin;
 
 use author::{Author, Authored};
 use execute::Inbox;
+use script::{Project, Script};
 use shape::{Lens, Model, Shape, Solid, Surface};
 
 /// Simulation ticks per second; rendering runs at its own rate.
@@ -61,6 +63,8 @@ pub struct EnginePlugin {
 impl Plugin for EnginePlugin {
     fn build(&self, app: &mut App) {
         let gpu = self.screen != Screen::NoGpu;
+        // The project is the directory the engine is started in, wherever the engine itself is.
+        let project = std::env::current_dir().unwrap_or_default();
         let plugins = DefaultPlugins
             .set(RenderPlugin {
                 render_creation: RenderCreation::Automatic(
@@ -75,13 +79,8 @@ impl Plugin for EnginePlugin {
                 synchronous_pipeline_compilation: self.screen == Screen::Headless,
                 ..default()
             })
-            // The project is the directory the engine is started in, wherever the engine itself is.
             .set(AssetPlugin {
-                file_path: std::env::current_dir()
-                    .unwrap_or_default()
-                    .join("assets")
-                    .to_string_lossy()
-                    .into_owned(),
+                file_path: project.join("assets").to_string_lossy().into_owned(),
                 ..default()
             })
             .set(LogPlugin {
@@ -127,7 +126,8 @@ impl Plugin for EnginePlugin {
                 )
             }
         };
-        app.insert_resource(cameras::Canvas(target))
+        app.insert_resource(Project(project))
+            .insert_resource(cameras::Canvas(target))
             .init_resource::<ids::Ids>()
             .init_resource::<edit::History>()
             .init_resource::<look::Selection>()
@@ -142,6 +142,7 @@ impl Plugin for EnginePlugin {
                 gizmo::plugin,
                 pointer::plugin,
                 execute::plugin,
+                script::plugin,
                 server::plugin,
             ));
         app.author::<Name>()
@@ -156,7 +157,8 @@ impl Plugin for EnginePlugin {
             .author_checked::<Solid>(shape::check_solid)
             .author_checked::<Shape>(shape::check_shape)
             .author::<Surface>()
-            .author::<Model>();
+            .author::<Model>()
+            .author_checked::<Script>(script::check_script);
         app.register_required_components::<Camera3d, Lens>();
     }
 

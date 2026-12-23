@@ -26,7 +26,8 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Scenes in BSN: save and load
 - [ ] Scenes: instance a scene in a scene (Godot's workflow), signals
 - [x] Fixed tick (60 Hz) with interpolation; the same playtest gives the same state (seen on one machine)
-- [ ] Both script hosts in the engine; TypeScript templates and typings first, then Rust
+- [x] Both script hosts in the engine, with hot reload, typings made from the schema and an example (`examples/runner`)
+- [ ] Script templates for a new project: TypeScript first, then Rust
 - [ ] Input actions: contexts, rebinding, deadzones, haptics (bevy_enhanced_input)
 
 **Exit:** edit a scene, press play, change a script while it runs. An agent can do the same through MCP.
@@ -75,7 +76,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [ ] Game UI and HUD, localisation (Fluent), controller focus
 - [ ] Saves, versioned serialisation, replays
 - [ ] Profiler: CPU flamegraph, GPU pass timers, memory, physics wireframes
-- [ ] Packaging for Linux, Windows and Android; asset bundles, pipeline precompilation
+- [ ] Packaging for Linux, Windows and Android; asset bundles, pipeline precompilation; the licence notices of everything built in, made by a tool (V8 brings libraries of its own)
 - [ ] Performance pass; docs and script templates
 
 ## After 1.0

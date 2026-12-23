@@ -1,0 +1,70 @@
+// What a script can import from "locus". Made by `locus-engine --types`; run it again after an engine update.
+
+declare module "locus" {
+  /** An entity's lasting id, the one commands use. */
+  export type Id = number;
+
+  /** What may be left out when giving a component. */
+  type Given<T> = T extends readonly unknown[] ? T : T extends object ? Partial<T> : T;
+  type GivenComponents = { [Name in keyof Components]?: Given<Components[Name]> };
+
+  /** Entities that have every one of these components, lowest id first. */
+  export function query(...having: (keyof Components)[]): Id[];
+  /** Entities that have every component of the first list and none of the second. */
+  export function queryWithout(having: (keyof Components)[], without: (keyof Components)[]): Id[];
+  /** A copy of a component, or undefined if the entity hasn't it. */
+  export function get<Name extends keyof Components>(entity: Id, component: Name): Components[Name] | undefined;
+  /** Changes a component the entity has. Fields left out stay as they are. */
+  export function set<Name extends keyof Components>(entity: Id, component: Name, value: Given<Components[Name]>): void;
+  /** Puts components on an entity, replacing the ones it has. Fields left out get their default. */
+  export function add(entity: Id, components: GivenComponents): void;
+  export function remove(entity: Id, ...components: (keyof Components)[]): void;
+  /** A Transform is added when none is given. Stop takes away what the game spawned. */
+  export function spawn(components?: GivenComponents, parent?: Id): Id;
+  /** With its children. */
+  export function despawn(entity: Id): void;
+
+  /**
+   * Many Transforms in one call, much faster than `get` and `set`: 10 numbers an entity, in the order of the list
+   * (translation xyz, rotation xyzw, scale xyz).
+   */
+  export function readTransforms(entities: Id[]): Float32Array;
+  export function writeTransforms(entities: Id[], values: Float32Array): void;
+
+  /** Held in this tick. */
+  export function down(key: Key): boolean;
+  /** Went down since the last tick. */
+  export function pressed(key: Key): boolean;
+  /** Was let go since the last tick. */
+  export function released(key: Key): boolean;
+  /** How far the pointer moved since the last tick, in pixels right and down. */
+  export function pointer(): [number, number];
+
+  export interface Velocity {
+    /** Metres a second. */
+    linear: Vec3;
+    /** Radians a second about each axis. */
+    angular: Vec3;
+  }
+  export function velocity(entity: Id): Velocity;
+  /** What is left out stays as it is. */
+  export function setVelocity(entity: Id, velocity: Partial<Velocity>): void;
+  /** An impulse on a dynamic body, in kilogram metres a second: the lighter it is, the faster it goes. */
+  export function push(entity: Id, impulse: Vec3): void;
+
+  export interface Hit {
+    entity: Id;
+    point: Vec3;
+    /** Which way the surface faces there. */
+    normal: Vec3;
+    distance: number;
+  }
+  /**
+   * The first Solid on a straight line. Bodies are where the last tick left them. `reach` is in metres; the line passes
+   * through those in `ignore` and their children.
+   */
+  export function cast(from: Vec3, direction: Vec3, options?: { reach?: number; ignore?: Id[] }): Hit | undefined;
+}
+
+/** Goes to the editor's console and to agents, with the script's name. */
+declare const console: Record<"debug" | "log" | "info" | "warn" | "error", (...parts: unknown[]) => void>;

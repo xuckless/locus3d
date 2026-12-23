@@ -272,7 +272,7 @@ pub fn complete(components: &mut Components, kinds: &Authored, registry: &TypeRe
         .or_insert_with(|| place.default_json(registry));
 }
 
-/// Carries out one edit, or a batch as one. While the game runs it is not history, as Stop takes it back.
+/// Carries out one edit, or a batch as one, that comes from outside the game's ticks.
 pub fn perform(
     world: &mut World,
     command: &Command,
@@ -282,6 +282,15 @@ pub fn perform(
         // Between two ticks a moving entity's Transform is only what is drawn.
         crate::mode::finish_easing(world);
     }
+    carry_out(world, command, gesture)
+}
+
+/// Carries out one edit, or a batch as one. While the game runs it is not history, as Stop takes it back.
+pub fn carry_out(
+    world: &mut World,
+    command: &Command,
+    gesture: Option<Gesture>,
+) -> Result<Reply, CommandError> {
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
     let mut draft = Draft {
@@ -371,6 +380,23 @@ pub fn read(world: &World, id: Id) -> Option<Record> {
     })
 }
 
+/// The entities that have every component in `with` and none in `without`, lowest id first.
+pub fn find(world: &World, with: &[String], without: &[String]) -> Result<Vec<Id>, CommandError> {
+    let kinds = world.resource::<Authored>();
+    let types = |names: &[String]| {
+        let types = names.iter().map(|name| Ok(kinds.find(name)?.type_id));
+        types.collect::<Result<Vec<_>, CommandError>>()
+    };
+    let (with, without) = (types(with)?, types(without)?);
+    let ids = world.resource::<Ids>();
+    let fits = |id: &Id| {
+        let entity = world.entity(ids.get(*id).expect("listed"));
+        with.iter().all(|with| entity.contains_type_id(*with))
+            && !(without.iter()).any(|without| entity.contains_type_id(*without))
+    };
+    Ok(ids.all().into_iter().filter(fits).collect())
+}
+
 /// The whole scene as it is in the world now.
 pub fn read_all(world: &World) -> Records {
     let ids = world.resource::<Ids>().all();
@@ -385,31 +411,9 @@ pub fn apply(world: &mut World, records: &Records) {
         let made: Vec<_> = (records.iter())
             .filter_map(|(id, record)| Some((*id, record.as_ref()?)))
             .collect();
-        for (id, record) in &made {
-            let entity = match world.resource::<Ids>().get(*id) {
-                Some(entity) => entity,
-                None => world.spawn(SceneId(*id)).id(),
-            };
-            let now = kinds.capture(&registry, world.entity(entity));
-            let mut entity = world.entity_mut(entity);
-            for (name, value) in &record.components {
-                if now.get(name) != Some(value) {
-                    let kind = kinds.find(name).expect("records hold authored types");
-                    let value = kind
-                        .read(&registry, value)
-                        .expect("records hold checked values");
-                    component_of(&registry, kind.type_id).insert(
-                        &mut entity,
-                        value.as_partial_reflect(),
-                        &registry,
-                    );
-                }
-            }
-            // Also what Bevy added along with the others, if it had been taken off.
-            for kind in kinds.kinds() {
-                if !record.components.contains_key(kind.name) {
-                    component_of(&registry, kind.type_id).remove(&mut entity);
-                }
+        for (id, _) in &made {
+            if world.resource::<Ids>().get(*id).is_none() {
+                world.spawn(SceneId(*id));
             }
         }
         // Now that every parent exists.
@@ -424,6 +428,38 @@ pub fn apply(world: &mut World, records: &Records) {
                     Some(parent) => world.entity_mut(entity).insert(ChildOf(parent)),
                     None => world.entity_mut(entity).remove::<ChildOf>(),
                 };
+            }
+        }
+        // The places of all come first: a new body takes its own from them, for the rays cast before the next tick.
+        let place = kinds.find("Transform").expect("authored").name;
+        for (id, record, places) in [true, false]
+            .into_iter()
+            .flat_map(|places| made.iter().map(move |(id, record)| (id, record, places)))
+        {
+            let entity = world.resource::<Ids>().get(*id).expect("made above");
+            let mut entity = world.entity_mut(entity);
+            let values = record.components.iter();
+            for (name, value) in values.filter(|(name, _)| (*name == place) == places) {
+                let kind = kinds.find(name).expect("records hold authored types");
+                if kind.capture(&registry, (&entity).into()).as_ref() != Some(value) {
+                    let value = kind
+                        .read(&registry, value)
+                        .expect("records hold checked values");
+                    component_of(&registry, kind.type_id).insert(
+                        &mut entity,
+                        value.as_partial_reflect(),
+                        &registry,
+                    );
+                }
+            }
+            if places {
+                continue;
+            }
+            // Also what Bevy added along with the others, if it had been taken off.
+            for kind in kinds.kinds() {
+                if !record.components.contains_key(kind.name) {
+                    component_of(&registry, kind.type_id).remove(&mut entity);
+                }
             }
         }
     });

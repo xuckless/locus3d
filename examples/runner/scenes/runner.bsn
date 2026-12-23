@@ -1,0 +1,69 @@
+bevy_ecs::hierarchy::Children [
+    #Ground
+    locus::Id(0)
+    avian3d::dynamics::rigid_body::RigidBody::Static
+    locus::Shape::Plane {
+        size: glam::Vec2 { x: 20.0, y: 20.0 },
+    }
+    locus::Solid::AsSeen
+    locus::Surface {
+        base_color: bevy_color::color::Color::Srgba(bevy_color::srgba::Srgba { red: 0.3, green: 0.35, blue: 0.4, alpha: 1.0 }),
+    }
+    bevy_transform::components::transform::Transform
+    bevy_camera::visibility::Visibility::Inherited
+    --
+    #Player
+    locus::Id(1)
+    avian3d::dynamics::rigid_body::RigidBody::Dynamic
+    locus::Script {
+        file: "scripts/player.ts",
+    }
+    locus::Shape::Capsule {
+        radius: 0.4,
+        length: 1.0,
+    }
+    locus::Solid::AsSeen
+    locus::Surface {
+        base_color: bevy_color::color::Color::Srgba(bevy_color::srgba::Srgba { red: 1.0, green: 0.3, blue: 0.1, alpha: 1.0 }),
+    }
+    bevy_transform::components::transform::Transform {
+        translation: glam::Vec3 { x: 0.0, y: 0.9, z: 4.0 },
+    }
+    bevy_camera::visibility::Visibility::Inherited
+    --
+    #Block
+    locus::Id(2)
+    avian3d::dynamics::rigid_body::RigidBody::Static
+    locus::Shape::Cuboid {
+        size: glam::Vec3 { x: 6.0, y: 1.0, z: 2.0 },
+    }
+    locus::Solid::AsSeen
+    locus::Surface {
+        base_color: bevy_color::color::Color::Srgba(bevy_color::srgba::Srgba { red: 0.2, green: 0.5, blue: 0.9, alpha: 1.0 }),
+    }
+    bevy_transform::components::transform::Transform {
+        translation: glam::Vec3 { x: 0.0, y: 0.5, z: -2.0 },
+    }
+    bevy_camera::visibility::Visibility::Inherited
+    --
+    #Sun
+    locus::Id(3)
+    bevy_light::directional_light::DirectionalLight {
+        shadow_maps_enabled: true,
+    }
+    bevy_transform::components::transform::Transform {
+        translation: glam::Vec3 { x: 4.0, y: 8.0, z: 3.0 },
+        rotation: glam::Quat { x: -0.47780803, y: 0.3896881, z: 0.24845618, w: 0.74706894 },
+    }
+    bevy_camera::visibility::Visibility::Inherited
+    --
+    #Camera
+    locus::Id(4)
+    bevy_camera::components::Camera3d
+    locus::Lens
+    bevy_transform::components::transform::Transform {
+        translation: glam::Vec3 { x: 0.0, y: 5.0, z: 12.0 },
+        rotation: glam::Quat { x: -0.17364818, y: 0.0, z: 0.0, w: 0.9848077 },
+    }
+    bevy_camera::visibility::Visibility::Inherited
+]

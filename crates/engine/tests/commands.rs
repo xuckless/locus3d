@@ -56,6 +56,7 @@ fn every_command_in_every_mode() {
     let rows = [
         (json!({"do": "status"}), ALWAYS),
         (json!({"do": "types"}), ALWAYS),
+        (json!({"do": "scripts"}), ALWAYS),
         (
             json!({"do": "query", "with": ["Shape"], "fetch": ["Shape"]}),
             ALWAYS,
@@ -707,6 +708,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Name",
         "PointLight",
         "RigidBody",
+        "Script",
         "Shape",
         "Solid",
         "SpotLight",

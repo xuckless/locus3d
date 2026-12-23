@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "esnext",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "erasableSyntaxOnly": true,
+    "lib": ["esnext"],
+    "types": []
+  },
+  "include": ["locus.d.ts", "scripts/**/*.ts"]
+}

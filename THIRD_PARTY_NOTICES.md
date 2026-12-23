@@ -1,3 +1,44 @@
 # Third-party notices
 
-Code ported into this repository is listed here with its source, version and licence text. Nothing is ported yet; cargo dependencies carry their own licences.
+Code copied or ported into this repository is listed here with its source, version and licence text. Cargo dependencies carry their own licences; those whose notices a shipped game must show are listed at the end.
+
+## Copied code
+
+### three.js r187
+
+`MathUtils`, `Quaternion` and `Vector3` from `src/math` of https://github.com/mrdoob/three.js, comments removed, in `spikes/scripting/bench/script.js`. MIT:
+
+> Copyright © 2010-2026 three.js authors
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+### wasvy_interface 0.0.11
+
+The WIT files in `spikes/scripting/wasvy-probe/guest/wit/deps`, from https://crates.io/crates/wasvy_interface. MIT or Apache-2.0, at your choice.
+
+## In every shipped game: the script hosts
+
+| What | Version | Licence |
+| --- | --- | --- |
+| V8, https://v8.dev | 15.8, prebuilt by the `v8` crate | BSD-3-Clause, below |
+| Libraries built into V8: ICU (Unicode-3.0), Abseil, Highway and libc++ (Apache-2.0, libc++ with LLVM exception), simdutf, fp16, fast_float, dragonbox | as in `third_party/` of the `v8` crate | their own |
+| `v8` crate, https://github.com/denoland/rusty_v8 | 158.1.0 | MIT |
+| Wasmtime and Cranelift, https://github.com/bytecodealliance/wasmtime | 52.0.1 | Apache-2.0 WITH LLVM-exception |
+| wit-component, https://github.com/bytecodealliance/wasm-tools | 0.264.0 | Apache-2.0 WITH LLVM-exception, Apache-2.0 or MIT |
+| swc (`swc_ts_fast_strip`, `swc_common`), https://github.com/swc-project/swc | 62.0.0, 28.0.0 | Apache-2.0 |
+
+V8:
+
+> Copyright 2014, the V8 project authors. All rights reserved.
+>
+> Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+>
+> - Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+> - Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+> - Neither the name of Google Inc. nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+>
+> THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

@@ -6,20 +6,27 @@ use std::process;
 
 use bevy::prelude::*;
 use locus_engine::execute::Inbox;
+use locus_engine::script::{Project, typings};
 use locus_engine::server::{self, Server};
 use locus_engine::view::Editor;
 use locus_engine::{EnginePlugin, Screen, scene};
 use locus_protocol::{Command, engine_socket, find_engines};
 
 const USAGE: &str = "usage: locus-engine [--headless | --view | --screenshot <file.png>] [scene.bsn]
+       locus-engine --types
 
   (nothing)      open a window
   --headless     no window and no display server: pictures and all else by command
   --view         show the view in the editor, whose socket is stdin; only the editor starts this
   --screenshot   save one picture of the scene and exit
+  --types        write locus.d.ts into the project, and a tsconfig.json if it has none: what TypeScript editors and tsc
+                 need to know about scripts; again after an engine update
 
-Commands are taken on $XDG_RUNTIME_DIR/locus3d/<process id>.sock. The project's directory, with its assets/, is the one
-the engine is started in.";
+Commands are taken on $XDG_RUNTIME_DIR/locus3d/<process id>.sock. The project's directory, with its assets/ and scripts/,
+is the one the engine is started in.";
+
+/// The number of the engine itself among those that send commands.
+const ENGINE: u64 = 0;
 
 /// How this process runs.
 enum Run {
@@ -27,6 +34,7 @@ enum Run {
     Headless,
     View,
     Picture(PathBuf),
+    Types,
 }
 
 fn parse(args: impl Iterator<Item = OsString>) -> Option<(Run, Option<PathBuf>)> {
@@ -34,6 +42,10 @@ fn parse(args: impl Iterator<Item = OsString>) -> Option<(Run, Option<PathBuf>)>
     let run = match args.peek().and_then(|arg| arg.to_str()) {
         Some("--headless") => Run::Headless,
         Some("--view") => Run::View,
+        Some("--types") => {
+            args.next();
+            return args.next().is_none().then_some((Run::Types, None));
+        }
         Some("--screenshot") => {
             args.next();
             Run::Picture(args.peek()?.into())
@@ -61,6 +73,9 @@ fn main() -> AppExit {
         eprintln!("{USAGE}");
         return AppExit::from_code(2);
     };
+    if let Run::Types = run {
+        return write_types();
+    }
     match start(run, scene) {
         Ok(mut app) => app.run(),
         Err(error) => {
@@ -70,18 +85,33 @@ fn main() -> AppExit {
     }
 }
 
+fn write_types() -> AppExit {
+    let mut app = App::new();
+    app.add_plugins(EnginePlugin {
+        screen: Screen::NoGpu,
+    });
+    let Project(project) = app.world().resource();
+    match typings::write(app.world(), project) {
+        Ok(()) => AppExit::Success,
+        Err(error) => {
+            eprintln!("the types can't be written: {error}");
+            AppExit::from_code(1)
+        }
+    }
+}
+
 fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
     // First, as it fails when no editor started us.
     let editor = match run {
         Run::View => Some(Editor::from_stdin()?),
-        Run::Window | Run::Headless | Run::Picture(_) => None,
+        _ => None,
     };
     let mut app = App::new();
     app.add_plugins(EnginePlugin {
         screen: match run {
             Run::Window => Screen::Window,
             Run::View => Screen::Editor,
-            Run::Headless | Run::Picture(_) => Screen::Headless,
+            Run::Headless | Run::Picture(_) | Run::Types => Screen::Headless,
         },
     });
     if let Some(editor) = &editor {
@@ -91,6 +121,7 @@ fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
     // Before any client's commands.
     match scene {
         Some(path) => inbox.push(
+            ENGINE,
             Command::Open { path },
             None,
             Box::new(|answer| {
@@ -106,6 +137,7 @@ fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
     }
     if let Run::Picture(path) = run {
         inbox.push(
+            ENGINE,
             Command::Screenshot { path, from: None },
             None,
             Box::new(|answer| {
@@ -115,7 +147,7 @@ fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
                 }
             }),
         );
-        inbox.push(Command::Quit {}, None, Box::new(|_| {}));
+        inbox.push(ENGINE, Command::Quit {}, None, Box::new(|_| {}));
         return Ok(app);
     }
     if let Err(error) = find_engines().and_then(server::sweep) {

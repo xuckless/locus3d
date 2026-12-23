@@ -1,0 +1,93 @@
+/// Everything a script can do. Both hosts (V8 for TypeScript, Wasmtime for components) implement this one file, and
+/// `locus.js` and `sdk.rs` give it the form that scripts see. All of it but `log` works only while `tick` runs.
+/// An error is a sentence that says what would have worked.
+package locus:script@0.2.0;
+
+interface entities {
+    /// An entity's lasting id, the one commands use.
+    type entity = u64;
+
+    /// Those that have every component in `with` and none in `without`, lowest id first.
+    query: func(%with: list<string>, without: list<string>) -> result<list<entity>, string>;
+    /// A component as JSON, if the entity has it.
+    get: func(entity: entity, component: string) -> result<option<string>, string>;
+    /// Changes a component that is there. Fields left out stay as they are.
+    set: func(entity: entity, component: string, value: string) -> result<_, string>;
+    /// Puts components on, given as a JSON object by type name. Fields left out get their default.
+    add: func(entity: entity, components: string) -> result<_, string>;
+    remove: func(entity: entity, components: list<string>) -> result<_, string>;
+    spawn: func(components: string, parent: option<entity>) -> result<entity, string>;
+    /// With its children.
+    despawn: func(entity: entity) -> result<_, string>;
+
+    /// Many Transforms in one call: 10 numbers an entity, in the order of the list (translation xyz, rotation xyzw,
+    /// scale xyz).
+    read-transforms: func(entities: list<entity>) -> result<list<f32>, string>;
+    write-transforms: func(entities: list<entity>, values: list<f32>) -> result<_, string>;
+}
+
+interface input {
+    enum moment {
+        /// Held in this tick.
+        down,
+        /// Went down since the last tick.
+        pressed,
+        /// Was let go since the last tick.
+        released,
+    }
+
+    /// Of a key, named as in the `hold` command, or of "MouseLeft", "MouseMiddle" or "MouseRight".
+    is: func(key: string, moment: moment) -> result<bool, string>;
+    /// How far the pointer moved since the last tick, in pixels right and down.
+    pointer: func() -> result<tuple<f32, f32>, string>;
+}
+
+interface physics {
+    use entities.{entity};
+
+    type vec3 = tuple<f32, f32, f32>;
+
+    record velocity {
+        /// Metres a second.
+        linear: vec3,
+        /// Radians a second about each axis.
+        angular: vec3,
+    }
+
+    record hit {
+        entity: entity,
+        point: vec3,
+        /// Which way the surface faces there.
+        normal: vec3,
+        distance: f32,
+    }
+
+    get-velocity: func(entity: entity) -> result<velocity, string>;
+    set-velocity: func(entity: entity, velocity: velocity) -> result<_, string>;
+    /// An impulse on a dynamic body, in kilogram metres a second: the lighter it is, the faster it goes.
+    push: func(entity: entity, impulse: vec3) -> result<_, string>;
+    /// The first Solid on a straight line, no farther than `reach` metres. Bodies are where the last tick left them.
+    /// Passes through those in `ignore` and their children.
+    cast: func(start: vec3, direction: vec3, reach: f32, ignore: list<entity>) -> result<option<hit>, string>;
+}
+
+interface logging {
+    enum level {
+        info,
+        warn,
+        error,
+    }
+
+    log: func(level: level, text: string);
+}
+
+world script {
+    import entities;
+    import input;
+    import physics;
+    import logging;
+
+    /// Runs once a fixed tick. `mine` are the entities whose Script names this file, lowest id first; `dt` is the
+    /// length of a tick in seconds.
+    export tick: func(mine: list<u64>, dt: f32);
+}

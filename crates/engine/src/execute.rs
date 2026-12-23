@@ -2,77 +2,87 @@
 //! begins, so every command sees the world as those before it left it.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
-use locus_protocol::{Command, CommandError, Id, Reply, Status, Tool, Type};
+use locus_protocol::{Command, CommandError, Id, Mode, Reply, Status, Tool, Type};
 
 use crate::author::Authored;
-use crate::edit::{self, Gesture, History, Record};
-use crate::ids::Ids;
+use crate::edit::{self, Gesture, History};
 use crate::look::{self, Selection};
 use crate::mode::{self, Game, Order};
 use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
 use crate::shape::Loading;
-use crate::{TICK_HZ, gizmo, input, pointer};
+use crate::{TICK_HZ, gizmo, input, pointer, script};
 
 pub type Answer = Result<Reply, CommandError>;
 /// Where an answer goes.
 pub type Caller = Box<dyn FnOnce(Answer) + Send + Sync>;
 
 struct Asked {
+    /// Who asks: their commands are carried out in the order they came.
+    client: u64,
     command: Command,
     gesture: Option<Gesture>,
     caller: Caller,
 }
 
+#[derive(Default)]
+struct Line {
+    asked: VecDeque<Asked>,
+    /// Some came since the line was last gone through.
+    new: bool,
+}
+
 /// The line of commands. Any thread may add to it.
 #[derive(Resource, Clone, Default)]
-pub struct Inbox(Arc<(Mutex<VecDeque<Asked>>, Condvar)>);
+pub struct Inbox(Arc<(Mutex<Line>, Condvar)>);
 
 impl Inbox {
-    pub fn push(&self, command: Command, gesture: Option<Gesture>, caller: Caller) {
-        let asked = Asked {
+    fn line(&self) -> MutexGuard<'_, Line> {
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn push(&self, client: u64, command: Command, gesture: Option<Gesture>, caller: Caller) {
+        let mut line = self.line();
+        line.asked.push_back(Asked {
+            client,
             command,
             gesture,
             caller,
-        };
-        self.0
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push_back(asked);
+        });
+        line.new = true;
         self.0.1.notify_all();
     }
 
-    fn pop(&self) -> Option<Asked> {
-        self.0
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop_front()
+    /// Takes the first that does not have to wait. One that does holds up its own client and lets the others by.
+    fn pop(&self, mut waits: impl FnMut(&Command) -> bool) -> Option<Asked> {
+        let mut line = self.line();
+        let mut held = Vec::new();
+        let place = line.asked.iter().position(|asked| {
+            let stays = held.contains(&asked.client) || waits(&asked.command);
+            if stays {
+                held.push(asked.client);
+            }
+            !stays
+        })?;
+        line.asked.remove(place)
     }
 
-    fn len(&self) -> usize {
-        self.0
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+    /// Goes through the line anew. Returns how many are in it.
+    fn turn(&self) -> usize {
+        let mut line = self.line();
+        line.new = false;
+        line.asked.len()
     }
 
-    /// Returns when a command waits, or at `until`.
+    /// Returns when a new command waits, or at `until`.
     pub fn wait(&self, until: Instant) {
-        let line = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
         let left = until.saturating_duration_since(Instant::now());
-        drop(
-            self.0
-                .1
-                .wait_timeout_while(line, left, |line| line.is_empty()),
-        );
+        drop((self.0.1).wait_timeout_while(self.line(), left, |line| !line.new));
     }
 }
 
@@ -90,11 +100,13 @@ enum Progress {
     Done(Answer),
     /// To be gone on with in the next frame.
     Later(Job),
+    /// To be begun again, with this command, when it no longer has to wait.
+    Again(Command),
 }
 
 #[derive(Resource, Default)]
 struct Desk {
-    job: Option<(Job, Caller)>,
+    job: Option<(Job, u64, Caller)>,
     /// The `moment` of the world for which Bevy has worked out what follows from it. It does that late in each frame.
     settled: Option<(u64, u64)>,
 }
@@ -111,35 +123,53 @@ pub fn plugin(app: &mut App) {
 }
 
 /// Carries out the waiting commands, as far as this frame goes.
-fn work(world: &mut World) {
+pub fn work(world: &mut World) {
     let mut current = world.resource_mut::<Desk>().job.take();
     let inbox = world.resource::<Inbox>().clone();
     // Those that come while these are done wait for the next frame, or a busy client could stop the engine.
-    let mut turns = inbox.len();
+    let mut turns = inbox.turn();
     loop {
-        let (progress, caller) = match current.take() {
-            Some((job, caller)) => (go_on(world, job), caller),
+        let (progress, client, caller) = match current.take() {
+            Some((job, client, caller)) => (go_on(world, job), client, caller),
             None if turns == 0 => return,
             None => {
                 turns -= 1;
                 let Some(Asked {
+                    client,
                     command,
                     gesture,
                     caller,
-                }) = inbox.pop()
+                }) = inbox.pop(|command| waits(world, command))
                 else {
                     return;
                 };
-                (execute(world, command, gesture), caller)
+                (execute(world, command, gesture), client, caller)
             }
         };
         match progress {
             Progress::Done(answer) => caller(answer),
             Progress::Later(job) => {
-                world.resource_mut::<Desk>().job = Some((job, caller));
+                world.resource_mut::<Desk>().job = Some((job, client, caller));
                 return;
             }
+            Progress::Again(command) => inbox.line().asked.push_front(Asked {
+                client,
+                command,
+                gesture: None,
+                caller,
+            }),
         }
+    }
+}
+
+/// Whether a command has to wait for scripts that are being built.
+fn waits(world: &mut World, command: &Command) -> bool {
+    match command {
+        Command::Step { .. } => {
+            world.resource::<Game>().mode() == Mode::Paused && !script::built(world)
+        }
+        Command::Scripts {} => !script::checked(world),
+        _ => false,
     }
 }
 
@@ -172,6 +202,12 @@ fn step(world: &mut World, ticks: u32) -> Progress {
             mode::finish_easing(world);
             return Progress::Later(Job::Stepping { left: ticks - done });
         }
+        // One may have come into use in the last tick.
+        if !script::built(world) {
+            mode::finish_easing(world);
+            let ticks = ticks - done;
+            return Progress::Again(Command::Step { ticks });
+        }
         mode::tick(world);
     }
     mode::finish_easing(world);
@@ -203,7 +239,7 @@ fn observe(world: &mut World, command: Command) -> Progress {
 /// Every command is a row here. One that fails has changed nothing.
 fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Progress {
     let mode = world.resource::<Game>().mode();
-    if mode::edit_only(&command) && mode != locus_protocol::Mode::Edit {
+    if mode::edit_only(&command) && mode != Mode::Edit {
         return Progress::Done(Err(CommandError::WrongMode(mode)));
     }
     if !only_looks(&command) {
@@ -214,6 +250,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
     Progress::Done(match command {
         Command::Status {} => Ok(Reply::Status(status(world))),
         Command::Types {} => Ok(Reply::Types(types(world))),
+        Command::Scripts {} => Ok(Reply::Scripts(script::list(world))),
         Command::Query {
             with,
             without,
@@ -275,6 +312,7 @@ fn only_looks(command: &Command) -> bool {
         command,
         Command::Status {}
             | Command::Types {}
+            | Command::Scripts {}
             | Command::Query { .. }
             | Command::Get { .. }
             | Command::Pick { .. }
@@ -310,7 +348,7 @@ impl Default for Using {
 pub fn status(world: &World) -> Status {
     let game = world.resource::<Game>();
     let history = world.resource::<History>();
-    let editing = game.mode() == locus_protocol::Mode::Edit;
+    let editing = game.mode() == Mode::Edit;
     Status {
         mode: game.mode(),
         tick: game.tick(),
@@ -324,7 +362,7 @@ pub fn status(world: &World) -> Status {
     }
 }
 
-fn types(world: &World) -> Vec<Type> {
+pub fn types(world: &World) -> Vec<Type> {
     let registry = world.resource::<AppTypeRegistry>().read();
     let kinds = world.resource::<Authored>().kinds().iter();
     let mut types: Vec<_> = kinds
@@ -340,27 +378,12 @@ fn types(world: &World) -> Vec<Type> {
 
 fn query(world: &World, with: &[String], without: &[String], fetch: &[String]) -> Answer {
     let kinds = world.resource::<Authored>();
-    let names = |names: &[String]| {
-        names
-            .iter()
-            .map(|name| Ok(kinds.find(name)?.name))
-            .collect::<Result<Vec<_>, CommandError>>()
-    };
-    let (with, without, fetch) = (names(with)?, names(without)?, names(fetch)?);
-    let fits = |(_, record): &(Id, Record)| {
-        with.iter()
-            .all(|name| record.components.contains_key(*name))
-            && !without
-                .iter()
-                .any(|name| record.components.contains_key(*name))
-    };
-    let all = world.resource::<Ids>().all().into_iter();
-    let found = all
-        .filter_map(|id| Some((id, edit::read(world, id)?)))
-        .filter(fits);
-    Ok(Reply::Entities(
-        found
-            .map(|(id, record)| edit::show(id, record, |name| fetch.contains(&name)))
-            .collect(),
-    ))
+    let fetch = (fetch.iter())
+        .map(|name| Ok(kinds.find(name)?.name))
+        .collect::<Result<Vec<_>, CommandError>>()?;
+    let found = edit::find(world, with, without)?.into_iter().map(|id: Id| {
+        let record = edit::read(world, id).expect("just found");
+        edit::show(id, record, |name| fetch.contains(&name))
+    });
+    Ok(Reply::Entities(found.collect()))
 }

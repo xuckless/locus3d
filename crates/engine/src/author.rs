@@ -7,7 +7,8 @@ use bevy::ecs::reflect::ReflectComponent;
 use bevy::prelude::*;
 use bevy::reflect::serde::{TypedReflectDeserializer, TypedReflectSerializer};
 use bevy::reflect::{
-    GetTypeRegistration, ReflectFromReflect, ReflectRef, TypePath, TypeRegistration, TypeRegistry,
+    GetTypeRegistration, ReflectFromReflect, ReflectRef, TypeInfo, TypePath, TypeRegistration,
+    TypeRegistry,
 };
 use locus_protocol::{CommandError, Components};
 use serde::de::DeserializeSeed;
@@ -108,18 +109,34 @@ impl Authored {
 
     /// The authored components of an entity.
     pub fn capture(&self, registry: &TypeRegistry, entity: EntityRef) -> Components {
-        let value = |kind: &Kind| {
-            let value = component_of(registry, kind.type_id).reflect(entity)?;
-            Some((
-                kind.name.to_owned(),
-                to_json(registry, value.as_partial_reflect()),
-            ))
-        };
+        let value = |kind: &Kind| Some((kind.name.to_owned(), kind.capture(registry, entity)?));
         self.0.iter().filter_map(value).collect()
     }
 }
 
 impl Kind {
+    /// The value an entity has, if it has one.
+    pub fn capture(&self, registry: &TypeRegistry, entity: EntityRef) -> Option<Value> {
+        let value = component_of(registry, self.type_id).reflect(entity)?;
+        Some(to_json(registry, value.as_partial_reflect()))
+    }
+
+    /// `given` with what it leaves out taken from `now`. Only a struct can be given in part.
+    pub fn over(&self, registry: &TypeRegistry, now: &Value, given: Value) -> Value {
+        let is_struct = matches!(
+            registry.get_type_info(self.type_id),
+            Some(TypeInfo::Struct(_))
+        );
+        match (now, given) {
+            (Value::Object(now), Value::Object(given)) if is_struct => {
+                let mut whole = now.clone();
+                whole.extend(given);
+                whole.into()
+            }
+            (_, given) => given,
+        }
+    }
+
     /// The component a JSON value stands for. Fields left out get their default.
     pub fn read(
         &self,
