@@ -11,6 +11,9 @@ The earlier Odin Three.js replacement is on branch `archive/threejs-odin`, tag `
 - **Editor:** a Parallax app (`~/Dev/parallax`, crates.io `parallax`). Linux first. Gaps are fixed in Parallax, one PR per concern, by its own `AGENTS.md`.
 - **Engine is its own process.** The editor reaches it only through the typed commands that agents and scripts use. A game crash never takes the editor down.
 - **Viewport:** Bevy exports GPU frames into a Parallax `LiveImage` (dmabuf on Linux), so the wgpu versions need not match.
+- **Entities have lasting ids** (`Id`), kept through undo, play and stop, and saving. Commands name entities by them, never by Bevy's `Entity`.
+- **Undo and stop restore snapshots** of authored components, one mechanism for every edit; no command carries its own inverse. A component type is authored when it is registered as such; everything else is derived from those.
+- **Commands travel over a unix socket** in the user's runtime directory, never TCP or HTTP, which web pages and other users can reach.
 - **In-game UI** is Bevy UI. Shipped games do not carry Parallax.
 - **Physics:** Avian. Fixed-tick simulation, serialisable state, interpolated rendering.
 - **Scripting:** one WIT interface to the ECS, two hosts, both hot reloadable. TypeScript/JavaScript first, on embedded Lumen, for the game's own trusted scripts. Wasmtime components second: Rust, then any language; sandboxed, so also the path for mods.
@@ -29,7 +32,11 @@ The earlier Odin Three.js replacement is on branch `archive/threejs-odin`, tag `
 ## Layout
 
 ```
-crates/    the workspace: engine (and later editor, cooker, scripting)
+crates/protocol  the one list of commands (`Command`), its answers and news, the socket and a client. No Bevy
+crates/view      frames to the editor and the pointer back; nothing an agent would need
+crates/engine    the Bevy app that carries commands out
+crates/editor    the Parallax app; starts an engine process
+crates/mcp       MCP server: one tool a command, made from the schema
 spikes/    phase 0 experiments, each its own cargo workspace with a README holding its result; not production code
 ```
 
