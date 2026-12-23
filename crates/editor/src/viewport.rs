@@ -1,6 +1,7 @@
 //! The panel that shows the engine's picture at its own size, with a toolbar of glass over it, and says so when the engine
 //! is not well. Ported from spikes/viewport/editor/src/viewport.rs.
 
+use locus_protocol::Mode;
 use locus_view::Input;
 use parallax::{
     gpui::{
@@ -169,25 +170,39 @@ impl Viewport {
             };
             Tooltip::new(SharedString::from(format!("{}-tip", row.title)), tip).trigger(button)
         };
-        div()
-            .absolute()
-            .top_2()
-            .left_2()
-            .flex()
-            .items_center()
+        let glass = || {
+            div()
+                .flex()
+                .items_center()
+                .p_1()
+                .rounded(px(10.))
+                .text_xs()
+                .text_color(rgb(0xffffff))
+                .backdrop(BackdropMaterial::glass())
+                // A press on it is not one on the scene.
+                .occlude()
+        };
+        let running = matches!(model.known.mode(), Some(Mode::Playing | Mode::Paused));
+        let tools = glass()
             .gap_0p5()
-            .p_1()
-            .rounded(px(10.))
-            .text_xs()
-            .text_color(rgb(0xffffff))
-            .backdrop(BackdropMaterial::glass())
-            // A press on the toolbar is not one on the scene.
-            .occlude()
             .children(TOOLBAR.iter().flat_map(|group| {
                 (group.iter().map(|act| button(*act).into_any_element()))
                     .chain([line().into_any_element()])
             }))
-            .child(div().min_w(px(48.)).px_1().text_center().child(rate))
+            .child(div().min_w(px(48.)).px_1().text_center().child(rate));
+        div()
+            .absolute()
+            .top_2()
+            .left_2()
+            .right_2()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(tools)
+            .when(running, |this| {
+                this.child(glass().px_2p5().child("Changes made now are lost at Stop"))
+            })
     }
 
     /// Over the picture while the engine is not running.

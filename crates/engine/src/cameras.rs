@@ -1,0 +1,145 @@
+//! Which camera is seen where. The scene's cameras are the game's; the `Eye` is the engine's own, for looking around while
+//! editing. One of them at a time draws the view.
+
+use bevy::camera::{RenderTarget, ShadowLodOrigin};
+use bevy::gizmos::transform_gizmo::TransformGizmoCamera;
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use locus_protocol::Mode;
+
+use crate::Screen;
+use crate::ids::SceneId;
+use crate::mode::Game;
+use crate::shape::Lens;
+
+/// The editing person's camera. It is in no scene and no command sees it.
+#[derive(Component)]
+pub struct Eye;
+
+/// A camera that takes a picture for a command, into an image of its own.
+#[derive(Component)]
+pub struct Shutter;
+
+/// Tells Bevy which camera counts, for the gizmo and for what shadows are worth drawing.
+type Shown = (TransformGizmoCamera, ShadowLodOrigin);
+
+/// Where the view is drawn to.
+#[derive(Resource, Clone)]
+pub struct Canvas(pub RenderTarget);
+
+pub fn plugin(app: &mut App) {
+    app.add_observer(aim)
+        .add_systems(Startup, |mut commands: Commands| {
+            let lens = Lens::default();
+            commands.spawn((
+                Eye,
+                Camera3d::default(),
+                Projection::from(&lens),
+                START,
+                Shown::default(),
+            ));
+        })
+        .add_systems(PostUpdate, choose.before(TransformSystems::Propagate));
+}
+
+/// Where the Eye is without a camera in the scene to start from.
+const START: Transform = Transform::from_xyz(0.0, 3.0, 8.0);
+
+/// New cameras wait for `choose`, else every one of them would draw at once.
+fn aim(
+    added: On<Add<Camera>>,
+    canvas: Res<Canvas>,
+    mut cameras: Query<&mut Camera, Without<Shutter>>,
+    mut commands: Commands,
+) {
+    if let Ok(mut camera) = cameras.get_mut(added.entity) {
+        camera.is_active = false;
+        commands.entity(added.entity).try_insert(canvas.0.clone());
+    }
+}
+
+/// The scene's camera: the one with the lowest id that is not hidden.
+pub fn scene_camera(world: &mut World) -> Option<Entity> {
+    let mut cameras =
+        world.query_filtered::<(Entity, &SceneId, &InheritedVisibility), With<Camera3d>>();
+    let visible = cameras.iter(world).filter(|(.., visible)| visible.get());
+    visible
+        .min_by_key(|(_, id, _)| id.0)
+        .map(|(entity, ..)| entity)
+}
+
+/// The Eye, if the view is what it sees.
+pub fn eye_in_use(world: &mut World) -> Option<Entity> {
+    let editing = world.resource::<Game>().mode() == Mode::Edit;
+    let looks_around = match *world.resource::<Screen>() {
+        Screen::Window | Screen::Editor => editing,
+        // Nobody is there to look around.
+        Screen::Headless | Screen::NoGpu => return None,
+    };
+    if !looks_around && scene_camera(world).is_some() {
+        return None;
+    }
+    world
+        .query_filtered::<Entity, With<Eye>>()
+        .single(world)
+        .ok()
+}
+
+/// Lets the right camera draw the view, and no other.
+fn choose(world: &mut World) {
+    let shown = match *world.resource::<Screen>() {
+        // Only commands ask for pictures, and those have a camera of their own.
+        Screen::Headless | Screen::NoGpu => None,
+        Screen::Window | Screen::Editor => eye_in_use(world).or_else(|| scene_camera(world)),
+    };
+    let mut cameras =
+        world.query_filtered::<(Entity, &mut Camera), (Without<Shutter>, With<Camera3d>)>();
+    let mut switched = Vec::new();
+    for (entity, mut camera) in cameras.iter_mut(world) {
+        // Over the view's camera, the gizmo's overlay.
+        let active = Some(entity) == shown || (camera.order > 0 && shown.is_some());
+        if camera.is_active != active {
+            camera.is_active = active;
+            switched.push(entity);
+        }
+    }
+    for entity in switched {
+        match Some(entity) == shown {
+            true => world.entity_mut(entity).insert(Shown::default()),
+            false => world.entity_mut(entity).remove::<Shown>(),
+        };
+    }
+}
+
+/// The view's size in pixels.
+pub fn view_size(world: &mut World) -> Vec2 {
+    let mut windows = world.query_filtered::<&Window, With<PrimaryWindow>>();
+    let window = windows
+        .single(world)
+        .expect("there is always a window, if only in name");
+    window.physical_size().as_vec2().max(Vec2::ONE)
+}
+
+/// Puts the Eye where the scene's camera is, for a scene just opened.
+pub fn start_from_scene_camera(world: &mut World) {
+    let camera = scene_camera_place(world);
+    let mut eyes = world.query_filtered::<&mut Transform, With<Eye>>();
+    if let Ok(mut eye) = eyes.single_mut(world) {
+        *eye = camera.unwrap_or(START.looking_at(Vec3::ZERO, Vec3::Y));
+    }
+}
+
+/// From the Transforms, as a scene just opened has no places worked out yet.
+fn scene_camera_place(world: &mut World) -> Option<Transform> {
+    let mut cameras = world.query_filtered::<(Entity, &SceneId), With<Camera3d>>();
+    let (entity, _) = cameras.iter(world).min_by_key(|(_, id)| id.0)?;
+    let mut place = GlobalTransform::IDENTITY;
+    let mut above = Some(entity);
+    while let Some(entity) = above {
+        if let Some(transform) = world.get::<Transform>(entity) {
+            place = *transform * place;
+        }
+        above = world.get::<ChildOf>(entity).map(ChildOf::parent);
+    }
+    Some(place.compute_transform())
+}

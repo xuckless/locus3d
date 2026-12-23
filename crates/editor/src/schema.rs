@@ -163,8 +163,12 @@ fn list(schema: &Value, within: impl Fn(&Value) -> Kind) -> Kind {
 fn object(fields: &Map<String, Value>, within: impl Fn(&Value) -> Kind) -> Kind {
     let named_kind = |(name, inner): (&String, &Value)| {
         let kind = match within(inner) {
-            // The engine's schemas don't tell a quaternion from any four numbers.
-            Kind::Vector(axes) if axes.len() == 4 && name == "rotation" => Kind::Rotation,
+            // Without a title, a quaternion looks like any four numbers.
+            Kind::Vector(axes)
+                if axes.len() == 4 && name == "rotation" && inner["title"].is_null() =>
+            {
+                Kind::Rotation
+            }
             kind => kind,
         };
         (name.clone(), kind)
@@ -493,6 +497,16 @@ mod tests {
                 Kind::Struct(vec![
                     ("translation".into(), vector(&["x", "y", "z"])),
                     ("rotation".into(), Kind::Rotation),
+                ]),
+            ),
+            (
+                "a title counts more than a name",
+                json!({"type": "object", "properties": {
+                    "rotation": {"title": "Vec4", "type": "array", "prefixItems": vec![json!({"type": "number"}); 4]},
+                    "turn": {"title": "Quat", "type": "array", "prefixItems": vec![json!({"type": "number"}); 4]}}}),
+                Kind::Struct(vec![
+                    ("rotation".into(), vector(&["x", "y", "z", "w"])),
+                    ("turn".into(), Kind::Rotation),
                 ]),
             ),
             ("bare colour channels", channels.clone(), Kind::Color),

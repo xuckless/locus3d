@@ -7,7 +7,7 @@ use std::time::Duration;
 use futures_channel::mpsc::{UnboundedSender, unbounded};
 use futures_util::StreamExt;
 use locus_protocol::{
-    ClientError, Command, Components, Entity as Thing, Event, Id, Level, Log, Reply, Status,
+    ClientError, Command, Components, Entity as Thing, Event, Id, Level, Log, Mode, Reply, Status,
 };
 use locus_view::Input;
 use parallax::{gpui::LiveImage, prelude::*};
@@ -35,6 +35,13 @@ enum Reading {
     Outdated,
 }
 
+/// The edits of a gesture on their way: one asked at a time, and of those that came meanwhile only the last counts.
+enum Stream {
+    Idle,
+    Waiting(u64),
+    Behind(u64, Command),
+}
+
 pub struct Model {
     binary: PathBuf,
     /// What a restart opens.
@@ -49,6 +56,11 @@ pub struct Model {
     pub frames_per_second: Option<f32>,
     pub known: Known,
     reading: Reading,
+    stream: Stream,
+    /// Counts the gestures (`Request::gesture`).
+    gestures: u64,
+    /// The last gesture whose refusal was told: one message is enough for a whole drag.
+    complained: u64,
     pub log: Vec<Log>,
     /// Lines cut from the front of `log` so far.
     pub log_cut: usize,
@@ -90,6 +102,9 @@ impl Model {
             frames_per_second: None,
             known: Known::default(),
             reading: Reading::Idle,
+            stream: Stream::Idle,
+            gestures: 0,
+            complained: 0,
             log: Vec::new(),
             log_cut: 0,
         };
@@ -121,6 +136,7 @@ impl Model {
         self.known = Known::default();
         self.frames_per_second = None;
         self.reading = Reading::Idle;
+        self.stream = Stream::Idle;
     }
 
     /// The one place where `life` changes, and what each new state brings with it.
@@ -218,7 +234,16 @@ impl Model {
     }
 
     fn changed(&mut self, status: Status, cx: &mut Context<Self>) {
-        let seen = |status: &Status| (status.revision, status.selected.clone());
+        // A pause or a step leaves the entities elsewhere than last seen, without a new revision.
+        let seen = |status: &Status| {
+            let Status {
+                revision,
+                mode,
+                tick,
+                ..
+            } = *status;
+            (revision, mode, tick, status.selected.clone())
+        };
         let same = self.known.status.as_ref().map(seen) == Some(seen(&status));
         self.scene.clone_from(&status.scene);
         self.known.status = Some(status);
@@ -246,8 +271,8 @@ impl Model {
             },
             cx,
         );
-        let shown =
-            (self.known.selected().first().copied()).map(|id| self.quietly(Command::Get { id }));
+        let shown = (self.known.selected().first().copied())
+            .map(|id| self.quietly(Command::Get { id }, None));
         cx.spawn(async move |model, cx| {
             let entities = entities.await;
             let shown = match shown {
@@ -279,14 +304,27 @@ impl Model {
     fn quietly(
         &self,
         command: Command,
+        gesture: Option<u64>,
     ) -> impl Future<Output = Option<Result<Reply, ClientError>>> + use<> {
-        let answer = self.engine.as_ref().map(|engine| engine.ask(command));
+        let answer = self
+            .engine
+            .as_ref()
+            .map(|engine| engine.ask(command, gesture));
         async move { answer?.await.ok() }
     }
 
     /// Asks the engine, and tells the person if it refuses. `None` then, or when the engine is gone, which shows by itself.
     pub fn ask(&self, command: Command, cx: &mut Context<Self>) -> Task<Option<Reply>> {
-        let answer = self.quietly(command);
+        self.ask_in_gesture(command, None, cx)
+    }
+
+    fn ask_in_gesture(
+        &self,
+        command: Command,
+        gesture: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<Reply>> {
+        let answer = self.quietly(command, gesture);
         cx.spawn(async move |model, cx| match answer.await? {
             Ok(reply) => Some(reply),
             // Only a call with a time limit is slow.
@@ -313,8 +351,14 @@ impl Model {
         }
     }
 
-    /// Puts a value in the shown entity, here at once and in the engine as one undo step.
-    pub fn edit(&mut self, place: &Place, new: Value, cx: &mut Context<Self>) {
+    /// A number for edits that one undo takes back together.
+    pub fn new_gesture(&mut self) -> u64 {
+        self.gestures += 1;
+        self.gestures
+    }
+
+    /// Puts a value in the shown entity, here at once and in the engine as soon as it keeps up.
+    pub fn edit(&mut self, place: &Place, new: Value, gesture: u64, cx: &mut Context<Self>) {
         let Some(shown) = &mut self.known.shown else {
             return;
         };
@@ -338,8 +382,80 @@ impl Model {
                 value: edit.value,
             },
         };
-        self.tell(command, cx);
+        match std::mem::replace(&mut self.stream, Stream::Idle) {
+            Stream::Waiting(asked) | Stream::Behind(asked, _) if asked == gesture => {
+                self.stream = Stream::Behind(gesture, command);
+            }
+            Stream::Behind(earlier, last) => {
+                self.ask_in_gesture(last, Some(earlier), cx).detach();
+                self.send(gesture, command, cx);
+            }
+            Stream::Waiting(_) | Stream::Idle => self.send(gesture, command, cx),
+        }
         cx.notify();
+    }
+
+    fn send(&mut self, gesture: u64, command: Command, cx: &mut Context<Self>) {
+        self.stream = Stream::Waiting(gesture);
+        let (run, answer) = (self.run, self.quietly(command, Some(gesture)));
+        cx.spawn(async move |model, cx| {
+            let answer = answer.await;
+            model.update(cx, |model, cx| {
+                if run != model.run {
+                    return;
+                }
+                match std::mem::replace(&mut model.stream, Stream::Idle) {
+                    Stream::Behind(asked, last) if asked == gesture => {
+                        model.send(gesture, last, cx);
+                    }
+                    Stream::Waiting(asked) if asked == gesture => {}
+                    // A later gesture's.
+                    other => model.stream = other,
+                }
+                if let Some(Err(ClientError::Refused(error))) = answer {
+                    if model.complained != gesture {
+                        model.complained = gesture;
+                        cx.emit(Refused(error.to_string()));
+                    }
+                    // The panels already show what was asked for.
+                    model.read(cx);
+                }
+            })
+        })
+        .detach();
+    }
+
+    /// Reads the shown entity again, for a running game that moves it: that is no news from the engine.
+    pub fn follow(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let settled = self.reading == Reading::Idle && matches!(self.stream, Stream::Idle);
+        let id = match &self.known.shown {
+            Some(shown) if settled && self.known.mode() == Some(Mode::Playing) => shown.id,
+            _ => return Task::ready(()),
+        };
+        let (run, get) = (self.run, self.quietly(Command::Get { id }, None));
+        cx.spawn(async move |model, cx| {
+            let got = get.await;
+            let update = |model: &mut Self, cx: &mut Context<Self>| {
+                let same = model
+                    .known
+                    .shown
+                    .as_ref()
+                    .is_some_and(|shown| shown.id == id);
+                let playing = model.known.mode() == Some(Mode::Playing);
+                // What was edited or stopped meanwhile is newer.
+                if run != model.run || !same || !playing || !matches!(model.stream, Stream::Idle) {
+                    return;
+                }
+                match got {
+                    Some(Ok(Reply::Entity(entity))) => model.known.shown = Some(entity),
+                    // The game took it away, and maybe more.
+                    Some(Err(ClientError::Refused(_))) => model.read(cx),
+                    _ => {}
+                }
+                cx.notify();
+            };
+            model.update(cx, update).ok();
+        })
     }
 
     /// Makes an entity and selects it.
@@ -354,9 +470,9 @@ impl Model {
         .detach();
     }
 
-    /// Copies the selected entities with all under them, beside the originals, and selects the copies. One batch, so one
-    /// undo step, a level of the tree: a spawn can't name a parent made in the same batch.
-    pub fn duplicate(&self, cx: &mut Context<Self>) {
+    /// Copies the selected entities with all under them, beside the originals, and selects the copies. A batch for each
+    /// level of the tree, as a spawn can't name a parent made in the same batch; one gesture, so one undo step.
+    pub fn duplicate(&mut self, cx: &mut Context<Self>) {
         fn below(branches: &[Branch], id: Id) -> Option<&Branch> {
             (branches.iter()).find_map(|b| {
                 if b.id == id {
@@ -366,6 +482,7 @@ impl Model {
                 }
             })
         }
+        let gesture = self.new_gesture();
         let tree = self.known.tree();
         let parent = |id| self.known.entities.iter().find(|e| e.id == id)?.parent;
         let mut level: Vec<(Branch, Option<Id>)> = (self.known.selected_roots().into_iter())
@@ -389,7 +506,9 @@ impl Model {
                         parent: *parent,
                     });
                 }
-                let made = model.update(cx, |model, cx| model.ask(Command::Batch { edits }, cx))?;
+                let made = model.update(cx, |model, cx| {
+                    model.ask_in_gesture(Command::Batch { edits }, Some(gesture), cx)
+                })?;
                 let Some(Reply::Batch(replies)) = made.await else {
                     return Ok(());
                 };

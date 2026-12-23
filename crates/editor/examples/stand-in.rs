@@ -34,7 +34,7 @@ type Scene = BTreeMap<Id, (Option<Id>, Components)>;
 
 enum Heard {
     View(ToEngine),
-    Command(Command, Sender<Answer>),
+    Command(Command, Option<u64>, Sender<Answer>),
     Client(Sender<FromEngine>),
 }
 
@@ -43,6 +43,10 @@ struct World {
     before_play: Option<Scene>,
     undo: Vec<Scene>,
     redo: Vec<Scene>,
+    /// The gesture of the last edit: the next one of the same is undone with it.
+    gesture: Option<u64>,
+    /// Entities to bring to the middle of the picture.
+    focus: Vec<Id>,
     next: u64,
     status: Status,
     types: Vec<Type>,
@@ -51,6 +55,8 @@ struct World {
 fn types() -> Vec<Type> {
     let number = json!({"type": "number"});
     let list = |count: usize| json!({"type": "array", "prefixItems": vec![number.clone(); count]});
+    let mut rotation = list(4);
+    rotation["title"] = json!("Quat");
     let object = |fields: Value| json!({"type": "object", "properties": fields});
     let channels = object(json!({"red": number, "green": number, "blue": number, "alpha": number}));
     let color = json!({"oneOf": [object(json!({"Srgba": channels}))]});
@@ -63,7 +69,7 @@ fn types() -> Vec<Type> {
         ("Name", json!({"type": "string"}), json!("")),
         (
             "Transform",
-            object(json!({"translation": list(3), "rotation": list(4), "scale": list(3)})),
+            object(json!({"translation": list(3), "rotation": rotation, "scale": list(3)})),
             json!({"translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0]}),
         ),
         (
@@ -111,6 +117,8 @@ impl World {
             before_play: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            gesture: None,
+            focus: Vec::new(),
             next: 1,
             status: Status {
                 mode: Mode::Edit,
@@ -281,9 +289,22 @@ impl World {
         };
         let scene = from.pop().ok_or(CommandError::NoHistory)?;
         to.push(std::mem::replace(&mut self.scene, scene));
+        self.gesture = None;
         self.status.revision += 1;
         self.status.unsaved = true;
         Ok(Reply::Done)
+    }
+
+    /// While the game runs, what falls slides.
+    fn tick(&mut self) {
+        self.status.tick += 1;
+        for (_, components) in self.scene.values_mut() {
+            if components.get("RigidBody") == Some(&json!("Dynamic")) {
+                let x = &mut components.get_mut("Transform").expect("spawned with one")["translation"]
+                    [0];
+                *x = json!(x.as_f64().unwrap_or_default() + 0.01);
+            }
+        }
     }
 
     fn show(&self, id: Id, wanted: impl Fn(&String) -> bool) -> Option<Entity> {
@@ -301,7 +322,7 @@ impl World {
         })
     }
 
-    fn execute(&mut self, command: Command) -> Answer {
+    fn execute(&mut self, command: Command, gesture: Option<u64>) -> Answer {
         match command {
             Command::Status {} => return Ok(Reply::Status(self.status.clone())),
             Command::Types {} => return Ok(Reply::Types(self.types.clone())),
@@ -348,18 +369,26 @@ impl World {
                 self.status.unsaved = false;
             }
             Command::Select { ids } => self.status.selected = ids,
+            Command::Focus { ids } => self.focus = ids,
             Command::UseTool { tool } => self.status.tool = tool,
             Command::Quit {} => process::exit(0),
             edit => {
                 let before = self.scene.clone();
                 let answer = self.edit(&edit);
-                match answer.is_ok() {
-                    true => self.undo.push(before),
-                    false => self.scene = before,
+                if answer.is_err() {
+                    self.scene = before;
+                    return answer;
                 }
-                self.redo.clear();
                 self.status.revision += 1;
-                self.status.unsaved = true;
+                // Stop takes back what a running game's scene went through.
+                if self.before_play.is_none() {
+                    if gesture.is_none() || gesture != self.gesture {
+                        self.undo.push(before);
+                    }
+                    self.gesture = gesture;
+                    self.redo.clear();
+                    self.status.unsaved = true;
+                }
                 return answer;
             }
         }
@@ -486,9 +515,14 @@ fn serve(listener: UnixListener, heard: Sender<Heard>) -> io::Result<()> {
                 .try_for_each(|message: FromEngine| write_message(&mut outgoing, &message))
         });
         thread::spawn(move || {
-            while let Ok(Some(Request { number, command, .. })) = read_message(&mut incoming) {
+            while let Ok(Some(Request {
+                number,
+                command,
+                gesture,
+            })) = read_message(&mut incoming)
+            {
                 let (sender, answer) = mpsc::channel();
-                let _ = heard.send(Heard::Command(command, sender));
+                let _ = heard.send(Heard::Command(command, gesture, sender));
                 let Ok(result) = answer.recv() else { return };
                 let _ = outbox.send(FromEngine::Answer { number, result });
             }
@@ -540,16 +574,19 @@ fn run(world: &mut World, socket: &Socket, heard: &Receiver<Heard>) -> io::Resul
                         );
                     }
                 }
-                Heard::Command(command, answer) => {
+                Heard::Command(command, gesture, answer) => {
                     tell(
                         &mut clients,
                         Event::Log(Log {
                             level: Level::Info,
                             from: "stand_in".into(),
-                            text: format!("{command:?}"),
+                            text: match gesture {
+                                Some(gesture) => format!("{command:?} in gesture {gesture}"),
+                                None => format!("{command:?}"),
+                            },
                         }),
                     );
-                    let _ = answer.send(world.execute(command));
+                    let _ = answer.send(world.execute(command, gesture));
                 }
                 Heard::View(ToEngine::Quit) => return Ok(()),
                 Heard::View(ToEngine::Release { ring, slot }) => {
@@ -592,7 +629,14 @@ fn run(world: &mut World, socket: &Socket, heard: &Receiver<Heard>) -> io::Resul
             }
         }
         if world.status.mode == Mode::Playing {
-            world.status.tick += 1;
+            world.tick();
+        }
+        if !world.focus.is_empty() {
+            let ids = std::mem::take(&mut world.focus);
+            let places: Vec<_> = ids.iter().map(|id| world.position(*id)).collect();
+            let middle =
+                |axis: usize| places.iter().map(|at| at[axis]).sum::<f32>() / places.len() as f32;
+            picture.offset = [-middle(0) * ZOOM, -middle(1) * ZOOM];
         }
         world.status.can_undo = !world.undo.is_empty();
         world.status.can_redo = !world.redo.is_empty();

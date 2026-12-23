@@ -1,0 +1,414 @@
+//! Scene files: the records of a scene as BSN text, Bevy's scene notation. Bevy 0.20 can't read or write BSN files yet, so
+//! Jackdaw's parser and writer (the `jackdaw_bsn` crate) do the text. Only this module knows the format.
+//!
+//! Its values are read strictly, through the same JSON that commands take: Jackdaw's own reader skips what it doesn't
+//! understand, and a scene opened that way and saved would be missing it.
+
+use std::any::TypeId;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use bevy::prelude::*;
+use bevy::reflect::enums::VariantInfo;
+use bevy::reflect::{TypeInfo, TypeRegistry};
+use jackdaw_bsn::{
+    BsnField, BsnPatch, BsnTupleStructData, BsnValue, SceneBsnAst, component_to_bsn_patch,
+    emit_scene_checked, parse_bsn_text,
+};
+use locus_protocol::{CommandError, Components, Id};
+use serde_json::{Value, json};
+
+use crate::author::Authored;
+use crate::cameras;
+use crate::edit::{self, History, Record, Records, complete};
+use crate::ids::Ids;
+use crate::mode::Game;
+
+/// The entity's lasting id in a file.
+const ID: &str = "locus::Id";
+
+/// The file the scene came from or was last saved to.
+#[derive(Resource, Default)]
+pub struct SceneFile(pub Option<PathBuf>);
+
+fn file_error(path: &Path, error: impl ToString) -> CommandError {
+    CommandError::File(format!("{}: {}", path.display(), error.to_string()))
+}
+
+pub fn new(world: &mut World) {
+    show(world, &Records::new(), None);
+}
+
+/// Shows a small lit scene, for an engine started without a file.
+pub fn demo(world: &mut World) {
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let records = from_text(include_str!("demo.bsn"), world.resource(), &registry, 0);
+    drop(registry);
+    show(world, &records.expect("the demo scene is right"), None);
+}
+
+/// Puts a scene in place of the current one.
+pub fn show(world: &mut World, records: &Records, file: Option<PathBuf>) {
+    edit::replace_all(world, records);
+    world.resource_mut::<History>().restart();
+    world.insert_resource(SceneFile(file));
+    cameras::start_from_scene_camera(world);
+}
+
+pub fn open(world: &mut World, path: &Path) -> Result<(), CommandError> {
+    let text = fs::read_to_string(path).map_err(|error| file_error(path, error))?;
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let next = world.resource::<Ids>().next;
+    let records = from_text(&text, world.resource(), &registry, next);
+    drop(registry);
+    show(
+        world,
+        &records.map_err(|error| file_error(path, error))?,
+        Some(path.into()),
+    );
+    Ok(())
+}
+
+pub fn save(world: &mut World, path: Option<&Path>) -> Result<(), CommandError> {
+    let path = path
+        .or(world.resource::<SceneFile>().0.as_deref())
+        .ok_or(CommandError::NoPath)?
+        .to_owned();
+    let records = match world.resource::<Game>().before() {
+        Some(before) => before.clone(),
+        None => edit::read_all(world),
+    };
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let text = to_text(&records, world.resource(), &registry);
+    drop(registry);
+    let text = text.map_err(|error| file_error(&path, error))?;
+    // Beside it first, so that a crash or a full disk leaves the old file whole.
+    let mut beside = OsString::from(&path);
+    beside.push(".new");
+    (fs::write(&beside, text).and_then(|()| fs::rename(&beside, &path)))
+        .map_err(|error| file_error(&path, error))?;
+    world.resource_mut::<History>().mark_saved();
+    world.insert_resource(SceneFile(Some(path)));
+    Ok(())
+}
+
+pub fn to_text(
+    records: &Records,
+    kinds: &Authored,
+    registry: &TypeRegistry,
+) -> Result<String, String> {
+    let mut children: BTreeMap<Option<Id>, Vec<Id>> = BTreeMap::new();
+    for (id, record) in records {
+        let record = record
+            .as_ref()
+            .ok_or("a scene can't hold a deleted entity")?;
+        children.entry(record.parent).or_default().push(*id);
+    }
+    let mut document = SceneBsnAst::default();
+    for id in children.get(&None).into_iter().flatten() {
+        let node = write_entity(&mut document, *id, records, &children, kinds, registry)?;
+        document.add_to_roots(node);
+    }
+    let text = emit_scene_checked(&document).map_err(|error| error.to_string())?;
+    // The writer leaves out or alters what BSN can't say, with a warning in the log at most.
+    match from_text(&text, kinds, registry, 0) {
+        Ok(back) if back == *records => Ok(text),
+        Ok(_) => Err("a value in the scene can't be written in a scene file".into()),
+        Err(error) => Err(format!(
+            "a value in the scene can't be written in a scene file: {error}"
+        )),
+    }
+}
+
+fn write_entity(
+    document: &mut SceneBsnAst,
+    id: Id,
+    records: &Records,
+    children: &BTreeMap<Option<Id>, Vec<Id>>,
+    kinds: &Authored,
+    registry: &TypeRegistry,
+) -> Result<Entity, String> {
+    let record = records[&id].as_ref().expect("listed as a child");
+    let mut patches = Vec::new();
+    if let Some(name) = record.components.get("Name").and_then(Value::as_str) {
+        patches.push(BsnPatch::Name(name.into()));
+    }
+    patches.push(BsnPatch::TupleStruct(BsnTupleStructData {
+        type_path: ID.into(),
+        values: vec![BsnValue::Int(id.0.into())],
+    }));
+    for (name, value) in record.components.iter().filter(|(name, _)| *name != "Name") {
+        let value = (kinds.find(name))
+            .and_then(|kind| kind.read(registry, value))
+            .map_err(|error| error.to_string())?;
+        patches.push(component_to_bsn_patch(value.as_partial_reflect(), registry));
+    }
+    if let Some(ids) = children.get(&Some(id)) {
+        let nodes = (ids.iter())
+            .map(|child| write_entity(document, *child, records, children, kinds, registry))
+            .collect::<Result<_, _>>()?;
+        patches.push(BsnPatch::Children(nodes));
+    }
+    Ok(document.create_entity_node(patches))
+}
+
+/// An entity with an id in the file is as the engine saved it, whole. One without was written by hand: it gets an id, from
+/// `next` on, and what its components bring along, as if it were spawned.
+pub fn from_text(
+    text: &str,
+    kinds: &Authored,
+    registry: &TypeRegistry,
+    next: u64,
+) -> Result<Records, String> {
+    let document = parse_bsn_text(text).map_err(|error| error.to_string())?;
+    let mut reader = Reader {
+        document: &document,
+        kinds,
+        registry,
+        records: Records::new(),
+        nameless: Vec::new(),
+    };
+    for root in &document.roots {
+        reader.entity(*root, Parent::None)?;
+    }
+    let Reader {
+        mut records,
+        nameless,
+        ..
+    } = reader;
+    let first = (records.keys().last().map_or(0, |last| last.0 + 1)).max(next);
+    let id = |index: usize| Id(first + index as u64);
+    for (index, (parent, mut components)) in nameless.into_iter().enumerate() {
+        complete(&mut components, kinds, registry);
+        let parent = match parent {
+            Parent::None => None,
+            Parent::Known(id) => Some(id),
+            Parent::Nameless(index) => Some(id(index)),
+        };
+        records.insert(id(index), Some(Record { parent, components }));
+    }
+    Ok(records)
+}
+
+#[derive(Clone, Copy)]
+enum Parent {
+    None,
+    Known(Id),
+    /// By place in `Reader::nameless`.
+    Nameless(usize),
+}
+
+struct Reader<'a> {
+    document: &'a SceneBsnAst,
+    kinds: &'a Authored,
+    registry: &'a TypeRegistry,
+    records: Records,
+    /// Entities that get their id when all the given ones are known.
+    nameless: Vec<(Parent, Components)>,
+}
+
+impl Reader<'_> {
+    fn entity(&mut self, node: Entity, parent: Parent) -> Result<(), String> {
+        let patches = self.document.get_patches(node).ok_or("a broken document")?;
+        let mut id = None;
+        let mut components = Components::new();
+        let mut children = Vec::new();
+        for patch in &patches.0 {
+            let (path, value) = match self.document.get_patch(*patch).ok_or("a broken document")? {
+                BsnPatch::Name(name) => {
+                    components.insert("Name".into(), json!(name));
+                    continue;
+                }
+                BsnPatch::Children(nodes) => {
+                    children.extend(nodes);
+                    continue;
+                }
+                BsnPatch::TupleStruct(data) if data.type_path == ID => {
+                    let [BsnValue::Int(number)] = data.values[..] else {
+                        return Err(format!("{ID} takes one number"));
+                    };
+                    id = Some(Id(number
+                        .try_into()
+                        .map_err(|_| format!("{number} is no id"))?));
+                    continue;
+                }
+                BsnPatch::Type(path) => (path, BsnValue::Type(path.clone())),
+                BsnPatch::Struct(data) => (&data.type_path, BsnValue::Struct(data.clone())),
+                BsnPatch::TupleStruct(data) => {
+                    (&data.type_path, BsnValue::TupleStruct(data.clone()))
+                }
+                BsnPatch::Base(path) => {
+                    return Err(format!("scenes in scenes can't be read yet: {path}"));
+                }
+                BsnPatch::Template(path, _) => {
+                    return Err(format!("templates can't be read: @{path}"));
+                }
+            };
+            // An enum's value names its variant: "bevy_camera::visibility::Visibility::Hidden".
+            let kind = (self.kinds.find(path))
+                .or_else(|error| match path.rsplit_once("::") {
+                    Some((path, _)) => self.kinds.find(path).map_err(|_| error),
+                    None => Err(error),
+                })
+                .map_err(|error| error.to_string())?;
+            let json = self
+                .json(&value, kind.type_id)
+                .map_err(|error| format!("{path}: {error}"))?;
+            let json = kind
+                .normalise(self.registry, &json)
+                .map_err(|error| format!("{path}: {error}"))?;
+            if components.insert(kind.name.into(), json).is_some() {
+                return Err(format!("{path} is there twice on one entity"));
+            }
+        }
+        let this = match id {
+            Some(id) => {
+                let parent = match parent {
+                    Parent::None => None,
+                    Parent::Known(id) => Some(id),
+                    Parent::Nameless(_) => {
+                        return Err(format!("entity {} is under one without an id", id.0));
+                    }
+                };
+                if self
+                    .records
+                    .insert(id, Some(Record { parent, components }))
+                    .is_some()
+                {
+                    return Err(format!("the id {} is there twice", id.0));
+                }
+                Parent::Known(id)
+            }
+            None => {
+                self.nameless.push((parent, components));
+                Parent::Nameless(self.nameless.len() - 1)
+            }
+        };
+        children
+            .into_iter()
+            .try_for_each(|child| self.entity(child, this))
+    }
+
+    /// A BSN value of a type, in the JSON that commands use for it.
+    fn json(&self, value: &BsnValue, type_id: TypeId) -> Result<Value, String> {
+        let info = self
+            .registry
+            .get_type_info(type_id)
+            .ok_or("a type the engine does not know")?;
+        let path = info.type_path();
+        let misfit = || format!("a {path} can't be {value:?}");
+        let list = |values: &[BsnValue], types: Vec<TypeId>| {
+            if values.len() != types.len() {
+                return Err(format!("a {path} takes {} values", types.len()));
+            }
+            let values = values
+                .iter()
+                .zip(types)
+                .map(|(value, type_id)| self.json(value, type_id));
+            Ok(Value::Array(values.collect::<Result<_, String>>()?))
+        };
+        // One value is written bare, more as a list.
+        let tuple = |values: &[BsnValue], types: Vec<TypeId>| match (values, &types[..]) {
+            ([value], [type_id]) => self.json(value, *type_id),
+            _ => list(values, types),
+        };
+        let fields = |given: &[BsnField], find: &dyn Fn(&str) -> Option<TypeId>| {
+            let field = |field: &BsnField| {
+                let type_id = find(&field.name)
+                    .ok_or_else(|| format!("{path} has no field {}", field.name))?;
+                Ok((field.name.clone(), self.json(&field.value, type_id)?))
+            };
+            Ok::<_, String>(Value::Object(
+                given.iter().map(field).collect::<Result<_, String>>()?,
+            ))
+        };
+        let variant_name = |path: &str| path.rsplit("::").next().unwrap_or(path).to_owned();
+        match (info, value) {
+            (TypeInfo::Enum(info), BsnValue::Type(path)) => match variant_name(path) {
+                none if none == "None" && info.type_path().starts_with("core::option::Option<") => {
+                    Ok(Value::Null)
+                }
+                name => Ok(json!(name)),
+            },
+            (TypeInfo::Enum(info), BsnValue::Struct(data)) => {
+                let name = variant_name(&data.type_path);
+                let Some(VariantInfo::Struct(variant)) = info.variant(&name) else {
+                    return Err(misfit());
+                };
+                let find = |field: &str| Some(variant.field(field)?.type_id());
+                Ok(json!({ name: fields(&data.fields.0, &find)? }))
+            }
+            (TypeInfo::Enum(info), BsnValue::TupleStruct(data)) => {
+                let name = variant_name(&data.type_path);
+                let Some(VariantInfo::Tuple(variant)) = info.variant(&name) else {
+                    return Err(misfit());
+                };
+                let types = variant.iter().map(|field| field.type_id()).collect();
+                let value = tuple(&data.values, types)?;
+                match path.starts_with("core::option::Option<") {
+                    true => Ok(value),
+                    false => Ok(json!({ name: value })),
+                }
+            }
+            // glam's types are arrays in JSON.
+            (TypeInfo::Struct(info), BsnValue::Struct(data)) if path.starts_with("glam::") => {
+                let given = |field: &bevy::reflect::NamedField| {
+                    let given = data
+                        .fields
+                        .0
+                        .iter()
+                        .find(|given| given.name == field.name());
+                    let given =
+                        given.ok_or_else(|| format!("a {path} without {}", field.name()))?;
+                    self.json(&given.value, field.type_id())
+                };
+                if data.fields.0.len() != info.field_len() {
+                    return Err(misfit());
+                }
+                Ok(Value::Array(
+                    info.iter().map(given).collect::<Result<_, String>>()?,
+                ))
+            }
+            (TypeInfo::Struct(info), BsnValue::Struct(data)) => {
+                fields(&data.fields.0, &|name| Some(info.field(name)?.type_id()))
+            }
+            // All of it at its default.
+            (TypeInfo::Struct(_) | TypeInfo::TupleStruct(_), BsnValue::Type(_)) => {
+                let default = self
+                    .registry
+                    .get_type_data::<ReflectDefault>(type_id)
+                    .ok_or_else(misfit)?;
+                let default = default.default();
+                self.json(
+                    &BsnValue::from_reflect(default.as_partial_reflect(), self.registry),
+                    type_id,
+                )
+            }
+            (TypeInfo::TupleStruct(info), BsnValue::TupleStruct(data)) => tuple(
+                &data.values,
+                info.iter().map(|field| field.type_id()).collect(),
+            ),
+            (TypeInfo::Tuple(info), BsnValue::List(values)) => {
+                list(values, info.iter().map(|field| field.type_id()).collect())
+            }
+            (TypeInfo::Array(info), BsnValue::List(values)) => {
+                list(values, vec![info.item_ty().id(); info.capacity()])
+            }
+            (TypeInfo::List(info), BsnValue::List(values)) => {
+                list(values, vec![info.item_ty().id(); values.len()])
+            }
+            (TypeInfo::Set(info), BsnValue::List(values)) => {
+                list(values, vec![info.value_ty().id(); values.len()])
+            }
+            (TypeInfo::Opaque(_), BsnValue::Float(number)) => Ok(json!(number)),
+            (TypeInfo::Opaque(_), BsnValue::Int(number)) => {
+                Ok(json!(i64::try_from(*number).map_err(|_| misfit())?))
+            }
+            (TypeInfo::Opaque(_), BsnValue::Bool(value)) => Ok(json!(value)),
+            (TypeInfo::Opaque(_), BsnValue::String(value)) => Ok(json!(value)),
+            _ => Err(misfit()),
+        }
+    }
+}

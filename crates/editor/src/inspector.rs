@@ -1,13 +1,16 @@
-//! The inspector panel: the first selected entity's components, each field drawn by its kind (schema.rs). A gesture sends
-//! one edit, when it ends, so it is one undo step.
+//! The inspector panel: the first selected entity's components, each field drawn by its kind (schema.rs). A drag shows in
+//! the engine while it goes on, and is one undo step.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
-use locus_protocol::{Command, Components};
+use locus_protocol::{Command, Components, Id, Mode};
 use parallax::{
     gpui::{
-        CursorStyle, DispatchPhase, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
-        MouseUpEvent, canvas,
+        CursorStyle, DispatchPhase, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
+        MouseMoveEvent, MouseUpEvent, canvas,
     },
     icons::icon,
     prelude::*,
@@ -30,14 +33,19 @@ use crate::{
 
 /// These stand first; the others follow by name.
 const FIRST: [&str; 2] = ["Name", "Transform"];
+/// How long after one look at a running game comes the next.
+const FOLLOW: Duration = Duration::from_millis(200);
 /// How far the pointer goes before a press on a number is a drag.
 const DRAG_STARTS: Pixels = px(3.);
 
 /// What the person is in the middle of. One thing at a time.
 enum Gesture {
     None,
-    /// The button went down on a number. `now` is where the drag has taken it, once it is one.
+    /// The button went down on a number. `now` is where the drag has taken it, once it is one; `before` is what stood
+    /// at `place`.
     Number {
+        gesture: u64,
+        before: Value,
         place: Place,
         whole: Rest,
         limits: Limits,
@@ -52,7 +60,9 @@ enum Gesture {
         field: Entity<TextField>,
         _done: Subscription,
     },
+    /// The colour picker is open. `drag`: the gesture of a change not done yet, and the colour before it.
     Color {
+        drag: Option<(u64, Value)>,
         place: Place,
         picker: Entity<ColorPickerState>,
         _done: Subscription,
@@ -78,6 +88,10 @@ pub struct Inspector {
     kinds: HashMap<String, Kind>,
     kinds_of: u32,
     palette: Entity<CommandState>,
+    /// The entity `gesture` is about.
+    shown: Option<Id>,
+    /// Whether the next look at a running game is on its way.
+    following: bool,
     focus: FocusHandle,
 }
 
@@ -87,6 +101,11 @@ impl Inspector {
     pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |inspector, model, cx| {
             let model = model.read(cx);
+            let shown = model.known.shown.as_ref().map(|shown| shown.id);
+            if inspector.shown != shown {
+                // A gesture must not go on in another entity.
+                (inspector.shown, inspector.gesture) = (shown, Gesture::None);
+            }
             if inspector.kinds_of != model.run || inspector.kinds.len() != model.known.types.len() {
                 inspector.kinds_of = model.run;
                 inspector.kinds = (model.known.types.iter())
@@ -103,90 +122,99 @@ impl Inspector {
             kinds: HashMap::new(),
             kinds_of: 0,
             palette: cx.new(|cx| CommandState::new(window, cx)),
+            shown: None,
+            following: false,
             focus: cx.focus_handle(),
         }
     }
 
+    /// An edit that is a gesture of its own.
     fn edit(&self, place: &Place, new: Value, cx: &mut Context<Self>) {
-        self.model
-            .update(cx, |model, cx| model.edit(place, new, cx));
+        self.model.update(cx, |model, cx| {
+            let gesture = model.new_gesture();
+            model.edit(place, new, gesture, cx);
+        });
     }
 
-    /// What a number's gesture comes to, as the value at its place.
-    fn number_value(
-        &self,
-        place: &Place,
-        rest: Rest,
-        limits: Limits,
-        number: f64,
-        cx: &App,
-    ) -> Option<Value> {
-        match rest {
-            Rest::Alone => Some(schema::number(number, limits)),
-            Rest::Axis(axis) => {
-                let shown = self.model.read(cx).known.shown.as_ref()?;
-                let mut degrees = schema::degrees(schema::read_rotation(
-                    place.read(shown.components.get(&place.component)?)?,
-                )?);
-                degrees[axis] = number;
-                Some(json!(schema::quaternion(degrees)))
-            }
-        }
+    fn edit_in(&self, gesture: u64, place: &Place, new: Value, cx: &mut Context<Self>) {
+        self.model
+            .update(cx, |model, cx| model.edit(place, new, gesture, cx));
     }
 
     fn dragged(&mut self, x: Pixels, cx: &mut Context<Self>) {
-        if let Gesture::Number {
+        let Gesture::Number {
+            gesture,
+            before,
+            place,
+            whole,
             limits,
             pressed_at,
             from,
             now,
-            ..
         } = &mut self.gesture
-        {
-            let pixels = x - *pressed_at;
-            if now.is_some() || pixels.abs() > DRAG_STARTS {
-                *now = Some(schema::scrub(*from, f32::from(pixels).into(), *limits));
-                cx.notify();
+        else {
+            return;
+        };
+        let pixels = x - *pressed_at;
+        if now.is_none() && pixels.abs() <= DRAG_STARTS {
+            return;
+        }
+        let moved = Some(schema::scrub(*from, f32::from(pixels).into(), *limits));
+        if moved == std::mem::replace(now, moved) {
+            return;
+        }
+        let new = moved.and_then(|moved| number_value(before, *whole, *limits, moved));
+        let (gesture, place) = (*gesture, place.clone());
+        if let Some(new) = new {
+            self.edit_in(gesture, &place, new, cx);
+        }
+        cx.notify();
+    }
+
+    /// Escape: what a drag has changed so far goes back, within its gesture.
+    fn take_back(&mut self, cx: &mut Context<Self>) {
+        let undone = match &mut self.gesture {
+            Gesture::Number {
+                gesture,
+                before,
+                place,
+                now: Some(_),
+                ..
+            } => Some((*gesture, before.clone(), place.clone())),
+            Gesture::Color { drag, place, .. } => {
+                (drag.take()).map(|(gesture, before)| (gesture, before, place.clone()))
             }
+            _ => None,
+        };
+        if let Some((gesture, before, place)) = undone {
+            self.gesture = Gesture::None;
+            self.edit_in(gesture, &place, before, cx);
         }
     }
 
-    /// The button is up: a drag becomes an edit, a click opens the number for typing.
+    /// The button is up: a drag is over, a click opens the number for typing.
     fn dropped(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match std::mem::replace(&mut self.gesture, Gesture::None) {
-            Gesture::Number {
-                place,
-                whole,
-                limits,
-                now: Some(now),
-                ..
-            } => {
-                if let Some(value) = self.number_value(&place, whole, limits, now, cx) {
-                    self.edit(&place, value, cx);
-                }
-            }
-            Gesture::Number {
-                place,
-                whole,
-                limits,
-                from,
-                now: None,
-                ..
-            } => {
-                let name = number_name(&place, whole);
-                self.type_in(
-                    place,
-                    name,
-                    schema::readable(from),
-                    window,
-                    cx,
-                    move |inspector, place, text, cx| {
-                        let number = schema::limited(text.trim().parse().ok()?, limits);
-                        inspector.number_value(place, whole, limits, number, cx)
-                    },
-                );
-            }
-            other => self.gesture = other,
+        if let Gesture::Number {
+            before,
+            place,
+            whole,
+            limits,
+            from,
+            now: None,
+            ..
+        } = std::mem::replace(&mut self.gesture, Gesture::None)
+        {
+            self.type_in(
+                place.clone(),
+                number_name(&place, whole),
+                schema::readable(from),
+                window,
+                cx,
+                move |text| {
+                    let number = schema::limited(text.trim().parse().ok()?, limits);
+                    number_value(&before, whole, limits, number)
+                },
+            );
         }
         cx.notify();
     }
@@ -199,7 +227,7 @@ impl Inspector {
         text: String,
         window: &mut Window,
         cx: &mut Context<Self>,
-        read: impl Fn(&Self, &Place, &str, &App) -> Option<Value> + 'static,
+        read: impl Fn(&str) -> Option<Value> + 'static,
     ) {
         let field = small_field("Value", &text, window, cx);
         let done = cx.subscribe(&field, move |inspector, field, event, cx| {
@@ -210,7 +238,7 @@ impl Inspector {
                 inspector.gesture = Gesture::None;
                 let typed = field.read(cx).text().to_string();
                 if typed != text
-                    && let Some(value) = read(inspector, &place, &typed, cx)
+                    && let Some(value) = read(&typed)
                 {
                     inspector.edit(&place, value, cx);
                 }
@@ -229,25 +257,47 @@ impl Inspector {
     fn pick_color(&mut self, place: Place, color: Hsla, cx: &mut Context<Self>) {
         let picker = cx.new(|cx| ColorPickerState::new("color", cx).default_value(color));
         let done = cx.subscribe(&picker, |inspector, _, event, cx| {
-            if let (ColorPickerEvent::Release(color), Gesture::Color { place, .. }) =
-                (event, &inspector.gesture)
-            {
-                let place = place.clone();
-                let channels = to_rgba8(*color).map(|channel| f64::from(channel) / 255.);
-                let shown = inspector.model.read(cx).known.shown.as_ref();
-                let old =
-                    shown.and_then(|shown| place.read(shown.components.get(&place.component)?));
-                if let Some(new) = old.and_then(|old| schema::write_color(channels, old)) {
-                    inspector.edit(&place, new, cx);
-                }
-            }
-            cx.notify();
+            inspector.picked(event, cx);
         });
         self.gesture = Gesture::Color {
+            drag: None,
             place,
             picker,
             _done: done,
         };
+        cx.notify();
+    }
+
+    /// The picker changed its colour, or is done with a change.
+    fn picked(&mut self, event: &ColorPickerEvent, cx: &mut Context<Self>) {
+        let Gesture::Color { drag, place, .. } = &mut self.gesture else {
+            return;
+        };
+        match event {
+            ColorPickerEvent::Change(color) => {
+                let place = place.clone();
+                let (gesture, before) = match drag {
+                    Some(drag) => drag.clone(),
+                    None => {
+                        let shown = self.model.read(cx).known.shown.as_ref();
+                        let now = shown
+                            .and_then(|shown| place.read(shown.components.get(&place.component)?));
+                        let Some(now) = now.cloned() else {
+                            return;
+                        };
+                        let gesture = self.model.update(cx, |model, _| model.new_gesture());
+                        drag.insert((gesture, now)).clone()
+                    }
+                };
+                let channels = to_rgba8(*color).map(|channel| f64::from(channel) / 255.);
+                if let Some(new) = schema::write_color(channels, &before) {
+                    self.edit_in(gesture, &place, new, cx);
+                }
+            }
+            // The last change was sent already.
+            ColorPickerEvent::Release(_) => *drag = None,
+            _ => {}
+        }
         cx.notify();
     }
 
@@ -278,7 +328,7 @@ impl Inspector {
         place: &Place,
         rest: Rest,
         axis: Option<&str>,
-        value: f64,
+        before: &Value,
         limits: Limits,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -286,6 +336,13 @@ impl Inspector {
         if let Some(field) = self.typing(&name, cx) {
             return field;
         }
+        let value = match rest {
+            Rest::Alone => before.as_f64(),
+            Rest::Axis(axis) => {
+                schema::read_rotation(before).map(|rotation| schema::degrees(rotation)[axis])
+            }
+        }
+        .unwrap_or_default();
         let dragged = match &self.gesture {
             Gesture::Number {
                 place: at,
@@ -303,7 +360,7 @@ impl Inspector {
             Some("z") => hsla(0.59, 0.85, 0.68, 1.),
             _ => colors.muted_foreground,
         };
-        let place = place.clone();
+        let (place, before) = (place.clone(), before.clone());
         div()
             .id(SharedString::from(name))
             .flex()
@@ -339,6 +396,8 @@ impl Inspector {
                 MouseButton::Left,
                 cx.listener(move |inspector, event: &MouseDownEvent, _, cx| {
                     inspector.gesture = Gesture::Number {
+                        gesture: inspector.model.update(cx, |model, _| model.new_gesture()),
+                        before: before.clone(),
                         place: place.clone(),
                         whole: rest,
                         limits,
@@ -379,7 +438,7 @@ impl Inspector {
                     text.clone(),
                     window,
                     cx,
-                    |_, _, text, _| Some(json!(text)),
+                    |text| Some(json!(text)),
                 );
             }))
             .into_any_element()
@@ -448,6 +507,7 @@ impl Inspector {
                 inspector.update(cx, |inspector, cx| match open {
                     true => inspector.pick_color(at.clone(), color, cx),
                     false => {
+                        inspector.take_back(cx);
                         inspector.gesture = Gesture::None;
                         cx.notify();
                     }
@@ -502,9 +562,9 @@ impl Inspector {
                     .into_any_element())
             }
             Kind::Text => one(self.text(place, value.as_str().unwrap_or_default(), cx)),
-            Kind::Number(limits) => match value.as_f64() {
-                Some(number) => one(self.number(place, Rest::Alone, None, number, *limits, cx)),
-                None => one(raw(value, cx)),
+            Kind::Number(limits) => match value.is_number() {
+                true => one(self.number(place, Rest::Alone, None, value, *limits, cx)),
+                false => one(raw(value, cx)),
             },
             Kind::Choice(words) => one(self.choice(
                 place,
@@ -528,32 +588,27 @@ impl Inspector {
                         &part,
                         Rest::Alone,
                         Some(axis),
-                        number.and_then(Value::as_f64).unwrap_or_default(),
+                        number.unwrap_or(&Value::Null),
                         Limits::default(),
                         cx,
                     )
                 });
                 one(across(boxes))
             }
-            Kind::Rotation => match schema::read_rotation(value) {
-                Some(quaternion) => {
-                    let degrees = schema::degrees(quaternion);
-                    let boxes = (["x", "y", "z"].iter().zip(degrees).enumerate()).map(
-                        |(axis, (name, angle))| {
-                            self.number(
-                                place,
-                                Rest::Axis(axis),
-                                Some(name),
-                                angle,
-                                Limits::default(),
-                                cx,
-                            )
-                        },
-                    );
-                    one(across(boxes))
-                }
-                None => one(raw(value, cx)),
-            },
+            Kind::Rotation if schema::read_rotation(value).is_some() => {
+                // Read back from the quaternion, the other two angles could jump during a drag.
+                let steady = match &self.gesture {
+                    Gesture::Number {
+                        place: at, before, ..
+                    } if at == place => before,
+                    _ => value,
+                };
+                let boxes = ["x", "y", "z"].iter().enumerate().map(|(axis, name)| {
+                    let rest = Rest::Axis(axis);
+                    self.number(place, rest, Some(name), steady, Limits::default(), cx)
+                });
+                one(across(boxes))
+            }
             Kind::Color => one(self.color(place, value, cx)),
             Kind::Struct(fields) => {
                 let mut rows = match depth {
@@ -627,7 +682,7 @@ impl Inspector {
                 }
                 rows
             }
-            Kind::Raw => one(raw(value, cx)),
+            Kind::Rotation | Kind::Raw => one(raw(value, cx)),
         }
     }
 
@@ -782,6 +837,18 @@ impl Inspector {
     }
 }
 
+/// What stands at a number's place once it is `number`, given what stood there before.
+fn number_value(before: &Value, rest: Rest, limits: Limits, number: f64) -> Option<Value> {
+    match rest {
+        Rest::Alone => Some(schema::number(number, limits)),
+        Rest::Axis(axis) => {
+            let mut degrees = schema::degrees(schema::read_rotation(before)?);
+            degrees[axis] = number;
+            Some(json!(schema::quaternion(degrees)))
+        }
+    }
+}
+
 /// Names a number's box and the field that takes its place.
 fn number_name(place: &Place, rest: Rest) -> String {
     match rest {
@@ -861,10 +928,40 @@ fn raw(value: &Value, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+impl Inspector {
+    /// Looks at a running game again in a moment. Drawing asks for it, so a hidden inspector costs the game nothing.
+    fn keep_following(&mut self, cx: &mut Context<Self>) {
+        let known = &self.model.read(cx).known;
+        if self.following || known.shown.is_none() || known.mode() != Some(Mode::Playing) {
+            return;
+        }
+        self.following = true;
+        cx.spawn(async move |inspector, cx| {
+            cx.background_executor().timer(FOLLOW).await;
+            let looked = inspector.update(cx, |inspector, cx| {
+                inspector.model.update(cx, |model, cx| model.follow(cx))
+            })?;
+            looked.await;
+            inspector.update(cx, |inspector, cx| {
+                inspector.following = false;
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+}
+
 impl Render for Inspector {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_following(cx);
         let known = &self.model.read(cx).known;
-        let base = div().size_full().flex().flex_col().track_focus(&self.focus);
+        let base = (div().size_full().flex().flex_col().track_focus(&self.focus)).on_key_down(
+            cx.listener(|inspector, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    inspector.take_back(cx);
+                }
+            }),
+        );
         let Some(shown) = &known.shown else {
             let why = if known.status.is_some() {
                 "Select an entity to see its components"

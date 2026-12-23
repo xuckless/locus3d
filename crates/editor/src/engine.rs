@@ -39,8 +39,8 @@ pub enum News {
 
 pub type Answer = Result<Reply, ClientError>;
 
-/// A command and who waits for its answer.
-type Ask = (Command, oneshot::Sender<Answer>);
+/// A command, the gesture it belongs to (`Request::gesture`), and who waits for its answer.
+type Ask = (Command, Option<u64>, oneshot::Sender<Answer>);
 
 /// DRM's "no modifier known". A ring that says so is plain memory with BGRA rows, not a dmabuf: the stand-in engine
 /// (examples/stand-in.rs) has no GPU to share from.
@@ -139,10 +139,10 @@ impl Engine {
     }
 
     /// The answer comes when the engine gives it. The receiver is cancelled if the engine goes first.
-    pub fn ask(&self, command: Command) -> oneshot::Receiver<Answer> {
+    pub fn ask(&self, command: Command, gesture: Option<u64>) -> oneshot::Receiver<Answer> {
         let (answer, wait) = oneshot::channel();
         // Fails when the process has just ended, which cancels the receiver.
-        let _ = self.asks.send((command, answer));
+        let _ = self.asks.send((command, gesture, answer));
         wait
     }
 
@@ -212,9 +212,13 @@ fn converse(
         }
     });
     tell(News::Ready);
-    for (command, answer) in asked {
+    for (command, gesture, answer) in asked {
+        let answered = match gesture {
+            Some(gesture) => client.call_in_gesture(command, gesture),
+            None => client.call(command),
+        };
         // Nobody waits when the interface has moved on.
-        let _ = answer.send(client.call(command));
+        let _ = answer.send(answered);
     }
     Ok(())
 }

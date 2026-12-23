@@ -25,6 +25,16 @@ parallax-command-palette = "0.10.1"
 parallax-dock-panels = "0.10.1"
 # No Bevy audio: bevy_seedling brings the sound engine (TODO.md, phase 5), and one app has one.
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
+avian3d = { version = "0.8.0", default-features = false, features = ["3d", "parry-f32", "xpbd_joints", "parallel"] }
+# Avian's interpolation, for its easing states.
+bevy_transform_interpolation = "0.6"
+# The parser and writer of Bevy's scene notation; Bevy 0.20 itself reads BSN only in the `bsn!` macro.
+jackdaw_bsn = "0.20.2"
+strsim = "0.11"
+# The Vulkan types wgpu-hal 30 hands out.
+ash = "0.38"
+# The wgpu Bevy 0.20 is on, for its `hal` door.
+wgpu = { version = "30", default-features = false, features = ["vulkan"] }
 
 # Bevy is unplayable unoptimised: dependencies are optimised, our code stays quick to compile.
 [profile.dev]

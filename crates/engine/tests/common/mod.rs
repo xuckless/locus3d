@@ -1,0 +1,120 @@
+//! An engine without a GPU, driven by commands the way the socket does it, in a time that only the frames move.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use bevy::app::PluginsState;
+use bevy::prelude::*;
+use bevy::time::TimeUpdateStrategy;
+use locus_engine::edit::Gesture;
+use locus_engine::execute::{Answer, Inbox};
+use locus_engine::{EnginePlugin, Screen, TICK_HZ};
+use locus_protocol::{Command, CommandError, Entity, Id, Mode, Reply, Status};
+use serde_json::{Value, json};
+
+pub struct Engine(pub App);
+
+/// A command as JSON, as clients send it.
+pub fn command(json: Value) -> Command {
+    serde_json::from_value(json.clone()).unwrap_or_else(|error| panic!("{json}: {error}"))
+}
+
+impl Engine {
+    pub fn new() -> Self {
+        Self::with(|_| {})
+    }
+
+    /// `game` adds the code of a game.
+    pub fn with(game: impl FnOnce(&mut App)) -> Self {
+        let mut app = App::new();
+        app.add_plugins(EnginePlugin {
+            screen: Screen::NoGpu,
+        })
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / TICK_HZ,
+        )));
+        game(&mut app);
+        while app.plugins_state() == PluginsState::Adding {
+            bevy::tasks::tick_global_task_pools_on_main_thread();
+        }
+        app.finish();
+        app.cleanup();
+        app.update();
+        Self(app)
+    }
+
+    /// Hands in several commands at once and runs frames until all are answered.
+    pub fn ask_all(&mut self, commands: Vec<Command>) -> Vec<Answer> {
+        self.ask_in(None, commands)
+    }
+
+    pub fn ask_in(&mut self, gesture: Option<Gesture>, commands: Vec<Command>) -> Vec<Answer> {
+        let count = commands.len();
+        let answers = Arc::new(Mutex::new(Vec::new()));
+        for command in commands {
+            let answers = answers.clone();
+            let caller = Box::new(move |answer| answers.lock().unwrap().push(answer));
+            self.0
+                .world()
+                .resource::<Inbox>()
+                .push(command, gesture, caller);
+        }
+        while answers.lock().unwrap().len() < count {
+            self.0.update();
+        }
+        std::mem::take(&mut *answers.lock().unwrap())
+    }
+
+    pub fn ask(&mut self, command: Command) -> Answer {
+        self.ask_all(vec![command]).remove(0)
+    }
+
+    /// A command that must work.
+    pub fn call(&mut self, json: Value) -> Reply {
+        self.ask(command(json.clone()))
+            .unwrap_or_else(|error| panic!("{json}: {error}"))
+    }
+
+    pub fn refused(&mut self, json: Value) -> CommandError {
+        self.ask(command(json.clone()))
+            .expect_err(&json.to_string())
+    }
+
+    pub fn spawn(&mut self, components: Value) -> Id {
+        match self.call(json!({"do": "spawn", "components": components})) {
+            Reply::Spawned(id) => id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub fn get(&mut self, id: Id) -> Entity {
+        match self.call(json!({"do": "get", "id": id})) {
+            Reply::Entity(entity) => entity,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub fn status(&mut self) -> Status {
+        match self.call(json!({"do": "status"})) {
+            Reply::Status(status) => status,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Everything there is to know about the scene.
+    pub fn scene(&mut self) -> Vec<Entity> {
+        let Reply::Entities(all) = self.call(json!({"do": "query"})) else {
+            panic!("query answers with entities");
+        };
+        all.into_iter().map(|entity| self.get(entity.id)).collect()
+    }
+
+    /// Goes to a mode from Edit.
+    pub fn enter(&mut self, mode: Mode) {
+        match mode {
+            Mode::Edit => {}
+            Mode::Playing => drop(self.call(json!({"do": "play"}))),
+            Mode::Paused => drop(self.call(json!({"do": "pause"}))),
+        }
+    }
+}

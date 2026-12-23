@@ -170,7 +170,6 @@ pub const ACTIONS: [Row; 20] = [
         Some("ctrl-shift-p"),
         Run::Editor(|_| true),
     ),
-    // Off until the protocol has a command for it: the view's camera belongs to the engine.
     row(
         Act::Focus,
         "Focus Selection",
@@ -178,7 +177,10 @@ pub const ACTIONS: [Row; 20] = [
         Menu::View,
         true,
         Some("f"),
-        Run::Command(|_| None),
+        Run::Command(|known| {
+            let ids = known.selected().to_vec();
+            (!ids.is_empty()).then_some(Command::Focus { ids })
+        }),
     ),
     row(
         Act::Select,
@@ -393,12 +395,12 @@ mod tests {
                 "nothing selected",
                 &idle,
                 &[New, Open, Save, Move, Play],
-                &[Delete, Duplicate, Rename, Undo, Redo, Stop, Step],
+                &[Delete, Duplicate, Rename, Focus, Undo, Redo, Stop, Step],
             ),
             (
                 "something selected",
                 &picked,
-                &[Delete, Duplicate, Rename],
+                &[Delete, Duplicate, Rename, Focus],
                 &[Pause],
             ),
             (

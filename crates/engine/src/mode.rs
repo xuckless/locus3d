@@ -1,0 +1,240 @@
+//! Edit, Playing, Paused: the table of transitions, and the clock that runs the simulation.
+//!
+//! Everything that simulates runs in `FixedMain`, `TICK_HZ` times a second while Playing, for exactly the ticks of a
+//! Step while Paused, and never in Edit. What the commands do in each mode:
+//!
+//! | Command | Edit | Playing | Paused |
+//! |---|---|---|---|
+//! | Play | starts the game | nothing | goes on |
+//! | Pause | starts the game, held before its first tick | holds it | nothing |
+//! | Step | refused | refused | runs the ticks |
+//! | Stop | nothing | ends the game, scene back | ends the game, scene back |
+//! | Undo, Redo, NewScene, Open | yes | refused | refused |
+//! | edits | history | not history, gone at Stop | not history, gone at Stop |
+//! | Save | yes | writes the scene that Stop brings back | the same |
+//! | Hold | from the first tick of the game | from the next tick | from the next tick |
+//! | the rest | yes | yes | yes |
+
+use avian3d::prelude::{Physics, Substeps};
+use bevy::app::{FixedMain, FixedMainScheduleOrder};
+use bevy::ecs::message::signal_message_update_system;
+use bevy::ecs::schedule::ScheduleLabel;
+use bevy::prelude::*;
+use bevy_transform_interpolation::{
+    RotationEasingState, TransformEasingSystems, TranslationEasingState,
+};
+use locus_protocol::{Command, CommandError, Mode};
+
+use crate::edit::{self, Records};
+use crate::{TICK_HZ, input};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    Play,
+    Pause,
+    Step,
+    Stop,
+}
+
+/// Every transition is a row here; `None` refuses.
+fn next(mode: Mode, order: Order) -> Option<Mode> {
+    use {Mode::*, Order::*};
+    match (mode, order) {
+        (Edit, Play) => Some(Playing),
+        // A playtest that is to repeat must not depend on how soon after Play its Pause arrives.
+        (Edit, Pause) => Some(Paused),
+        (Edit, Step) => None,
+        (Edit, Stop) => Some(Edit),
+        (Playing, Play) => Some(Playing),
+        (Playing, Pause) => Some(Paused),
+        (Playing, Step) => None,
+        (Playing, Stop) => Some(Edit),
+        (Paused, Play) => Some(Playing),
+        (Paused, Pause) => Some(Paused),
+        (Paused, Step) => Some(Paused),
+        (Paused, Stop) => Some(Edit),
+    }
+}
+
+/// Which commands only make sense while editing: history and files belong to the scene, not to a running game.
+pub fn edit_only(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Undo {} | Command::Redo {} | Command::NewScene {} | Command::Open { .. }
+    )
+}
+
+/// A game that has been started and not stopped.
+pub struct Run {
+    tick: u64,
+    /// The scene that Stop brings back.
+    before: Records,
+}
+
+#[derive(Resource, Default)]
+pub enum Game {
+    #[default]
+    Edit,
+    Playing(Run),
+    Paused(Run),
+}
+
+impl Game {
+    pub fn mode(&self) -> Mode {
+        match self {
+            Self::Edit => Mode::Edit,
+            Self::Playing(_) => Mode::Playing,
+            Self::Paused(_) => Mode::Paused,
+        }
+    }
+
+    fn run(&self) -> Option<&Run> {
+        match self {
+            Self::Edit => None,
+            Self::Playing(run) | Self::Paused(run) => Some(run),
+        }
+    }
+
+    pub fn tick(&self) -> u64 {
+        self.run().map_or(0, |run| run.tick)
+    }
+
+    /// The scene as it was before Play, if the game runs.
+    pub fn before(&self) -> Option<&Records> {
+        self.run().map(|run| &run.before)
+    }
+}
+
+/// Runs first in every tick: counts it and gives it its input.
+#[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
+struct TickStart;
+
+pub fn plugin(app: &mut App) {
+    app.init_resource::<Game>()
+        .insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
+        .init_schedule(TickStart)
+        .add_systems(TickStart, (count, input::deliver).chain())
+        // A command that stops the clock does so when this frame's time has already been measured.
+        .configure_sets(
+            RunFixedMainLoop,
+            RunFixedMainLoopSystems::FixedMainLoop.run_if(playing),
+        )
+        // With no tick drawn between, there is nothing to ease; and a held world shows exactly its last tick.
+        .configure_sets(
+            RunFixedMainLoop,
+            TransformEasingSystems::Ease.run_if(playing),
+        )
+        // Bevy drops old messages only after a tick, so without ticks they would pile up.
+        .add_systems(First, signal_message_update_system.run_if(not(playing)));
+    (app.world_mut().resource_mut::<FixedMainScheduleOrder>()).insert_before(FixedFirst, TickStart);
+    app.world_mut().resource_mut::<Time<Virtual>>().pause();
+}
+
+fn playing(game: Res<Game>) -> bool {
+    game.mode() == Mode::Playing
+}
+
+fn count(mut game: ResMut<Game>) {
+    if let Game::Playing(run) | Game::Paused(run) = &mut *game {
+        run.tick += 1;
+    }
+}
+
+/// Moves the engine to the mode the order leads to, or refuses. For Step this only asks; `tick` runs the ticks.
+pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
+    let mode = world.resource::<Game>().mode();
+    let next = next(mode, order).ok_or(CommandError::WrongMode(mode))?;
+    if next == mode {
+        return Ok(());
+    }
+    let run = match std::mem::take(&mut *world.resource_mut::<Game>()) {
+        Game::Playing(run) | Game::Paused(run) => run,
+        Game::Edit => begin(world),
+    };
+    let game = match next {
+        Mode::Playing => Game::Playing(run),
+        Mode::Paused => {
+            finish_easing(world);
+            Game::Paused(run)
+        }
+        Mode::Edit => {
+            input::let_go(world);
+            edit::replace_all(world, &run.before);
+            Game::Edit
+        }
+    };
+    let mut clock = world.resource_mut::<Time<Virtual>>();
+    match next {
+        Mode::Playing => clock.unpause(),
+        Mode::Edit | Mode::Paused => clock.pause(),
+    }
+    world.insert_resource(game);
+    Ok(())
+}
+
+/// Every run starts from the same state: entities made anew from the scene, clocks at zero, nothing pressed.
+fn begin(world: &mut World) -> Run {
+    let before = edit::read_all(world);
+    edit::replace_all(world, &before);
+    world.insert_resource(Time::<Fixed>::from_hz(TICK_HZ));
+    world.insert_resource(Time::<Physics>::default());
+    world.insert_resource(Time::new_with(Substeps));
+    input::forget(world);
+    Run { tick: 0, before }
+}
+
+/// Runs one tick now, whatever the time. The world is left showing its end.
+pub fn tick(world: &mut World) {
+    let mut fixed = world.resource_mut::<Time<Fixed>>();
+    let timestep = fixed.timestep();
+    fixed.advance_by(timestep);
+    let time = fixed.as_generic();
+    world.insert_resource(time);
+    input::swap(world);
+    world.run_schedule(FixedMain);
+    input::swap(world);
+    let time = world.resource::<Time<Virtual>>().as_generic();
+    world.insert_resource(time);
+}
+
+/// Puts moving entities where the last tick left them, not between two ticks.
+pub fn finish_easing(world: &mut World) {
+    let mut moving = world.query::<(
+        &mut Transform,
+        &mut TranslationEasingState,
+        &mut RotationEasingState,
+    )>();
+    for (mut transform, mut translation, mut rotation) in moving.iter_mut(world) {
+        transform.translation = translation.end.unwrap_or(transform.translation);
+        transform.rotation = rotation.end.unwrap_or(transform.rotation);
+        *translation = default();
+        *rotation = default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Order::*, *};
+    use Mode::*;
+
+    #[test]
+    fn every_mode_and_event() {
+        let rows = [
+            (Edit, Play, Some(Playing)),
+            (Edit, Pause, Some(Paused)),
+            (Edit, Step, None),
+            (Edit, Stop, Some(Edit)),
+            (Playing, Play, Some(Playing)),
+            (Playing, Pause, Some(Paused)),
+            (Playing, Step, None),
+            (Playing, Stop, Some(Edit)),
+            (Paused, Play, Some(Playing)),
+            (Paused, Pause, Some(Paused)),
+            (Paused, Step, Some(Paused)),
+            (Paused, Stop, Some(Edit)),
+        ];
+        for (mode, order, expected) in rows {
+            assert_eq!(next(mode, order), expected, "{mode:?} on {order:?}");
+        }
+    }
+}

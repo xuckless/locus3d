@@ -1,0 +1,151 @@
+//! Pictures for the Screenshot command, taken by a camera made for the one picture, so no camera of the scene moves and
+//! the editor's gizmo is not in it.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use bevy::camera::RenderTarget;
+use bevy::image::{Image, ImageFormat};
+use bevy::prelude::*;
+use bevy::render::render_resource::{PipelineCache, TextureFormat, TextureUsages};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+use bevy::render::{Render, RenderApp, RenderSystems};
+use locus_protocol::{CommandError, Reply, Viewpoint};
+
+use crate::cameras::Shutter;
+use crate::execute::Answer;
+use crate::look::Sight;
+
+/// How many shaders the renderer still waits for. The renderer runs in a world of its own and tells it through this.
+#[derive(Resource, Clone, Default)]
+struct ShadersMissing(Arc<AtomicUsize>);
+
+/// The picture, back from the GPU.
+#[derive(Resource)]
+struct Developed(Image);
+
+pub struct Picture {
+    path: PathBuf,
+    camera: Entity,
+    step: Step,
+}
+
+enum Step {
+    /// Draws and throws away, until meshes, shadows and shaders are all there.
+    Warming {
+        frames: u32,
+    },
+    Waiting,
+}
+
+pub fn plugin(app: &mut App) {
+    let missing = ShadersMissing::default();
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render
+            .insert_resource(missing.clone())
+            .add_systems(Render, count_missing.in_set(RenderSystems::Cleanup));
+        app.insert_resource(missing);
+    }
+}
+
+fn count_missing(missing: Res<ShadersMissing>, shaders: Res<PipelineCache>) {
+    missing
+        .0
+        .store(shaders.waiting_pipelines().count(), Ordering::Relaxed);
+}
+
+/// A picture for a camera to draw into and to copy from.
+pub fn canvas(size: UVec2) -> Image {
+    let mut image = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
+    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    // Every frame overwrites all of it.
+    image.data = None;
+    image.copy_on_resize = false;
+    image
+}
+
+impl Picture {
+    pub fn start(
+        world: &mut World,
+        path: PathBuf,
+        from: Option<Viewpoint>,
+    ) -> Result<Self, CommandError> {
+        let sight = Sight::new(world, from)?;
+        if !world.contains_resource::<ShadersMissing>() {
+            return Err(CommandError::NoView(
+                "the engine runs without a GPU; `look` tells what is in view".into(),
+            ));
+        }
+        let image = world
+            .resource_mut::<Assets<Image>>()
+            .add(canvas(sight.size.as_uvec2()));
+        let camera = world.spawn((
+            Shutter,
+            Camera3d::default(),
+            sight.projection,
+            sight.pose,
+            RenderTarget::Image(image.into()),
+        ));
+        Ok(Self {
+            path,
+            camera: camera.id(),
+            step: Step::Warming { frames: 0 },
+        })
+    }
+
+    /// Called once a frame, until it gives the answer.
+    pub fn go_on(mut self, world: &mut World) -> Result<Answer, Self> {
+        /// The renderer needs a few frames for new things, and may run a frame behind.
+        const LEAST: u32 = 4;
+        /// A shader that does not compile would be waited for without end.
+        const MOST: u32 = 1200;
+        match &mut self.step {
+            Step::Warming { frames } => {
+                let missing = world.resource::<ShadersMissing>().0.load(Ordering::Relaxed);
+                if *frames < LEAST || (missing > 0 && *frames < MOST) {
+                    *frames += 1;
+                    return Err(self);
+                }
+                if missing > 0 {
+                    warn!(
+                        "{missing} shaders are still not compiled; the picture may lack something"
+                    );
+                }
+                let target = world
+                    .get::<RenderTarget>(self.camera)
+                    .expect("made with one")
+                    .clone();
+                (world.spawn(Screenshot(target))).observe(
+                    |captured: On<ScreenshotCaptured>, mut commands: Commands| {
+                        commands.insert_resource(Developed(captured.image.clone()));
+                    },
+                );
+                self.step = Step::Waiting;
+                Err(self)
+            }
+            Step::Waiting => {
+                let Some(Developed(image)) = world.remove_resource() else {
+                    return Err(self);
+                };
+                world.despawn(self.camera);
+                Ok(self.write(image))
+            }
+        }
+    }
+
+    fn write(&self, image: Image) -> Answer {
+        let failed =
+            |error: String| CommandError::File(format!("{}: {error}", self.path.display()));
+        let format = ImageFormat::Png
+            .as_image_crate_format()
+            .expect("PNG support is compiled in");
+        let image = image
+            .try_into_dynamic()
+            .map_err(|error| failed(error.to_string()))?;
+        // Without the alpha channel, which holds leftovers of the drawing.
+        (image.to_rgb8().save_with_format(&self.path, format))
+            .map_err(|error| failed(error.to_string()))?;
+        Ok(Reply::Done)
+    }
+}

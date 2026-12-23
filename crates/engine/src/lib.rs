@@ -1,41 +1,186 @@
-//! The engine: Bevy's plugins, set up the way every locus3d process runs them.
+//! The engine: Bevy and Avian set up the way every locus3d process runs them, and the commands that drive it.
 
+pub mod author;
+mod cameras;
+pub mod edit;
+pub mod execute;
+mod gizmo;
+mod ids;
+mod input;
+mod look;
+mod mode;
+mod picture;
+mod pointer;
+pub mod scene;
+mod schema;
+pub mod server;
+pub mod shape;
+pub mod view;
+
+use std::time::{Duration, Instant};
+
+use avian3d::prelude::{PhysicsInterpolationPlugin, PhysicsPlugins, RigidBody};
+use bevy::app::PluginsState;
+use bevy::camera::RenderTarget;
+use bevy::log::LogPlugin;
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
+use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
 use bevy::render::settings::{Backends, RenderCreation, WgpuSettings};
+use bevy::window::{ExitCondition, WindowResolution};
+use bevy::winit::WinitPlugin;
+
+use author::{Author, Authored};
+use execute::Inbox;
+use shape::{Lens, Model, Shape, Solid, Surface};
 
 /// Simulation ticks per second; rendering runs at its own rate.
 pub const TICK_HZ: f64 = 60.0;
+/// Frames a second without a window, whose screen would set the pace.
+const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
+/// Of the picture without a window.
+const HEADLESS_SIZE: (u32, u32) = (1280, 720);
 
-/// When a frame may be drawn without a shader that is still compiling.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Shaders {
-    /// Draw without it: no hitch, objects appear when ready. For play.
-    Background,
-    /// Wait for it: every frame is complete. For screenshots.
-    BeforeDrawing,
+/// Where the engine is seen.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    /// In a window of its own.
+    Window,
+    /// In the editor, which gets the frames as shared GPU memory (`view`).
+    Editor,
+    /// Nowhere, but pictures can be taken. Needs a Vulkan driver, if only a software one, and no display server.
+    Headless,
+    /// Nowhere and without a GPU: everything but pictures.
+    NoGpu,
 }
 
 pub struct EnginePlugin {
-    pub shaders: Shaders,
+    pub screen: Screen,
 }
 
 impl Plugin for EnginePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(
-            DefaultPlugins.set(RenderPlugin {
+        let gpu = self.screen != Screen::NoGpu;
+        let plugins = DefaultPlugins
+            .set(RenderPlugin {
                 render_creation: RenderCreation::Automatic(
                     WgpuSettings {
                         // Vulkan only: one backend to prove everywhere (AGENTS.md, Decisions).
-                        backends: Some(Backends::VULKAN),
+                        backends: gpu.then_some(Backends::VULKAN),
                         ..default()
                     }
                     .into(),
                 ),
-                synchronous_pipeline_compilation: self.shaders == Shaders::BeforeDrawing,
+                // Without an audience a hitch disturbs nobody, and every picture is to be complete.
+                synchronous_pipeline_compilation: self.screen == Screen::Headless,
                 ..default()
-            }),
-        )
-        .insert_resource(Time::<Fixed>::from_hz(TICK_HZ));
+            })
+            // The project is the directory the engine is started in, wherever the engine itself is.
+            .set(AssetPlugin {
+                file_path: std::env::current_dir()
+                    .unwrap_or_default()
+                    .join("assets")
+                    .to_string_lossy()
+                    .into_owned(),
+                ..default()
+            })
+            .set(LogPlugin {
+                custom_layer: server::log_layer,
+                ..default()
+            });
+        let plugins = match self.screen {
+            Screen::Window => plugins,
+            // A window in name only: it holds the size and the pointer, so the game finds them where it always does.
+            Screen::Editor | Screen::Headless | Screen::NoGpu => plugins
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        resolution: WindowResolution::new(HEADLESS_SIZE.0, HEADLESS_SIZE.1),
+                        ..default()
+                    }),
+                    exit_condition: ExitCondition::DontExit,
+                    ..default()
+                })
+                .disable::<WinitPlugin>()
+                // It shows each frame one frame later.
+                .disable::<PipelinedRenderingPlugin>(),
+        };
+        if self.screen == Screen::Editor {
+            app.insert_resource(view::vulkan_settings());
+        }
+        app.insert_resource(self.screen)
+            .add_plugins(plugins)
+            .add_plugins(
+                PhysicsPlugins::default().set(PhysicsInterpolationPlugin::interpolate_all()),
+            );
+        if self.screen != Screen::Window {
+            app.set_runner(run_paced);
+        }
+        let target = match self.screen {
+            Screen::Window => RenderTarget::default(),
+            Screen::Editor | Screen::Headless | Screen::NoGpu => {
+                let image = picture::canvas(HEADLESS_SIZE.into());
+                RenderTarget::Image(
+                    app.world_mut()
+                        .resource_mut::<Assets<Image>>()
+                        .add(image)
+                        .into(),
+                )
+            }
+        };
+        app.insert_resource(cameras::Canvas(target))
+            .init_resource::<ids::Ids>()
+            .init_resource::<edit::History>()
+            .init_resource::<look::Selection>()
+            .init_resource::<scene::SceneFile>()
+            .init_resource::<execute::Using>()
+            .add_plugins((
+                mode::plugin,
+                input::plugin,
+                shape::plugin,
+                cameras::plugin,
+                picture::plugin,
+                gizmo::plugin,
+                pointer::plugin,
+                execute::plugin,
+                server::plugin,
+            ));
+        app.author::<Name>()
+            .author_checked::<Transform>(shape::check_transform)
+            .author::<Visibility>()
+            .author::<Camera3d>()
+            .author_checked::<Lens>(shape::check_lens)
+            .author::<DirectionalLight>()
+            .author::<PointLight>()
+            .author::<SpotLight>()
+            .author::<RigidBody>()
+            .author_checked::<Solid>(shape::check_solid)
+            .author_checked::<Shape>(shape::check_shape)
+            .author::<Surface>()
+            .author::<Model>();
+        app.register_required_components::<Camera3d, Lens>();
+    }
+
+    fn cleanup(&self, app: &mut App) {
+        // When every plugin, also the game's, has registered its types.
+        Authored::learn_what_comes_along(app.world_mut());
+    }
+}
+
+/// Runs the app at a steady pace, and at once when a command comes in: an agent that sends one after the other is not
+/// held to one a frame.
+fn run_paced(mut app: App) -> AppExit {
+    while app.plugins_state() == PluginsState::Adding {
+        bevy::tasks::tick_global_task_pools_on_main_thread();
+    }
+    app.finish();
+    app.cleanup();
+    let inbox = app.world().resource::<Inbox>().clone();
+    loop {
+        let start = Instant::now();
+        app.update();
+        if let Some(exit) = app.should_exit() {
+            return exit;
+        }
+        inbox.wait(start + FRAME);
     }
 }

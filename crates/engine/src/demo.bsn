@@ -1,0 +1,29 @@
+bevy_ecs::hierarchy::Children [
+    #Ground
+    locus::Shape::Plane { size: glam::Vec2 { x: 10.0, y: 10.0 } }
+    locus::Surface { base_color: bevy_color::color::Color::Srgba(bevy_color::srgba::Srgba { red: 0.3, green: 0.35, blue: 0.4, alpha: 1.0 }) }
+    avian3d::dynamics::rigid_body::RigidBody::Static
+    locus::Solid::AsSeen
+    --
+    #Box
+    bevy_transform::components::transform::Transform { translation: glam::Vec3 { x: 0.0, y: 0.5, z: 0.0 } }
+    locus::Shape::Cuboid { size: glam::Vec3 { x: 1.0, y: 1.0, z: 1.0 } }
+    locus::Surface { base_color: bevy_color::color::Color::Srgba(bevy_color::srgba::Srgba { red: 1.0, green: 0.3, blue: 0.1, alpha: 1.0 }) }
+    avian3d::dynamics::rigid_body::RigidBody::Dynamic
+    locus::Solid::AsSeen
+    --
+    #Ball
+    bevy_transform::components::transform::Transform { translation: glam::Vec3 { x: 0.3, y: 2.5, z: 0.1 } }
+    locus::Shape::Sphere { radius: 0.4 }
+    locus::Surface { base_color: bevy_color::color::Color::Srgba(bevy_color::srgba::Srgba { red: 0.2, green: 0.5, blue: 0.9, alpha: 1.0 }), roughness: 0.2 }
+    avian3d::dynamics::rigid_body::RigidBody::Dynamic
+    locus::Solid::AsSeen
+    --
+    #Sun
+    bevy_transform::components::transform::Transform { translation: glam::Vec3 { x: 4.0, y: 8.0, z: 3.0 }, rotation: glam::Quat { x: -0.4777, y: 0.3896, z: 0.2484, w: 0.7469 } }
+    bevy_light::directional_light::DirectionalLight { shadow_maps_enabled: true }
+    --
+    #Camera
+    bevy_transform::components::transform::Transform { translation: glam::Vec3 { x: -3.5, y: 3.2, z: 6.5 }, rotation: glam::Quat { x: -0.12789433, y: -0.24233190, z: -0.03224441, w: 0.96118603 } }
+    bevy_camera::components::Camera3d
+]

@@ -1,0 +1,201 @@
+//! The handles for moving, turning and scaling the selected entities: Bevy's own transform gizmo, held by a grip of ours.
+//! Bevy's moves one entity without a parent; the grip is that entity, and its motion goes to all selected ones.
+
+use bevy::gizmos::transform_gizmo::{
+    TransformGizmoFocus, TransformGizmoMode, TransformGizmoPlugin, TransformGizmoSettings,
+    TransformGizmoState, TransformGizmoSystems,
+};
+use bevy::prelude::*;
+use locus_protocol::{Id, Tool};
+
+use crate::cameras;
+use crate::edit::{self, History, Records};
+use crate::execute::Using;
+use crate::ids::{Ids, owner};
+use crate::look::Selection;
+
+#[derive(Component)]
+struct Grip;
+
+/// An entity under the grip, as it was when the drag began.
+struct Held {
+    id: Id,
+    local: Transform,
+    parent: GlobalTransform,
+}
+
+/// One drag is one edit, noted when it ends.
+#[derive(Resource, Default)]
+enum Drag {
+    #[default]
+    Idle,
+    Moving {
+        grip: Transform,
+        held: Vec<Held>,
+        before: Records,
+    },
+    /// A command ended it. What the hand still does until it lets go moves nothing.
+    Cut,
+}
+
+pub fn plugin(app: &mut App) {
+    app.add_plugins(TransformGizmoPlugin)
+        .init_resource::<Drag>()
+        .add_systems(Startup, |mut commands: Commands| {
+            commands.spawn((Grip, Transform::default()));
+        })
+        .add_systems(
+            PostUpdate,
+            follow
+                .before(TransformGizmoSystems)
+                .before(TransformSystems::Propagate),
+        );
+}
+
+/// Whether a press now would take a handle.
+pub fn is_under_pointer(world: &World) -> bool {
+    world
+        .resource::<TransformGizmoState>()
+        .hovered_axis
+        .is_some()
+}
+
+fn follow(world: &mut World) {
+    let active = world.resource::<TransformGizmoState>().active;
+    let Ok(grip) = world.query_filtered::<Entity, With<Grip>>().single(world) else {
+        return;
+    };
+    match (std::mem::take(&mut *world.resource_mut::<Drag>()), active) {
+        (Drag::Idle | Drag::Cut, false) => place(world, grip),
+        (Drag::Idle, true) => {
+            let drag = begin(world, grip);
+            world.insert_resource(drag);
+        }
+        (Drag::Cut, true) => world.insert_resource(Drag::Cut),
+        (moving @ Drag::Moving { .. }, active) => {
+            carry(world, grip, &moving);
+            match active {
+                true => world.insert_resource(moving),
+                false => note(world, moving),
+            }
+        }
+    }
+}
+
+/// Ends a drag for a command that changes the scene, so that the drag is in the history before it.
+pub fn let_go(world: &mut World) {
+    let moving = std::mem::take(&mut *world.resource_mut::<Drag>());
+    if matches!(moving, Drag::Idle) {
+        return;
+    }
+    note(world, moving);
+    world.insert_resource(Drag::Cut);
+}
+
+fn note(world: &mut World, drag: Drag) {
+    if let Drag::Moving { before, .. } = drag {
+        let after = before
+            .keys()
+            .map(|id| (*id, edit::read(world, *id)))
+            .collect();
+        edit::record(world, before, after, None);
+    }
+}
+
+/// The selected entities that no other selected one carries along.
+fn outermost(world: &World) -> Vec<Id> {
+    let chosen = &world.resource::<Selection>().0;
+    let ids = world.resource::<Ids>();
+    let carried = |id: &Id| {
+        let mut above = ids.get(*id).and_then(|entity| world.get::<ChildOf>(entity));
+        while let Some(parent) = above.map(ChildOf::parent) {
+            if owner(world, parent).is_some_and(|id| chosen.contains(&id)) {
+                return true;
+            }
+            above = world.get::<ChildOf>(parent);
+        }
+        false
+    };
+    chosen.iter().filter(|id| !carried(id)).copied().collect()
+}
+
+/// Puts the grip on what is selected, or away.
+fn place(world: &mut World, grip: Entity) {
+    let mode = match world.resource::<Using>().0 {
+        Tool::Select => None,
+        Tool::Move => Some(TransformGizmoMode::Translate),
+        Tool::Rotate => Some(TransformGizmoMode::Rotate),
+        Tool::Scale => Some(TransformGizmoMode::Scale),
+    };
+    let in_view = cameras::eye_in_use(world).is_some();
+    let ids = world.resource::<Ids>();
+    let places: Vec<Transform> = (outermost(world).into_iter())
+        .filter_map(|id| world.get::<GlobalTransform>(ids.get(id)?))
+        .map(GlobalTransform::compute_transform)
+        .collect();
+    let (Some(mode), Some(first), true) = (mode, places.first(), in_view) else {
+        world.entity_mut(grip).remove::<TransformGizmoFocus>();
+        return;
+    };
+    let middle = places.iter().map(|place| place.translation).sum::<Vec3>() / places.len() as f32;
+    let place = Transform::from_translation(middle).with_rotation(first.rotation);
+    world.resource_mut::<TransformGizmoSettings>().mode = mode;
+    world.entity_mut(grip).insert((place, TransformGizmoFocus));
+}
+
+fn begin(world: &mut World, grip: Entity) -> Drag {
+    let ids = world.resource::<Ids>();
+    let hold = |id: Id| {
+        let entity = world.entity(ids.get(id)?);
+        let parent = entity
+            .get::<ChildOf>()
+            .and_then(|child| world.get::<GlobalTransform>(child.parent()));
+        Some(Held {
+            id,
+            local: *entity.get()?,
+            parent: parent.copied().unwrap_or_default(),
+        })
+    };
+    let held: Vec<Held> = outermost(world).into_iter().filter_map(hold).collect();
+    Drag::Moving {
+        // The gizmo moves it only from the next frame on.
+        grip: world.get::<Transform>(grip).copied().unwrap_or_default(),
+        before: held
+            .iter()
+            .map(|held| (held.id, edit::read(world, held.id)))
+            .collect(),
+        held,
+    }
+}
+
+/// Moves the held entities as far as the grip has moved since the drag began.
+fn carry(world: &mut World, grip: Entity, drag: &Drag) {
+    let Drag::Moving {
+        grip: start, held, ..
+    } = drag
+    else {
+        return;
+    };
+    let now = *world.get::<Transform>(grip).expect("the grip has a place");
+    let turn = now.rotation * start.rotation.inverse();
+    for Held { id, local, parent } in held {
+        let old = parent.mul_transform(*local);
+        let place = now.translation + turn * (old.translation() - start.translation);
+        let (_, parent_rotation, _) = parent.to_scale_rotation_translation();
+        let turn = parent_rotation.inverse() * turn * parent_rotation;
+        let new = Transform {
+            translation: parent.affine().inverse().transform_point3(place),
+            rotation: (turn * local.rotation).normalize(),
+            scale: local.scale * now.scale / start.scale,
+        };
+        let entity = world.resource::<Ids>().get(*id);
+        let transform = entity.and_then(|entity| world.get_mut::<Transform>(entity));
+        if let Some(mut transform) = transform
+            && now != *start
+            && *transform != new
+        {
+            *transform = new;
+            world.resource_mut::<History>().revision += 1;
+        }
+    }
+}

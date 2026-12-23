@@ -339,7 +339,8 @@ impl ScenePanel {
                 panel.select(ids, cx);
                 panel.tree.update(cx, |tree, cx| tree.focus(window, cx));
                 if event.click_count() == 2 {
-                    panel.rename(window, cx);
+                    let focus = Command::Focus { ids: vec![id] };
+                    panel.model.update(cx, |model, cx| model.tell(focus, cx));
                 }
             }))
             .on_mouse_down(
@@ -368,7 +369,7 @@ impl ScenePanel {
                 cx.stop_propagation();
                 panel.put(dragged, Some(id), cx);
             }));
-        let acts = [Act::Rename, Act::Duplicate, Act::Delete];
+        let acts = [Act::Focus, Act::Rename, Act::Duplicate, Act::Delete];
         let menu = [
             MenuItem::submenu("Add Child", self.presets(Some(id), cx)),
             MenuItem::separator(),

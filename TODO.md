@@ -8,22 +8,22 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Cargo workspace; Vulkan-only Bevy window with a saved screenshot
 - [x] Editor spike: a Bevy process shown in a docked Parallax panel, with resize, mouse input, a translucent toolbar on top, engine killed and restarted; input lag measured. Go, on NVIDIA and Wayland (`spikes/viewport/README.md`)
 - [x] Script spike: one WIT interface, a TypeScript script on Lumen and a Rust component on Wasmtime, both hot reloaded; Lumen measured against JavaScriptCore and QuickJS. The design holds; Lumen was fastest at nothing, so the JavaScript engine is open again (`spikes/scripting/README.md`)
-- [ ] Choose the JavaScript engine (owner), after V8 is measured in the same bench
+- [x] JavaScript engine: V8, the owner's choice after the bench; QuickJS if it fails in the host
 - [x] Ragdoll spike: PD-driven joints following an animated pose in Avian. Go, with two open failures carried to phase 3 (`spikes/ragdoll/README.md`)
 
 **Exit:** every spike has a written result, and `AGENTS.md` is amended where one failed.
 
 ## Phase 1: Playable loop
 
-- [ ] Typed command protocol over Bevy's remote protocol: query, spawn, edit, undo, play, screenshot. One schema for editor, scripts and agents
-- [ ] MCP server over that protocol; headless runs, without a display and, on a software Vulkan driver, without a GPU
-- [ ] `locus` command line: the same commands for agents without MCP, and playtest files that CI can run
+- [x] Typed command protocol over a private socket: query, spawn, edit, undo, play, screenshot. One schema for editor, scripts and agents
+- [x] MCP server over that protocol; headless runs, without a display and, on a software Vulkan driver, without a GPU
+- [x] `locus` command line: the same commands for agents without MCP, and playtest files that CI can run
 - [ ] A new project comes with an `AGENTS.md` that teaches an agent the engine, its commands and its scripts
 - [ ] Editor: open a project, hierarchy, inspector, asset browser, console, viewport with picking and gizmos
 - [ ] Viewport from the spike: four-buffer ring, engine off by itself when the editor goes. Still to add: a heartbeat for a frozen engine, drags that leave the panel, the editor's GPU chosen on two-GPU machines, the engine's memory growth under constant resizing
 - [ ] Parallax PR: take a dmabuf over with a proper queue-family barrier, and the matching release in the engine. Before AMD or Intel is tried
 - [ ] Scenes in BSN: save, load, instance a scene in a scene (Godot's workflow), signals
-- [ ] Fixed tick (60 to 120 Hz) with interpolation; serialisable simulation state
+- [x] Fixed tick (60 Hz) with interpolation; the same playtest gives the same state (seen on one machine)
 - [ ] Both script hosts in the engine; TypeScript templates and typings first, then Rust
 - [ ] Input actions: contexts, rebinding, deadzones, haptics (bevy_enhanced_input)
 

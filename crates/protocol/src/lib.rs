@@ -82,7 +82,8 @@ pub enum Command {
 
     /// Run the game from the scene as it is now, or go on after a pause.
     Play {},
-    /// Hold the simulation. The world stays as it is.
+    /// Hold the simulation. The world stays as it is. From a scene being edited, start the game held before its first tick,
+    /// so that a playtest with `step` always begins the same.
     Pause {},
     /// While paused, run exactly this many fixed ticks.
     Step { ticks: u32 },
@@ -114,6 +115,7 @@ pub enum Command {
     /// Choose the entities the editor shows and its gizmo moves; an empty list chooses none. Not an edit: undo skips it.
     Select { ids: Vec<Id> },
     /// Turn the editor's view to these entities, near enough to fill it. The scene's own cameras stay where they are.
+    /// Fails in a headless engine, which has no such view: `look` and `screenshot` take a viewpoint instead.
     Focus { ids: Vec<Id> },
     /// Choose what dragging the gizmo in the view does.
     UseTool { tool: Tool },

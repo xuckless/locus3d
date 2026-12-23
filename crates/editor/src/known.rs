@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use locus_protocol::{Entity, Id, Status, Type};
+use locus_protocol::{Entity, Id, Mode, Status, Type};
 
 /// Kept only while an engine runs: a new one starts from nothing.
 #[derive(Clone, Debug, Default)]
@@ -35,6 +35,10 @@ pub const ICONS: [(&str, &str); 6] = [
 impl Known {
     pub fn selected(&self) -> &[Id] {
         self.status.as_ref().map_or(&[], |status| &status.selected)
+    }
+
+    pub fn mode(&self) -> Option<Mode> {
+        Some(self.status.as_ref()?.mode)
     }
 
     pub fn unsaved(&self) -> bool {
@@ -91,7 +95,7 @@ pub fn label(entity: &Entity) -> String {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use locus_protocol::{Components, Mode, Tool};
+    use locus_protocol::{Components, Tool};
 
     /// A scene of (id, parent) with these selected.
     pub fn known(entities: &[(u64, Option<u64>)], selected: &[u64]) -> Known {

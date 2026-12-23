@@ -17,7 +17,7 @@ The earlier Odin Three.js replacement is on branch `archive/threejs-odin`, tag `
 - **Agent friendly, by rule:** whatever a person can do in the editor, an agent can do headless with the same commands. Playtests are repeatable (`hold` and `step`), a scene can be read as text (`query`, `look`, `cast`) as well as seen, and an error says what would have worked.
 - **In-game UI** is Bevy UI. Shipped games do not carry Parallax.
 - **Physics:** Avian. Fixed-tick simulation, serialisable state, interpolated rendering.
-- **Scripting:** one WIT interface to the ECS, two hosts, both hot reloadable. TypeScript/JavaScript first, on embedded Lumen, for the game's own trusted scripts. Wasmtime components second: Rust, then any language; sandboxed, so also the path for mods.
+- **Scripting:** one WIT interface to the ECS, two hosts, both hot reloadable. TypeScript/JavaScript first, on embedded V8 (QuickJS if V8 does not work out; measured in `spikes/scripting/`), for the game's own trusted scripts. Wasmtime components second: Rust, then any language; sandboxed, so also the path for mods.
 - **AI generation** sits behind a provider interface. No paid service is ever required.
 - **Networking** comes after 1.0; phase 1 keeps the simulation ready for it.
 
@@ -43,5 +43,5 @@ spikes/    phase 0 experiments, each its own cargo workspace with a README holdi
 
 ## Commands
 
-- `cargo run -p locus-engine`: open the engine window. `-- --screenshot out.png` renders, saves a picture and exits.
+- `cargo run -p locus-engine -- [mode] [scene.bsn]`: run the engine, on the demo scene when none is named. No mode opens a window; `--headless` needs no display server, and with lavapipe (`VK_DRIVER_FILES`) no GPU; `--screenshot out.png` saves one picture and exits; `--view` is for the editor only. Every mode but `--screenshot` takes commands on `$XDG_RUNTIME_DIR/locus3d/<pid>.sock`. The directory it is started in is the project, with its `assets/`.
 - `cargo fmt --all`, `cargo clippy --workspace --all-targets`, `cargo nextest run`
