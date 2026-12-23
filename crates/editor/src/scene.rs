@@ -18,10 +18,11 @@ use serde_json::{Value, json};
 
 use crate::{
     actions::Act,
+    assets::Asset,
     editor::action_item,
     known::{Branch, ICONS, Known, label},
     model::Model,
-    panel::{ROW, dock_panel, empty, small_field},
+    panel::{ROW, carried, dock_panel, empty, small_field},
 };
 
 type Preset = (
@@ -91,24 +92,7 @@ struct Dragged {
 
 impl Render for Dragged {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors;
-        let words = div()
-            .px_2()
-            .py_1()
-            .rounded(px(6.))
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.surface)
-            .text_sm()
-            .text_color(colors.surface_foreground)
-            .whitespace_nowrap()
-            .child(self.label.clone());
-        // It is laid where the row was: this brings it to the pointer.
-        div()
-            .flex()
-            .pl(self.grabbed.x + px(12.))
-            .pt(self.grabbed.y)
-            .child(words)
+        carried(self.label.clone(), self.grabbed, cx)
     }
 }
 
@@ -368,6 +352,13 @@ impl ScenePanel {
             .on_drop(cx.listener(move |panel, dragged: &Dragged, _, cx| {
                 cx.stop_propagation();
                 panel.put(dragged, Some(id), cx);
+            }))
+            .drag_over::<Asset>(move |style, _, _, _| style.bg(colors.selection))
+            .on_drop(cx.listener(move |panel, asset: &Asset, _, cx| {
+                cx.stop_propagation();
+                panel.model.update(cx, |model, cx| {
+                    model.put(&asset.path, asset.kind, Some(id), cx);
+                });
             }));
         let acts = [Act::Focus, Act::Rename, Act::Duplicate, Act::Delete];
         let menu = [
@@ -430,6 +421,11 @@ impl Render for ScenePanel {
                     // Below the last row: to the top of the scene.
                     .on_drop(cx.listener(|panel, dragged: &Dragged, _, cx| {
                         panel.put(dragged, None, cx);
+                    }))
+                    .on_drop(cx.listener(|panel, asset: &Asset, _, cx| {
+                        panel.model.update(cx, |model, cx| {
+                            model.put(&asset.path, asset.kind, None, cx);
+                        });
                     }))
                     .map(|this| match (ready, nothing) {
                         (false, _) => this.child(empty("No engine", cx)),

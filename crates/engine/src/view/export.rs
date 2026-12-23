@@ -16,11 +16,11 @@ use bevy::{
         RenderApp,
         extract_resource::{ExtractResource, ExtractResourcePlugin},
         render_asset::RenderAssets,
-        renderer::{RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue},
+        renderer::{RenderAdapterInfo, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue},
         texture::GpuImage,
     },
 };
-use locus_view::{RING, Socket, ToEditor};
+use locus_view::{GPU, RING, Socket, ToEditor};
 
 use super::{
     dmabuf::{self, Exported},
@@ -70,6 +70,18 @@ impl Plugin for ExportPlugin {
     // Here, as the device exists only once the plugins are ready.
     fn finish(&self, app: &mut App) {
         let render = app.sub_app_mut(RenderApp);
+        let ours = &render.world().resource::<RenderAdapterInfo>().name;
+        // Bevy takes the nearest it has when there is no such GPU.
+        if let Ok(theirs) = std::env::var(GPU)
+            && !theirs.eq_ignore_ascii_case(ours)
+        {
+            fail(
+                &self.socket,
+                format!(
+                    "The editor draws on \"{theirs}\" and the engine on \"{ours}\". They share frames in GPU memory, so both must use one GPU, through Vulkan."
+                ),
+            );
+        }
         let device = render.world().resource::<RenderDevice>().clone();
         let (news_sender, news) = (self.news.lock().unwrap().take()).expect("finished once");
         let (submitted, work) = mpsc::channel();
@@ -117,10 +129,10 @@ fn export(
             &exporter.socket,
         ) {
             Ok(ring) => ring,
-            Err(error) => {
-                error!("cannot share frames with the editor: {error}");
-                std::process::exit(1);
-            }
+            Err(error) => fail(
+                &exporter.socket,
+                format!("It can't share frames with the editor: {error}."),
+            ),
         };
     }
     let ring = &mut exporter.ring;
@@ -157,6 +169,14 @@ fn export(
         index,
         at,
     });
+}
+
+/// Ends the engine, and tells the editor why.
+fn fail(socket: &Socket, why: String) -> ! {
+    error!("{why}");
+    // Fails when the editor is gone too.
+    let _ = socket.send(&ToEditor::Failed { why }, &[]);
+    std::process::exit(1);
 }
 
 fn new_ring(

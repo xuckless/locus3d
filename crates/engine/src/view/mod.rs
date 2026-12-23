@@ -8,9 +8,11 @@ mod ring;
 
 use std::collections::VecDeque;
 use std::io;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use bevy::camera::RenderTarget;
 use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel};
@@ -18,7 +20,7 @@ use bevy::input::touch::TouchPhase;
 use bevy::input::{ButtonState, InputSystems};
 use bevy::prelude::*;
 use bevy::window::{CursorMoved, PrimaryWindow, WindowResized};
-use locus_view::{Input, Socket, ToEditor, ToEngine};
+use locus_view::{Button, Input, Socket, ToEditor, ToEngine};
 
 use crate::cameras::Canvas;
 use crate::picture;
@@ -27,6 +29,13 @@ use ring::SlotEvent;
 
 /// The most pixels a side: what every GPU we run on can hold.
 const WIDEST: u32 = 8192;
+
+/// How often the editor hears that the process lives.
+const BEAT: Duration = Duration::from_millis(500);
+
+/// Frames and ticks begun: a long `Step` runs many ticks in one frame.
+#[derive(Resource, Clone, Default)]
+struct Progress(Arc<AtomicU64>);
 
 /// The end of the connection to the editor that started this process.
 pub struct Editor(Arc<Socket>);
@@ -70,6 +79,18 @@ impl Editor {
                 }
             }
         });
+        let (progress, socket) = (Progress::default(), self.0.clone());
+        let begun = progress.0.clone();
+        thread::spawn(move || {
+            loop {
+                let progress = begun.load(Ordering::Relaxed);
+                // The editor is gone; the reader sees the same and quits.
+                if socket.send(&ToEditor::Beat { progress }, &[]).is_err() {
+                    return;
+                }
+                thread::sleep(BEAT);
+            }
+        });
         let RenderTarget::Image(canvas) = &app.world().resource::<Canvas>().0 else {
             unreachable!("without a window the view is an image");
         };
@@ -81,7 +102,11 @@ impl Editor {
         .insert_resource(FromEditor {
             messages: Mutex::new(inbox),
             waiting: VecDeque::new(),
+            pointer: None,
         })
+        .insert_resource(progress)
+        .add_systems(First, begin)
+        .add_systems(FixedFirst, begin)
         .add_plugins(ExportPlugin {
             socket: self.0.clone(),
             news: Mutex::new(Some((news_sender, news))),
@@ -95,12 +120,22 @@ struct FromEditor {
     messages: Mutex<Receiver<ToEngine>>,
     /// Heard and not yet passed on.
     waiting: VecDeque<ToEngine>,
+    /// Where the pointer was last. The window forgets it outside of the picture, where a drag may go on.
+    pointer: Option<Vec2>,
+}
+
+fn begin(progress: Res<Progress>) {
+    progress.0.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Passes on what the editor sent, as a window would.
 fn listen(world: &mut World) {
     world.resource_scope(|world, mut from: Mut<FromEditor>| {
-        let FromEditor { messages, waiting } = &mut *from;
+        let FromEditor {
+            messages,
+            waiting,
+            pointer,
+        } = &mut *from;
         waiting.extend(messages.get_mut().unwrap().try_iter());
         let mut passed = 0;
         while let Some(message) = waiting.pop_front() {
@@ -116,7 +151,7 @@ fn listen(world: &mut World) {
                 waiting.push_front(ToEngine::Input { seq, input });
                 return;
             }
-            pass(world, &input);
+            pass(world, &input, pointer);
             world.resource_mut::<Viewport>().input_seq = seq;
             passed += 1;
             if is_button {
@@ -126,7 +161,7 @@ fn listen(world: &mut World) {
     });
 }
 
-fn pass(world: &mut World, input: &Input) {
+fn pass(world: &mut World, input: &Input, pointer: &mut Option<Vec2>) {
     let mut windows = world.query_filtered::<(Entity, &mut Window), With<PrimaryWindow>>();
     let (window, mut state) = windows.single_mut(world).expect("the window in name");
     match *input {
@@ -143,11 +178,20 @@ fn pass(world: &mut World, input: &Input) {
                 height: size.y as f32,
             });
         }
-        Input::PointerMove { x, y } => move_to(world, vec2(x, y)),
-        Input::PointerButton { x, y, pressed } => {
-            move_to(world, vec2(x, y));
+        Input::PointerMove { x, y } => move_to(world, vec2(x, y), pointer),
+        Input::PointerButton {
+            button,
+            x,
+            y,
+            pressed,
+        } => {
+            move_to(world, vec2(x, y), pointer);
             world.write_message(MouseButtonInput {
-                button: MouseButton::Left,
+                button: match button {
+                    Button::Left => MouseButton::Left,
+                    Button::Middle => MouseButton::Middle,
+                    Button::Right => MouseButton::Right,
+                },
                 state: if pressed {
                     ButtonState::Pressed
                 } else {
@@ -168,11 +212,11 @@ fn pass(world: &mut World, input: &Input) {
     }
 }
 
-fn move_to(world: &mut World, position: Vec2) {
+fn move_to(world: &mut World, position: Vec2, pointer: &mut Option<Vec2>) {
     let mut windows = world.query_filtered::<(Entity, &mut Window), With<PrimaryWindow>>();
     let (window, mut state) = windows.single_mut(world).expect("the window in name");
-    let delta = state
-        .cursor_position()
+    let delta = pointer
+        .replace(position)
         .map(|from| position - from)
         .filter(|delta| *delta != Vec2::ZERO);
     state.set_cursor_position(Some(position));

@@ -2,16 +2,22 @@
 //! (`locus_protocol`) and the view (`locus_view`: pixels and the pointer).
 
 mod actions;
+mod assets;
 mod console;
 mod editor;
 mod engine;
+mod files;
 mod inspector;
 mod known;
 mod life;
 mod model;
 mod panel;
+mod project;
 mod scene;
 mod schema;
+mod shell;
+mod source;
+mod start;
 mod viewport;
 
 use std::{env, path::PathBuf, process::ExitCode};
@@ -22,20 +28,23 @@ use parallax::{
     widgets::actions::{Confirm, SelectDown, SelectUp},
 };
 
-use crate::{editor::After, model::Model};
+use crate::{
+    editor::After,
+    shell::{Opening, Shell},
+};
 
-const USAGE: &str = "usage: locus-editor [--engine <path>] [<scene file>]";
+const USAGE: &str = "usage: locus-editor [--engine <path>] [<project directory> | <scene file>]";
 
-/// The engine binary and the scene to open, as absolute paths: the engine may run in another directory.
-fn arguments() -> Result<(PathBuf, Option<PathBuf>), String> {
+/// The engine binary and what to open, as absolute paths: the engine runs in the project's directory.
+fn arguments() -> Result<(PathBuf, Opening), String> {
     let absolute = |path| std::path::absolute(path).map_err(|error| error.to_string());
-    let (mut engine, mut scene) = (None, None);
+    let (mut engine, mut open) = (None, None);
     let mut words = env::args_os().skip(1);
     while let Some(word) = words.next() {
         if word == "--engine" {
             engine = Some(absolute(words.next().ok_or(USAGE)?)?);
-        } else if scene.is_none() && !word.to_string_lossy().starts_with('-') {
-            scene = Some(absolute(word)?);
+        } else if open.is_none() && !word.to_string_lossy().starts_with('-') {
+            open = Some(absolute(word)?);
         } else {
             return Err(USAGE.into());
         }
@@ -45,13 +54,25 @@ fn arguments() -> Result<(PathBuf, Option<PathBuf>), String> {
         None => (env::current_exe().map_err(|error| error.to_string())?)
             .with_file_name(format!("locus-engine{}", env::consts::EXE_SUFFIX)),
     };
-    Ok((engine, scene))
+    let opening = match open {
+        None => Opening::Nothing,
+        Some(project) if project.is_dir() => Opening::Project {
+            project,
+            scene: None,
+        },
+        Some(scene) if scene.is_file() => Opening::Project {
+            project: project::of_scene(&scene).into(),
+            scene: Some(scene),
+        },
+        Some(missing) => return Err(format!("{} is not there", missing.display())),
+    };
+    Ok((engine, opening))
 }
 
 fn main() -> ExitCode {
     let filter = env_logger::Env::default().default_filter_or("warn,locus_editor=info");
     env_logger::Builder::from_env(filter).init();
-    let (engine, scene) = match arguments() {
+    let (engine, opening) = match arguments() {
         Ok(arguments) => arguments,
         Err(why) => {
             eprintln!("{why}");
@@ -71,12 +92,12 @@ fn main() -> ExitCode {
         ]);
         actions::bind_keys(cx);
         cx.set_quit_mode(QuitMode::Explicit);
-        let model = cx.new(|cx| Model::new(engine, scene, cx));
-        editor::open(model.clone(), None, cx);
-        // Parallax's own close button closes the window without asking (PARALLAX.md). The model is still here, so the
+        let shell = cx.new(|_| Shell::new(engine));
+        editor::open(shell.clone(), opening, cx);
+        // Parallax's own close button closes the window without asking (PARALLAX.md). The shell is still here, so the
         // window comes back with the question.
-        cx.on_window_closed(move |cx, _| match model.read(cx).known.unsaved() {
-            true => editor::open(model.clone(), Some(After::Quit), cx),
+        cx.on_window_closed(move |cx, _| match shell.read(cx).unsaved(cx) {
+            true => editor::open(shell.clone(), Opening::Asking(After::Quit), cx),
             false => cx.quit(),
         })
         .detach();

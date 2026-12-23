@@ -1,0 +1,545 @@
+//! The asset browser: the project's files in folders, with a search, to open, drag into the scene, rename and throw away.
+
+use std::{
+    collections::HashMap,
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+
+use image::{Frame, ImageReader, RgbaImage, imageops};
+use parallax::{
+    gpui::{Point, RenderImage, img},
+    icons::icon,
+    prelude::*,
+    widgets::{
+        ContextMenu, ControlSize, MenuItem, ScrollView,
+        actions::Cancel,
+        text_field::{TextField, TextFieldEvent, TextFieldPart},
+    },
+};
+
+use crate::{
+    actions::{Act, Do},
+    files::{self, File, Kind, Listing},
+    model::{Model, Refused},
+    panel::{BOX, carried, dock_panel, empty, small_field},
+    project,
+    source::Spot,
+};
+
+/// How long after one look at the disk comes the next. The engine looks for changed scripts in the same way.
+const LOOK: Duration = Duration::from_secs(1);
+/// The most pixels a thumbnail has on a side, for screens of twice the density.
+const THUMBNAIL: u32 = 112;
+const TILE: Pixels = px(92.);
+
+/// A file on its way into the scene, and what the pointer carries.
+#[derive(Clone)]
+pub struct Asset {
+    /// From the project's directory.
+    pub path: PathBuf,
+    pub kind: Kind,
+    label: SharedString,
+    grabbed: Point<Pixels>,
+}
+
+impl Render for Asset {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        carried(self.label.clone(), self.grabbed, cx)
+    }
+}
+
+/// The person wants this scene opened. The editor asks about unsaved changes first.
+pub struct OpenScene(pub PathBuf);
+
+impl EventEmitter<OpenScene> for Assets {}
+
+struct Renaming {
+    path: PathBuf,
+    field: Entity<TextField>,
+    _done: Subscription,
+}
+
+/// A picture of an image file as it was at a time; none when it can't be read.
+type Thumbnail = (Option<SystemTime>, Option<Arc<RenderImage>>);
+
+pub struct Assets {
+    model: Entity<Model>,
+    listing: Listing,
+    /// The folder that is shown, from the project's directory.
+    folder: PathBuf,
+    search: Entity<TextField>,
+    selected: Option<PathBuf>,
+    renaming: Option<Renaming>,
+    thumbnails: HashMap<PathBuf, Thumbnail>,
+    /// Whether thumbnails are being made, one after the other.
+    drawing: bool,
+    focus: FocusHandle,
+}
+
+dock_panel!(Assets, "assets", "Assets");
+
+impl Assets {
+    pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| {
+            TextField::new("search-assets", cx)
+                .label("Search files")
+                .placeholder("Search")
+                .part(TextFieldPart::Field, |style| {
+                    style.h(BOX).min_h(BOX).px_1p5().py_0()
+                })
+        });
+        cx.subscribe(&search, |assets, _, event, cx| {
+            if matches!(event, TextFieldEvent::Change) {
+                // What is not seen must not be renamed or thrown away by a key.
+                assets.selected = None;
+                cx.notify();
+            }
+        })
+        .detach();
+        let project = model.read(cx).project.clone();
+        cx.spawn(async move |assets, cx| {
+            loop {
+                let project = project.clone();
+                let scan = cx
+                    .background_executor()
+                    .spawn(async move { files::scan(&project) });
+                let listing = scan.await;
+                if (assets.update(cx, |assets, cx| assets.saw(listing, cx))).is_err() {
+                    return;
+                }
+                cx.background_executor().timer(LOOK).await;
+            }
+        })
+        .detach();
+        Self {
+            model,
+            listing: Listing::default(),
+            folder: PathBuf::new(),
+            search,
+            selected: None,
+            renaming: None,
+            thumbnails: HashMap::new(),
+            drawing: false,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    /// What the disk holds now.
+    fn saw(&mut self, listing: Listing, cx: &mut Context<Self>) {
+        if self.listing == listing {
+            return;
+        }
+        self.listing = listing;
+        let is_there = |path: &Path| self.listing.files.iter().any(|file| file.path == path);
+        while !self.folder.as_os_str().is_empty() && !is_there(&self.folder) {
+            self.folder.pop();
+        }
+        self.selected = self.selected.take().filter(|path| is_there(path));
+        let gone: Vec<PathBuf> = (self.thumbnails.keys().filter(|path| !is_there(path)))
+            .cloned()
+            .collect();
+        for path in gone {
+            self.discard(&path, cx);
+        }
+        cx.notify();
+    }
+
+    /// Lets go of a thumbnail, also in the GPU's memory.
+    fn discard(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Some((_, Some(image))) = self.thumbnails.remove(path) {
+            cx.drop_image(image, None);
+        }
+    }
+
+    /// Makes the first thumbnail that is missing or old among what is shown, and then the next.
+    fn draw(&mut self, cx: &mut Context<Self>) {
+        if self.drawing {
+            return;
+        }
+        let words = self.search.read(cx).text().to_string();
+        let missing = |file: &&&File| {
+            file.kind == Kind::Image
+                && (self.thumbnails.get(&file.path)).is_none_or(|(of, _)| *of != file.changed)
+        };
+        let shown = self.listing.shown(&self.folder, &words);
+        let Some(file) = shown.iter().find(missing).map(|file| (*file).clone()) else {
+            return;
+        };
+        self.drawing = true;
+        let path = self.model.read(cx).project.join(&file.path);
+        cx.spawn(async move |assets, cx| {
+            let made = cx
+                .background_executor()
+                .spawn(async move { thumbnail(&path) });
+            let image = made.await;
+            assets.update(cx, |assets, cx| {
+                assets.drawing = false;
+                assets.discard(&file.path, cx);
+                assets.thumbnails.insert(file.path, (file.changed, image));
+                // Drawing asks for the next.
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    fn enter(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.folder = folder;
+        self.selected = None;
+        self.search
+            .update(cx, |search, cx| search.set_text("", window, cx));
+        cx.notify();
+    }
+
+    fn refuse(&self, why: impl ToString, cx: &mut Context<Self>) {
+        let why = Refused(why.to_string());
+        self.model.update(cx, |_, cx| cx.emit(why));
+    }
+
+    fn open(&mut self, file: &File, window: &mut Window, cx: &mut Context<Self>) {
+        let path = self.model.read(cx).project.join(&file.path);
+        match file.kind {
+            Kind::Folder => self.enter(file.path.clone(), window, cx),
+            Kind::Scene => cx.emit(OpenScene(path)),
+            Kind::Script | Kind::Text => {
+                let place = Spot {
+                    file: file.path.clone(),
+                    ..Spot::default()
+                };
+                self.model
+                    .update(cx, |model, cx| model.open_text(&place, cx));
+            }
+            _ => cx.open_with_system(&path),
+        }
+    }
+
+    /// The path of a file that may be renamed or thrown away: not the open scene, whose next save would bring it back.
+    fn movable(&self, path: &Path, cx: &mut Context<Self>) -> Option<PathBuf> {
+        let model = self.model.read(cx);
+        let path = model.project.join(path);
+        if model.scene().is_some_and(|scene| scene.starts_with(&path)) {
+            self.refuse("The open scene is there. Open another one first.", cx);
+            return None;
+        }
+        Some(path)
+    }
+
+    fn rename(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(from) = self.movable(&path, cx) else {
+            return;
+        };
+        let name = from.file_name().unwrap_or_default().to_string_lossy();
+        let field = small_field("Name", &name, window, cx);
+        let done = cx.subscribe(&field, move |assets, field, event, cx| {
+            if matches!(event, TextFieldEvent::Submit | TextFieldEvent::Blur)
+                && assets.renaming.take().is_some()
+            {
+                let name = field.read(cx).text().trim().to_string();
+                if let Err(error) = files::rename(&from, &name) {
+                    assets.refuse(error, cx);
+                }
+                assets.look(cx);
+            }
+        });
+        self.renaming = Some(Renaming {
+            path,
+            field,
+            _done: done,
+        });
+        cx.notify();
+    }
+
+    fn new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self.model.read(cx).project.clone();
+        match files::new_folder(&project.join(&self.folder)) {
+            Ok(path) => {
+                self.look(cx);
+                let path = path
+                    .strip_prefix(&project)
+                    .expect("it is in it")
+                    .to_path_buf();
+                self.selected = Some(path.clone());
+                self.rename(path, window, cx);
+            }
+            Err(error) => self.refuse(error, cx),
+        }
+    }
+
+    /// Looks at the disk at once, after a change of ours.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let listing = files::scan(&self.model.read(cx).project);
+        self.saw(listing, cx);
+        cx.notify();
+    }
+
+    /// Nothing is ever deleted for good.
+    fn throw_away(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(path) = self.movable(path, cx) else {
+            return;
+        };
+        let thrown = cx
+            .background_executor()
+            .spawn(async move { trash::delete(path) });
+        cx.spawn(async move |assets, cx| {
+            let thrown = thrown.await;
+            assets.update(cx, |assets, cx| {
+                if let Err(error) = thrown {
+                    assets.refuse(format!("It was not moved to the trash: {error}"), cx);
+                }
+                assets.look(cx);
+            })
+        })
+        .detach();
+    }
+
+    /// The editor's own keys mean the chosen file while the browser has the focus.
+    fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        match (act, self.selected.clone()) {
+            (Act::Rename, Some(path)) => self.rename(path, window, cx),
+            (Act::Delete, Some(path)) => self.throw_away(&path, cx),
+            // Else the key would delete what is chosen in the scene.
+            (Act::Rename | Act::Delete, None) => {}
+            _ => cx.propagate(),
+        }
+    }
+
+    fn menu(&self, file: &File, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        type Does = fn(&mut Assets, &File, &mut Window, &mut Context<Assets>);
+        let rows: [(&str, &str, Does); 5] = [
+            ("Open", "external-link", |assets, file, window, cx| {
+                assets.open(file, window, cx);
+            }),
+            ("Rename", "pencil", |assets, file, window, cx| {
+                assets.rename(file.path.clone(), window, cx);
+            }),
+            (
+                "Show in File Manager",
+                "folder-open",
+                |assets, file, _, cx| {
+                    cx.reveal_path(&assets.model.read(cx).project.join(&file.path));
+                },
+            ),
+            ("New Folder", "folder-plus", |assets, _, window, cx| {
+                assets.new_folder(window, cx);
+            }),
+            ("Move to Trash", "trash-2", |assets, file, _, cx| {
+                assets.throw_away(&file.path, cx);
+            }),
+        ];
+        rows.map(|(title, image, does)| {
+            let (assets, file) = (cx.entity(), file.clone());
+            MenuItem::new(title)
+                .leading(move |_, _| icon(image).size(px(14.)))
+                .on_select(move |window, cx| {
+                    assets.update(cx, |assets, cx| does(assets, &file, window, cx));
+                })
+        })
+        .into()
+    }
+
+    fn tile(&self, file: &File, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let selected = self.selected.as_ref() == Some(&file.path);
+        let name = SharedString::from(file.name());
+        let id = SharedString::from(file.path.to_string_lossy().into_owned());
+        let picture = (self.thumbnails.get(&file.path)).and_then(|(_, image)| image.clone());
+        let picture = match picture {
+            Some(image) => img(image)
+                .max_w_full()
+                .max_h_full()
+                .rounded(px(3.))
+                .into_any_element(),
+            None => (icon(file.kind.icon()).size(px(32.)))
+                .color(colors.muted_foreground)
+                .into_any_element(),
+        };
+        let renaming = self
+            .renaming
+            .as_ref()
+            .filter(|renaming| renaming.path == file.path);
+        let (opened, chosen) = (file.clone(), file.path.clone());
+        let tile = div()
+            .id(id.clone())
+            .w(TILE)
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .p_1()
+            .rounded(px(6.))
+            .map(|this| match selected {
+                true => this.bg(colors.selection),
+                false => this.hover(|style| style.bg(colors.accent.opacity(0.6))),
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w_full()
+                    .h(px(56.))
+                    .child(picture),
+            )
+            .child(match renaming {
+                Some(renaming) => div()
+                    .w_full()
+                    .on_action(cx.listener(|assets, _: &Cancel, window, cx| {
+                        assets.renaming = None;
+                        assets.focus.focus(window, cx);
+                        cx.notify();
+                    }))
+                    .child(renaming.field.clone()),
+                None => div()
+                    .w_full()
+                    .text_xs()
+                    .text_center()
+                    .truncate()
+                    .child(name.clone()),
+            })
+            .on_any_mouse_down(cx.listener(move |assets, _, window, cx| {
+                if assets.renaming.is_none() {
+                    assets.selected = Some(chosen.clone());
+                    assets.focus.focus(window, cx);
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |assets, event: &ClickEvent, window, cx| {
+                if event.click_count() == 2 && assets.renaming.is_none() {
+                    assets.open(&opened, window, cx);
+                }
+            }))
+            .when(renaming.is_none() && file.kind != Kind::Folder, |this| {
+                let asset = Asset {
+                    path: file.path.clone(),
+                    kind: file.kind,
+                    label: name,
+                    grabbed: Point::default(),
+                };
+                this.on_drag(asset, |asset, grabbed, _, cx| {
+                    cx.new(|_| Asset {
+                        grabbed,
+                        ..asset.clone()
+                    })
+                })
+            });
+        ContextMenu::new(SharedString::from(format!("{id}-menu")))
+            .child(tile)
+            .items(self.menu(file, cx))
+            .into_any_element()
+    }
+
+    /// The way to the folder that is shown, each step a button.
+    fn way(&self, cx: &mut Context<Self>) -> Vec<Button> {
+        let project = project::name(&self.model.read(cx).project);
+        let mut steps: Vec<&Path> = self.folder.ancestors().collect();
+        steps.reverse();
+        let button = |(index, step): (usize, &Path)| {
+            let label = match step.file_name() {
+                Some(name) => name.to_string_lossy().into_owned(),
+                None => project.clone(),
+            };
+            let folder = step.to_path_buf();
+            Button::new(("step", index))
+                .when(index > 0, |button| {
+                    button.icon(icon("chevron-right").size(px(12.)))
+                })
+                .label(label)
+                .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .on_click(cx.listener(move |assets, _, window, cx| {
+                    assets.enter(folder.clone(), window, cx);
+                }))
+        };
+        steps.into_iter().enumerate().map(button).collect()
+    }
+}
+
+/// An image file, small, in the bytes GPUI draws from.
+fn thumbnail(path: &Path) -> Option<Arc<RenderImage>> {
+    let read = || -> io::Result<RgbaImage> {
+        let reader = ImageReader::open(path)?.with_guessed_format()?;
+        let image = reader.decode().map_err(io::Error::other)?;
+        Ok(match image.width().max(image.height()) > THUMBNAIL {
+            true => image.resize(THUMBNAIL, THUMBNAIL, imageops::FilterType::Triangle),
+            false => image,
+        }
+        .into_rgba8())
+    };
+    let mut small = read()
+        .inspect_err(|error| log::info!("no thumbnail of {}: {error}", path.display()))
+        .ok()?;
+    for pixel in small.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![Frame::new(small)])))
+}
+
+impl Render for Assets {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draw(cx);
+        let border = cx.theme().colors.border;
+        let words = self.search.read(cx).text().to_string();
+        let shown: Vec<File> = (self.listing.shown(&self.folder, &words).into_iter())
+            .cloned()
+            .collect();
+        let bar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .p_1()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .children(self.way(cx)),
+            )
+            .when(self.listing.cut, |this| {
+                let muted = cx.theme().colors.muted_foreground;
+                this.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child("Too many files: not all are here"),
+                )
+            })
+            .child(
+                Button::new("new-folder")
+                    .icon(icon("folder-plus").size(px(16.)))
+                    .accessibility_label("New Folder")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ControlSize::Small)
+                    .on_click(cx.listener(|assets, _, window, cx| assets.new_folder(window, cx))),
+            )
+            .child(div().w(px(200.)).child(self.search.clone()));
+        let nothing = match words.trim().is_empty() {
+            true => "This folder is empty",
+            false => "No file here has that in its name",
+        };
+        let content = match shown.is_empty() {
+            true => empty(nothing, cx).into_any_element(),
+            false => ScrollView::new("files")
+                .size_full()
+                .child(
+                    (div().flex().flex_wrap().gap_1().p_1())
+                        .children(shown.iter().map(|file| self.tile(file, cx))),
+                )
+                .into_any_element(),
+        };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|assets, Do(act), window, cx| assets.act(*act, window, cx)))
+            .child(bar)
+            .child(div().flex_1().min_h_0().child(content))
+    }
+}

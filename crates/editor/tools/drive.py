@@ -8,14 +8,20 @@ portal unmounts the desktop's own /run/user/<id>/doc. The
 GPU is the real one, which Weston's software renderer (`cargo parallax shot`) can't offer dmabufs on.
 
 usage: drive.py <output directory> <step>...
-The environment may name: ENGINE (the binary the editor starts; default the stand-in), SCENE (a scene file to open),
-DRIVE_SCREEN (WIDTHxHEIGHT), BUILD (the directory with the binaries).
+The list of projects and the trash are its own too, and go with it.
+
+The environment may name: ENGINE (the binary the editor starts; default the stand-in), OPEN (a project's directory or a
+scene file; the start screen without), DRIVE_SCREEN (WIDTHxHEIGHT), BUILD (the directory with the binaries).
 steps: key KEYS (such as ctrl-shift-z) | type TEXT | click X Y | double X Y | menu X Y (right click)
-       move X Y | down | up | wheel N | drag X Y SECONDS | wait SECONDS | shot NAME | kill (SIGKILL to the engine) | stall (SIGSTOP) | wake (SIGCONT)
+       move X Y | down | up | press BUTTON | release BUTTON (left, middle, right) | wheel N | drag X Y SECONDS
+       wait SECONDS | shot NAME | kill (SIGKILL to the engine) | stall (SIGSTOP) | wake (SIGCONT)
+       tell JSON (a command to the engine from outside, without waiting for the answer) | sh COMMAND
 """
 
+import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -26,8 +32,11 @@ DISPLAY = "locus-editor-drive"
 SIZE = os.environ.get("DRIVE_SCREEN", "1600x1000")
 BUILD = Path(os.environ.get("BUILD", Path(__file__).parents[3] / "target/editor/debug"))
 ENGINE = os.environ.get("ENGINE", BUILD / "examples/stand-in")
-SCENE = [os.environ["SCENE"]] if "SCENE" in os.environ else []
-LEFT, RIGHT = 0x110, 0x111
+OPEN = [os.environ["OPEN"]] if "OPEN" in os.environ else []
+# Without these a window opens on the desktop of whoever runs this.
+SCREEN = {"WAYLAND_DISPLAY": DISPLAY, "DISPLAY": ""}
+LEFT, RIGHT, MIDDLE = 0x110, 0x111, 0x112
+BUTTONS = {"left": LEFT, "right": RIGHT, "middle": MIDDLE}
 # Linux's key codes (input-event-codes.h) by the names the editor's action table uses.
 ROWS = {16: "qwertyuiop", 30: "asdfghjkl", 44: "zxcvbnm,./", 2: "1234567890-="}
 CODES = {letter: first + index for first, row in ROWS.items() for index, letter in enumerate(row)}
@@ -54,6 +63,8 @@ if os.environ.get("EDITOR_DRIVE") != "inner":
             "EDITOR_DRIVE": "inner",
             "PIPEWIRE_REMOTE": os.environ["XDG_RUNTIME_DIR"] + "/pipewire-0",
             "XDG_RUNTIME_DIR": runtime,
+            "XDG_STATE_HOME": runtime + "/state",
+            "XDG_DATA_HOME": runtime + "/data",
             "GIO_USE_VFS": "local",
         }
         config = Path(runtime) / "bus.conf"
@@ -66,6 +77,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 out = Path(sys.argv[1])
 out.mkdir(parents=True, exist_ok=True)
 children = []
+clients = []
 
 
 def start(name, command, **env):
@@ -84,6 +96,14 @@ def call(path, interface, method, signature=None, *args, name=None):
 def engine_pid(editor):
     found = subprocess.run(["pgrep", "-P", str(editor.pid)], capture_output=True, text=True)
     return int(found.stdout.split()[0])
+
+
+def tell(command):
+    # Kept open: the engine drops what a client that has gone still waits for.
+    client = socket.socket(socket.AF_UNIX)
+    client.connect(f"{os.environ['XDG_RUNTIME_DIR']}/locus3d/{engine_pid(editor)}.sock")
+    client.sendall(json.dumps({"number": 1, "command": json.loads(command)}).encode() + b"\n")
+    clients.append(client)
 
 
 try:
@@ -159,16 +179,20 @@ try:
         "move": (2, move),
         "down": (0, lambda: pointer("NotifyPointerButton", "(ib)", LEFT, True)),
         "up": (0, lambda: pointer("NotifyPointerButton", "(ib)", LEFT, False)),
+        "press": (1, lambda which: button(BUTTONS[which], True)),
+        "release": (1, lambda which: button(BUTTONS[which], False)),
         "wheel": (1, lambda n: pointer("NotifyPointerAxisDiscrete", "(ui)", 0, int(n))),
         "drag": (3, drag),
         "wait": (1, lambda seconds: time.sleep(float(seconds))),
         "shot": (1, shot),
+        "tell": (1, tell),
+        "sh": (1, lambda command: subprocess.run(command, shell=True, check=True, env=os.environ | SCREEN)),
         "kill": (0, lambda: os.kill(engine_pid(editor), signal.SIGKILL)),
         "stall": (0, lambda: os.kill(engine_pid(editor), signal.SIGSTOP)),
         "wake": (0, lambda: os.kill(engine_pid(editor), signal.SIGCONT)),
     }
 
-    editor = start("editor", [BUILD / "locus-editor", "--engine", ENGINE, *SCENE], WAYLAND_DISPLAY=DISPLAY, DISPLAY="", RUST_BACKTRACE="1")
+    editor = start("editor", [BUILD / "locus-editor", "--engine", ENGINE, *OPEN], RUST_BACKTRACE="1", **SCREEN)
     # Mutter makes the virtual pointer and keyboard on their first use, which it then loses.
     move(1, 1)
     press(["shift"])

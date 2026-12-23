@@ -438,8 +438,38 @@ pub fn write_color([r, g, b, alpha]: [f64; 4], like: &Value) -> Option<Value> {
     })
 }
 
+/// A component's value that names a file: `default` with its first text in place.
+pub fn naming(default: &Value, file: &str) -> Option<Value> {
+    match default {
+        Value::String(_) => Some(file.into()),
+        Value::Object(fields) => {
+            let (name, _) = fields.iter().find(|(_, value)| value.is_string())?;
+            let mut named = default.clone();
+            named[name] = file.into();
+            Some(named)
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_component_names_a_file() {
+        let rows = [
+            (json!(""), Some(json!("a.ts"))),
+            (
+                json!({"every": 1, "file": ""}),
+                Some(json!({"every": 1, "file": "a.ts"})),
+            ),
+            (json!({"every": 1}), None),
+            (json!(3), None),
+        ];
+        for (default, expected) in rows {
+            assert_eq!(naming(&default, "a.ts"), expected, "{default}");
+        }
+    }
+
     use super::*;
 
     fn number_kind() -> Kind {

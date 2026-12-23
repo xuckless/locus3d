@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use locus_protocol::{Entity, Id, Mode, Status, Type};
+use locus_protocol::{Entity, Id, Mode, Script, ScriptError, Status, Type};
 
 /// Kept only while an engine runs: a new one starts from nothing.
 #[derive(Clone, Debug, Default)]
@@ -13,6 +13,8 @@ pub struct Known {
     pub types: Vec<Type>,
     /// The first selected entity with all its values: what the inspector shows.
     pub shown: Option<Entity>,
+    /// Those that entities use.
+    pub scripts: Vec<Script>,
 }
 
 /// An entity's children, in the engine's order, in a tree.
@@ -47,6 +49,15 @@ impl Known {
 
     pub fn has_type(&self, name: &str) -> bool {
         self.types.iter().any(|known| known.name == name)
+    }
+
+    /// What is wrong with the script of an entity, and its file.
+    pub fn script_error(&self, id: Id) -> Option<(&Script, &ScriptError)> {
+        let script = self
+            .scripts
+            .iter()
+            .find(|script| script.entities.contains(&id))?;
+        Some((script, script.error.as_ref()?))
     }
 
     /// The selected entities without those under another selected one: what moving, copying or deleting them means.

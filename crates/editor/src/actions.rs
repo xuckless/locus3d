@@ -17,6 +17,8 @@ pub enum Act {
     Open,
     Save,
     SaveAs,
+    OpenProject,
+    CloseProject,
     Quit,
     Undo,
     Redo,
@@ -65,7 +67,7 @@ pub struct Row {
 }
 
 /// Keys follow Godot where it has one.
-pub const ACTIONS: [Row; 20] = [
+pub const ACTIONS: [Row; 22] = [
     row(
         Act::New,
         "New Scene",
@@ -101,6 +103,24 @@ pub const ACTIONS: [Row; 20] = [
         false,
         Some("ctrl-shift-s"),
         Run::Editor(has_engine),
+    ),
+    row(
+        Act::OpenProject,
+        "Open Project…",
+        "folder",
+        Menu::File,
+        true,
+        Some("ctrl-shift-o"),
+        Run::Editor(|_| true),
+    ),
+    row(
+        Act::CloseProject,
+        "Close Project",
+        "house",
+        Menu::File,
+        false,
+        None,
+        Run::Editor(|_| true),
     ),
     row(
         Act::Quit,
@@ -388,7 +408,7 @@ mod tests {
             (
                 "no engine",
                 &nothing,
-                &[Quit, Palette],
+                &[Quit, Palette, OpenProject, CloseProject],
                 &[New, Open, Save, SaveAs, Undo, Move, Play, Stop, Delete],
             ),
             (

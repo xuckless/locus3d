@@ -22,7 +22,7 @@ use std::{
 
 use futures_channel::{mpsc::UnboundedSender, oneshot};
 use locus_protocol::{Client, ClientError, Command, Event, Reply, engine_socket};
-use locus_view::{Input, Layout, Socket, ToEditor, ToEngine};
+use locus_view::{GPU, Input, Layout, Socket, ToEditor, ToEngine};
 use parallax::gpui::{
     DevicePixels, LiveImage, LiveImageDmabuf, LiveImageDmabufPlane, LiveImageFrame, size,
 };
@@ -49,6 +49,32 @@ const PLAIN_MEMORY: u64 = 0x00ff_ffff_ffff_ffff;
 /// How long the process may take to exit once it has closed the view.
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 
+/// When the engine last gave each sign of life.
+#[derive(Clone, Copy)]
+pub struct Pulse {
+    /// Anything at all.
+    pub heard: Instant,
+    /// A frame or a tick begun.
+    pub moved: Instant,
+    pub drew: Instant,
+    /// The last count of frames and ticks (`ToEditor::Beat`).
+    progress: u64,
+}
+
+impl Pulse {
+    fn feel(&mut self, message: &ToEditor) {
+        let now = Instant::now();
+        self.heard = now;
+        match message {
+            ToEditor::Frame { .. } => (self.moved, self.drew) = (now, now),
+            ToEditor::Beat { progress } if *progress != self.progress => {
+                (self.moved, self.progress) = (now, *progress);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Threads here share only plain values, which a panic in one can't leave half made.
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
@@ -58,17 +84,22 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Engine {
     view: Sender<ToEngine>,
     asks: Sender<Ask>,
-    heard: Arc<Mutex<Instant>>,
+    /// For what is answered only when the scripts are built, which can take minutes. The engine keeps the later commands of
+    /// one client waiting behind such a one, so these go as another client's.
+    slow_asks: Sender<Ask>,
+    pulse: Arc<Mutex<Pulse>>,
     child: Arc<Mutex<Child>>,
     next_seq: u64,
 }
 
 impl Engine {
-    /// Starts `binary` on `scene`. Its frames show in `picture`; each news carries `run`, so those of an earlier process
-    /// can be told apart.
+    /// Starts `binary` in `project` on `scene`, on the GPU of this name. Its frames show in `picture`; each news carries
+    /// `run`, so those of an earlier process can be told apart.
     pub fn start(
         binary: &Path,
+        project: &Path,
         scene: Option<&Path>,
+        gpu: Option<&str>,
         picture: LiveImage,
         run: u32,
         news: UnboundedSender<(u32, News)>,
@@ -77,12 +108,20 @@ impl Engine {
         let child = std::process::Command::new(binary)
             .arg("--view")
             .args(scene.map(AsRef::<OsStr>::as_ref))
+            .current_dir(project)
+            .envs(gpu.map(|gpu| (GPU, gpu)))
             .stdin(Stdio::from(theirs))
             .spawn()?;
         let pid = child.id();
         let socket = Arc::new(socket);
         let child = Arc::new(Mutex::new(child));
-        let heard = Arc::new(Mutex::new(Instant::now()));
+        let now = Instant::now();
+        let pulse = Arc::new(Mutex::new(Pulse {
+            heard: now,
+            moved: now,
+            drew: now,
+            progress: 0,
+        }));
         let (view, outbox) = mpsc::channel();
         // Sends wait here when the engine is stuck, never on the interface's thread.
         let writer = socket.clone();
@@ -98,12 +137,13 @@ impl Engine {
             let _ = news.unbounded_send((run, what));
         };
         let (asks, asked) = mpsc::channel();
+        let (slow_asks, slow_asked) = mpsc::channel();
         let (ready, readied) = mpsc::channel();
         let (teller, process) = (tell.clone(), child.clone());
         thread::spawn(move || {
             // Ends without a message when the process went before it was ready, which the reader reports.
             if readied.recv().is_ok()
-                && let Err(error) = converse(pid, &asked, &teller)
+                && let Err(error) = converse(pid, asked, slow_asked, &teller)
             {
                 teller(News::Gone(format!("Its command socket failed: {error}")));
                 let _ = lock(&process).kill();
@@ -112,27 +152,29 @@ impl Engine {
         let reader = Reader {
             picture,
             view: view.clone(),
-            heard: heard.clone(),
+            pulse: pulse.clone(),
             ready,
         };
         let process = child.clone();
         thread::spawn(move || {
-            let lost = reader.read(&socket, &tell).err();
+            let ended = reader.read(&socket, &tell);
             reader.picture.clear();
-            if lost.is_some() {
+            if ended.is_err() {
                 // It speaks, but not our language: there is no going on with it.
                 let _ = lock(&process).kill();
             }
-            tell(News::Gone(match (lost, wait(&process)) {
-                (Some(error), _) => format!("It was stopped: {error}"),
-                (None, Ok(status)) => ending(status),
-                (None, Err(error)) => format!("It ended, and how is unknown: {error}"),
+            tell(News::Gone(match (ended, wait(&process)) {
+                (Err(error), _) => format!("It was stopped: {error}"),
+                (Ok(Some(why)), _) => why,
+                (Ok(None), Ok(status)) => ending(status),
+                (Ok(None), Err(error)) => format!("It ended, and how is unknown: {error}"),
             }));
         });
         Ok(Self {
             view,
             asks,
-            heard,
+            slow_asks,
+            pulse,
             child,
             next_seq: 1,
         })
@@ -142,7 +184,11 @@ impl Engine {
     pub fn ask(&self, command: Command, gesture: Option<u64>) -> oneshot::Receiver<Answer> {
         let (answer, wait) = oneshot::channel();
         // Fails when the process has just ended, which cancels the receiver.
-        let _ = self.asks.send((command, gesture, answer));
+        let asks = match command {
+            Command::Scripts {} => &self.slow_asks,
+            _ => &self.asks,
+        };
+        let _ = asks.send((command, gesture, answer));
         wait
     }
 
@@ -153,9 +199,8 @@ impl Engine {
         let _ = self.view.send(ToEngine::Input { seq, input });
     }
 
-    /// How long ago the view last said anything.
-    pub fn silence(&self) -> Duration {
-        lock(&self.heard).elapsed()
+    pub fn pulse(&self) -> Pulse {
+        *lock(&self.pulse)
     }
 
     /// For an engine that no longer listens.
@@ -198,13 +243,18 @@ fn wait(process: &Mutex<Child>) -> io::Result<ExitStatus> {
     }
 }
 
-/// Asks the engine what the editor asks, one at a time and in order, until either is gone.
+/// Speaks with the engine until it or the editor is gone.
 fn converse(
     pid: u32,
-    asked: &Receiver<Ask>,
+    asked: Receiver<Ask>,
+    slow_asked: Receiver<Ask>,
     tell: &(impl Fn(News) + Clone + Send + 'static),
 ) -> io::Result<()> {
-    let (client, events) = Client::connect(&engine_socket(pid)?)?;
+    let socket = engine_socket(pid)?;
+    let (client, events) = Client::connect(&socket)?;
+    // The same news again: nobody listens.
+    let (slow_client, _) = Client::connect(&socket)?;
+    thread::spawn(move || pass_on(&slow_client, slow_asked));
     let teller = tell.clone();
     thread::spawn(move || {
         for event in events {
@@ -212,6 +262,12 @@ fn converse(
         }
     });
     tell(News::Ready);
+    pass_on(&client, asked);
+    Ok(())
+}
+
+/// Asks what the editor asks, one at a time and in order.
+fn pass_on(client: &Client, asked: Receiver<Ask>) {
     for (command, gesture, answer) in asked {
         let answered = match gesture {
             Some(gesture) => client.call_in_gesture(command, gesture),
@@ -220,7 +276,6 @@ fn converse(
         // Nobody waits when the interface has moved on.
         let _ = answer.send(answered);
     }
-    Ok(())
 }
 
 /// The engine's buffers, until a resize brings others.
@@ -252,18 +307,22 @@ impl Drop for Lease {
 struct Reader {
     picture: LiveImage,
     view: Sender<ToEngine>,
-    heard: Arc<Mutex<Instant>>,
+    pulse: Arc<Mutex<Pulse>>,
     ready: Sender<()>,
 }
 
 impl Reader {
-    /// Until the engine closes the socket. An error is a message that makes no sense.
-    fn read(&self, socket: &Socket, tell: &impl Fn(News)) -> io::Result<()> {
+    /// Until the engine closes the socket; gives the reason, if the engine named one. An error is a message that makes no
+    /// sense.
+    fn read(&self, socket: &Socket, tell: &impl Fn(News)) -> io::Result<Option<String>> {
         let mut current: Option<Ring> = None;
+        let mut reason = None;
         let (mut frames, mut since) = (0, Instant::now());
         while let Some((message, fds)) = socket.receive()? {
-            *lock(&self.heard) = Instant::now();
+            lock(&self.pulse).feel(&message);
             match message {
+                ToEditor::Beat { .. } => {}
+                ToEditor::Failed { why } => reason = Some(why),
                 ToEditor::Ready => {
                     let _ = self.ready.send(());
                 }
@@ -300,7 +359,7 @@ impl Reader {
                 }
             }
         }
-        Ok(())
+        Ok(reason)
     }
 
     fn show(&self, ring: &Ring, slot: usize) -> io::Result<()> {

@@ -21,6 +21,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 /// Buffers in a ring: one shown, one waiting to be shown, one being drawn, and one to spare, as the engine's clock and
 /// the screen's are not in step. With three, a fifth of the frames found no free buffer (spikes/viewport/README.md).
 pub const RING: usize = 4;
+/// The environment variable that names the editor's GPU to the engine, as frames can't be shared between two. Bevy's
+/// renderer picks its GPU by it.
+pub const GPU: &str = "WGPU_ADAPTER_NAME";
 /// Longer than any message.
 const MAX_BYTES: usize = 4096;
 
@@ -39,19 +42,44 @@ pub enum ToEngine {
     Quit,
 }
 
-/// Positions and sizes are in the viewport's device pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Button {
+    Left,
+    Middle,
+    Right,
+}
+
+/// Positions and sizes are in the viewport's device pixels. While a button is held the pointer may be outside of it.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Input {
-    Resize { width: u32, height: u32 },
-    PointerMove { x: f32, y: f32 },
-    PointerButton { x: f32, y: f32, pressed: bool },
-    Wheel { lines: f32 },
+    Resize {
+        width: u32,
+        height: u32,
+    },
+    PointerMove {
+        x: f32,
+        y: f32,
+    },
+    PointerButton {
+        button: Button,
+        x: f32,
+        y: f32,
+        pressed: bool,
+    },
+    Wheel {
+        lines: f32,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum ToEditor {
     /// The engine takes commands on its socket now (`locus_protocol::engine_socket`).
     Ready,
+    /// Twice a second from a thread that does nothing else, so its absence means that the process stands still. `progress`
+    /// grows with every frame and tick begun: what does not grow it may be long work or an endless loop.
+    Beat { progress: u64 },
+    /// The engine can't go on and ends. Why, for a person.
+    Failed { why: String },
     /// New buffers, one descriptor each beside the message. Frames of an older ring are to be dropped.
     Ring {
         ring: u32,

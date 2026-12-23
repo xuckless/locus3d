@@ -2,7 +2,7 @@
 
 use parallax::{
     ext::text_selection::Selection,
-    gpui::Div,
+    gpui::{Div, Point},
     prelude::*,
     widgets::text_field::{TextField, TextFieldPart},
 };
@@ -10,6 +10,10 @@ use parallax::{
 /// Makes a view with a `focus: FocusHandle` a dock panel that draws to its edges.
 macro_rules! dock_panel {
     ($view:ty, $name:literal, $title:literal) => {
+        dock_panel!($view, $name, |_| $title);
+    };
+    // With a title that tells something of the panel.
+    ($view:ty, $name:literal, $title:expr) => {
         impl EventEmitter<parallax_dock_panels::PanelEvent> for $view {}
 
         impl Focusable for $view {
@@ -31,7 +35,8 @@ macro_rules! dock_panel {
 
         impl parallax_dock_panels::Panel for $view {
             fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                $title
+                let title: fn(&Self) -> _ = $title;
+                title(self)
             }
 
             fn inner_padding(&self, _: &App) -> bool {
@@ -72,6 +77,28 @@ pub fn small_field(
 pub const BOX: Pixels = px(24.);
 /// A row of a list or a field, everywhere the same height.
 pub const ROW: Pixels = px(26.);
+
+/// What the pointer carries while something is dragged. It is laid where that was; `grabbed`, where in it the pointer took
+/// it, brings it to the pointer.
+pub fn carried(label: SharedString, grabbed: Point<Pixels>, cx: &App) -> Div {
+    let colors = cx.theme().colors;
+    let words = div()
+        .px_2()
+        .py_1()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.surface)
+        .text_sm()
+        .text_color(colors.surface_foreground)
+        .whitespace_nowrap()
+        .child(label);
+    div()
+        .flex()
+        .pl(grabbed.x + px(12.))
+        .pt(grabbed.y)
+        .child(words)
+}
 
 /// Quiet words in the middle of an empty panel.
 pub fn empty(text: impl Into<SharedString>, cx: &App) -> Div {

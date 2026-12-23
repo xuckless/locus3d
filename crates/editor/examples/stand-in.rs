@@ -21,7 +21,7 @@ use locus_protocol::{
     Command, CommandError, Components, Entity, Event, FromEngine, Id, Level, Log, Mode, Reply,
     Request, Status, Tool, Type, engine_socket, read_message, write_message,
 };
-use locus_view::{Input, Layout, RING, Socket, ToEditor, ToEngine};
+use locus_view::{Button, Input, Layout, RING, Socket, ToEditor, ToEngine};
 use serde_json::{Value, json};
 
 /// "No modifier known": the ring is plain memory (src/engine.rs).
@@ -83,6 +83,12 @@ fn types() -> Vec<Type> {
             "Surface",
             object(json!({"base_color": color, "metallic": number, "roughness": number})),
             json!({"base_color": white, "metallic": 0.0, "roughness": 0.5}),
+        ),
+        ("Model", json!({"type": "string"}), json!("")),
+        (
+            "Script",
+            object(json!({"file": {"type": "string"}})),
+            json!({"file": ""}),
         ),
         (
             "RigidBody",
@@ -325,6 +331,7 @@ impl World {
     fn execute(&mut self, command: Command, gesture: Option<u64>) -> Answer {
         match command {
             Command::Status {} => return Ok(Reply::Status(self.status.clone())),
+            Command::Scripts {} => return Ok(Reply::Scripts(Vec::new())),
             Command::Types {} => return Ok(Reply::Types(self.types.clone())),
             Command::Query { fetch, .. } => {
                 let ids = self.scene.keys();
@@ -605,17 +612,20 @@ fn run(world: &mut World, socket: &Socket, heard: &Receiver<Heard>) -> io::Resul
                             }
                             pointer = [x, y];
                         }
+                        // Any button drags the scene, and the left one chooses.
                         Input::PointerButton {
                             x,
                             y,
                             pressed: true,
+                            ..
                         } => pressed = Some([x, y]),
                         Input::PointerButton {
+                            button,
                             x,
                             y,
                             pressed: false,
                         } => {
-                            if pressed.take() == Some([x, y]) {
+                            if pressed.take() == Some([x, y]) && button == Button::Left {
                                 let hit = world.scene.keys().rev().copied().find(|id| {
                                     let [cx, cy] = picture.middle(world.position(*id));
                                     (cx - x).abs().max((cy - y).abs()) < ZOOM * 0.4

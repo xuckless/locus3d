@@ -6,16 +6,21 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+locus-project.workspace = true
 locus-protocol.workspace = true
 locus-view.workspace = true
 env_logger = "0.11"
 futures-channel = "0.3"
 futures-util = "0.3"
+image = { workspace = true, features = ["jpeg", "webp"] }
 log = "0.4"
 parallax.workspace = true
 parallax-command-palette.workspace = true
 parallax-dock-panels.workspace = true
 serde_json.workspace = true
+# The freedesktop.org trash; MIT.
+trash = "5"
 
 [dev-dependencies]
 rustix = { version = "1", features = ["fs"] }
+tempfile = "3"

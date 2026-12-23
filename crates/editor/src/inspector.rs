@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use locus_protocol::{Command, Components, Id, Mode};
+use locus_protocol::{Command, Components, Id, Mode, ScriptState};
 use parallax::{
     gpui::{
         CursorStyle, DispatchPhase, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -29,6 +29,7 @@ use crate::{
     model::Model,
     panel::{BOX, dock_panel, empty, small_field},
     schema::{self, Kind, Limits, Place},
+    source,
 };
 
 /// These stand first; the others follow by name.
@@ -686,6 +687,46 @@ impl Inspector {
         }
     }
 
+    /// Why the shown entity's script does not run. A click opens it there.
+    fn script_error(&self, cx: &App) -> Option<AnyElement> {
+        let known = &self.model.read(cx).known;
+        let (script, error) = known.script_error(known.shown.as_ref()?.id)?;
+        let place = source::Spot::of_error(&script.file, error);
+        let danger = cx.theme().colors.danger;
+        let line = error.line.map(|line| format!("Line {line}: "));
+        let model = self.model.clone();
+        let words = div()
+            .id("script-error")
+            .flex()
+            .gap_1p5()
+            .p_1p5()
+            .rounded(px(5.))
+            .bg(danger.opacity(0.12))
+            .hover(|style| style.bg(danger.opacity(0.2)))
+            .cursor_pointer()
+            .text_xs()
+            .text_color(danger)
+            .child(
+                div()
+                    .flex_none()
+                    .pt(px(2.))
+                    .child(icon("circle-x").size(px(13.)).color(danger)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(format!("{}{}", line.unwrap_or_default(), error.text))
+                    .when(script.state == ScriptState::Running, |this| {
+                        this.child("The version before it still runs.")
+                    }),
+            )
+            .on_click(move |_, _, cx| {
+                model.update(cx, |model, cx| model.open_text(&place, cx));
+            });
+        Some(words.into_any_element())
+    }
+
     fn component(&self, name: &str, value: &Value, cx: &Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
         let folded = self.folded.contains(name);
@@ -744,12 +785,15 @@ impl Inspector {
                 }
                 cx.notify();
             }));
-        let rows = match (folded, self.kinds.get(name)) {
+        let mut rows = match (folded, self.kinds.get(name)) {
             (true, _) => Vec::new(),
             (false, Some(kind)) => self.rows("Value", kind, &Place::component(name), value, 0, cx),
             // A type the engine shows and doesn't let anyone edit.
             (false, None) => vec![row("Value", 0, raw(value, cx), cx)],
         };
+        if name == "Script" && !folded {
+            rows.extend(self.script_error(cx));
+        }
         div()
             .flex()
             .flex_col()

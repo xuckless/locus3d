@@ -1,7 +1,7 @@
 //! The one model behind the interface: the engine's life, and what it last said about the scene. Panels draw from it and
 //! change the scene only through it.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use futures_channel::mpsc::{UnboundedSender, unbounded};
@@ -15,18 +15,29 @@ use serde_json::Value;
 
 use crate::{
     engine::{Engine, News},
+    files::Kind,
     known::{Branch, ICONS, Known},
     life::{Happening, Life},
+    project,
     schema::{self, Place},
+    source::{self, Spot},
 };
 
 /// How often the engine's silence is looked at.
 const WATCH: Duration = Duration::from_millis(500);
+/// Without a new picture for longer, the engine is said to be at work.
+const HITCH: Duration = Duration::from_secs(1);
+/// What a file becomes when it is put into the scene: its kind, the component that names it, and the directory of the
+/// project that the name starts from. An engine without the component can't use the file.
+const USES: [(Kind, &str, &str); 2] = [
+    (Kind::Model, "Model", project::ASSETS),
+    (Kind::Script, "Script", ""),
+];
 /// The console keeps this many lines, and drops the oldest `LOG_CUT` at once when it has more.
 const LOG_MOST: usize = 10_000;
 const LOG_CUT: usize = 1_000;
 
-/// Whether the scene is being read from the engine.
+/// Whether the scene, or the list of scripts, is being read from the engine.
 #[derive(Clone, Copy, PartialEq)]
 enum Reading {
     Idle,
@@ -44,6 +55,10 @@ enum Stream {
 
 pub struct Model {
     binary: PathBuf,
+    /// The directory the engine runs in.
+    pub project: PathBuf,
+    /// The name of the GPU that draws the editor.
+    gpu: Option<String>,
     /// What a restart opens.
     scene: Option<PathBuf>,
     pub life: Life,
@@ -54,8 +69,11 @@ pub struct Model {
     news: UnboundedSender<(u32, News)>,
     pub picture: LiveImage,
     pub frames_per_second: Option<f32>,
+    /// It runs, and shows nothing new: a long step, or a scene being loaded.
+    pub working: bool,
     pub known: Known,
     reading: Reading,
+    reading_scripts: Reading,
     stream: Stream,
     /// Counts the gestures (`Request::gesture`).
     gestures: u64,
@@ -72,7 +90,13 @@ pub struct Refused(pub String);
 impl EventEmitter<Refused> for Model {}
 
 impl Model {
-    pub fn new(binary: PathBuf, scene: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        binary: PathBuf,
+        project: PathBuf,
+        scene: Option<PathBuf>,
+        gpu: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (news, mut heard) = unbounded();
         cx.spawn(async move |model, cx| {
             while let Some((run, news)) = heard.next().await {
@@ -93,6 +117,8 @@ impl Model {
         .detach();
         let mut model = Self {
             binary,
+            project,
+            gpu,
             scene,
             life: Life::Starting,
             engine: None,
@@ -100,8 +126,10 @@ impl Model {
             news,
             picture: LiveImage::new(),
             frames_per_second: None,
+            working: false,
             known: Known::default(),
             reading: Reading::Idle,
+            reading_scripts: Reading::Idle,
             stream: Stream::Idle,
             gestures: 0,
             complained: 0,
@@ -117,7 +145,9 @@ impl Model {
         self.forget();
         let started = Engine::start(
             &self.binary,
+            &self.project,
             self.scene.as_deref(),
+            self.gpu.as_deref(),
             self.picture.clone(),
             self.run,
             self.news.clone(),
@@ -135,7 +165,9 @@ impl Model {
     fn forget(&mut self) {
         self.known = Known::default();
         self.frames_per_second = None;
+        self.working = false;
         self.reading = Reading::Idle;
+        self.reading_scripts = Reading::Idle;
         self.stream = Stream::Idle;
     }
 
@@ -153,7 +185,7 @@ impl Model {
                 self.launch(cx);
             }
             Life::Running => self.meet(cx),
-            Life::NotResponding => self.frames_per_second = None,
+            Life::NotResponding(_) | Life::WaitedFor => {}
             Life::Ended(why) => {
                 let text = format!("The engine is gone. {why}");
                 self.engine = None;
@@ -169,14 +201,27 @@ impl Model {
     }
 
     fn watch(&mut self, cx: &mut Context<Self>) {
-        if let Some(engine) = &self.engine {
-            self.happen(
-                match engine.silence() > self.life.patience() {
-                    true => Happening::Silence,
-                    false => Happening::Heard,
-                },
-                cx,
-            );
+        let Some(engine) = &self.engine else {
+            return;
+        };
+        let pulse = engine.pulse();
+        let working = self.life == Life::Running && pulse.drew.elapsed() > HITCH;
+        if std::mem::replace(&mut self.working, working) != working {
+            self.frames_per_second = None;
+            cx.notify();
+        }
+        let stuck = self
+            .life
+            .stuck(pulse.heard.elapsed(), pulse.moved.elapsed());
+        self.happen(stuck.map_or(Happening::Heard, Happening::Silence), cx);
+        // An error that is mended is no news from the engine.
+        let broken = self
+            .known
+            .scripts
+            .iter()
+            .any(|script| script.error.is_some());
+        if broken && self.reading_scripts == Reading::Idle {
+            self.read_scripts(cx);
         }
     }
 
@@ -189,7 +234,13 @@ impl Model {
             News::Gone(why) => self.happen(Happening::Gone(why), cx),
             News::Rate(rate) => self.frames_per_second = Some(rate),
             News::Event(Event::Changed(status)) => self.changed(status, cx),
-            News::Event(Event::Log(log)) => self.write(log),
+            News::Event(Event::Log(log)) => {
+                let broken = log.level == Level::Error && Spot::of_log(&log).is_some();
+                self.write(log);
+                if broken {
+                    self.read_scripts(cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -259,6 +310,7 @@ impl Model {
             return;
         }
         self.reading = Reading::Busy;
+        self.read_scripts(cx);
         let run = self.run;
         let fetch = (ICONS.iter().map(|(name, _)| name.to_string()))
             .filter(|name| self.known.has_type(name))
@@ -298,6 +350,45 @@ impl Model {
             })
         })
         .detach();
+    }
+
+    /// Reads the scripts' states. Apart from the scene, as the answer waits until they are built.
+    fn read_scripts(&mut self, cx: &mut Context<Self>) {
+        if !self.known.has_type("Script") {
+            return;
+        }
+        if self.reading_scripts != Reading::Idle {
+            self.reading_scripts = Reading::Outdated;
+            return;
+        }
+        self.reading_scripts = Reading::Busy;
+        let (run, scripts) = (self.run, self.quietly(Command::Scripts {}, None));
+        cx.spawn(async move |model, cx| {
+            let scripts = scripts.await;
+            model.update(cx, |model, cx| {
+                if run != model.run {
+                    return;
+                }
+                if let Some(Ok(Reply::Scripts(scripts))) = scripts
+                    && model.known.scripts != scripts
+                {
+                    model.known.scripts = scripts;
+                    cx.notify();
+                }
+                let reading = std::mem::replace(&mut model.reading_scripts, Reading::Idle);
+                if reading == Reading::Outdated {
+                    model.read_scripts(cx);
+                }
+            })
+        })
+        .detach();
+    }
+
+    /// Shows a text of the project in the person's own editor.
+    pub fn open_text(&self, place: &Spot, cx: &mut Context<Self>) {
+        if let Err(error) = source::open(&self.project, place) {
+            cx.emit(Refused(format!("No editor opened: {error}")));
+        }
     }
 
     /// The bare answer; `None` when the engine is gone.
@@ -470,6 +561,67 @@ impl Model {
         .detach();
     }
 
+    /// Puts a file of the project into the scene: a model as an entity of its own, under `target` if there is one, a script
+    /// onto `target`.
+    pub fn put(&self, path: &Path, kind: Kind, target: Option<Id>, cx: &mut Context<Self>) {
+        let refuse = |why: String, cx: &mut Context<Self>| cx.emit(Refused(why));
+        let Some((_, component, from)) = USES.iter().find(|(used, ..)| *used == kind) else {
+            return refuse(
+                "Only models and scripts can be put into a scene.".into(),
+                cx,
+            );
+        };
+        let Ok(file) = path.strip_prefix(from) else {
+            return refuse(
+                format!("The engine only finds it in the {from} folder."),
+                cx,
+            );
+        };
+        let file: Vec<_> = (file.components().map(Component::as_os_str))
+            .map(|part| part.to_string_lossy())
+            .collect();
+        let known = self
+            .known
+            .types
+            .iter()
+            .find(|known| known.name == *component);
+        let value = known.and_then(|known| schema::naming(&known.default, &file.join("/")));
+        let Some(value) = value else {
+            return refuse(format!("This engine has no {component} component."), cx);
+        };
+        let mut components = Components::from([(component.to_string(), value)]);
+        match (kind, target) {
+            (Kind::Script, None) => refuse("Drop a script on an entity.".into(), cx),
+            (Kind::Script, Some(id)) => {
+                self.tell(Command::Insert { id, components }, cx);
+                // So that it is seen which one got it.
+                self.tell(Command::Select { ids: vec![id] }, cx);
+            }
+            _ => {
+                let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                components.insert("Name".into(), Value::String(name.into()));
+                self.add(components, target, cx);
+            }
+        }
+    }
+
+    /// Like `put`, onto what is seen at a point of the view, in its pixels.
+    pub fn put_at(&self, path: PathBuf, kind: Kind, (x, y): (f32, f32), cx: &mut Context<Self>) {
+        if kind != Kind::Script {
+            return self.put(&path, kind, None, cx);
+        }
+        let picked = self.ask(Command::Pick { x, y }, cx);
+        cx.spawn(async move |model, cx| {
+            if let Some(Reply::Picked(target)) = picked.await {
+                let put = |model: &mut Self, cx: &mut Context<Self>| {
+                    model.put(&path, kind, target, cx);
+                };
+                model.update(cx, put).ok();
+            }
+        })
+        .detach();
+    }
+
     /// Copies the selected entities with all under them, beside the originals, and selects the copies. A batch for each
     /// level of the tree, as a spawn can't name a parent made in the same batch; one gesture, so one undo step.
     pub fn duplicate(&mut self, cx: &mut Context<Self>) {
@@ -536,10 +688,10 @@ impl Model {
         self.scene.as_deref()
     }
 
-    /// The editor is about to end. An engine that listens ends by itself when its view closes.
+    /// This project is done with. An engine that listens ends by itself when its view closes.
     pub fn leave(&mut self) {
-        if self.life == Life::NotResponding
-            && let Some(engine) = self.engine.take()
+        if let Some(engine) = self.engine.take()
+            && matches!(self.life, Life::NotResponding(_) | Life::WaitedFor)
         {
             engine.kill();
         }

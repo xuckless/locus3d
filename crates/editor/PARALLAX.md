@@ -33,3 +33,11 @@ Against Parallax 0.10.1; each was still there in the checkout at 1da5fcb0. One e
 - **Reproduce:** `div().w(px(300.)).child(DropdownMenu::new("m").trigger(Button::new("b").label("One").w_full()))`.
 - **Fix:** `crates/widgets/src/menu.rs`, `DropdownMenu::render`: a style for the wrapper (`trigger_style`, or `.w_full()` when the trigger asks for it), passed on to `Popup`.
 - **Workaround:** none; the buttons are as wide as their text.
+
+## 5. An app cannot tell which of two equal GPUs draws it
+
+- **Needed:** the identity of the GPU that draws the window, so that the engine's process picks the same one. They share frames in its memory.
+- **Happens:** `Window::gpu_specs()` gives `GpuSpecs` with names only. Two cards of one model have the same, and the engine may take the other.
+- **Reproduce:** print `window.gpu_specs()` on a machine with two equal cards. (Read from the code: there is only one card here.)
+- **Fix:** add `device_pci_bus_id` to `GpuSpecs` and fill it from wgpu's `AdapterInfo`, which has it, where the wgpu renderer makes the specs. The engine's wgpu has the same field, so the two can be compared.
+- **Workaround:** `src/shell.rs` passes the name on, and the engine ends with a message when it got a GPU of another name. Two equal cards are not told apart.

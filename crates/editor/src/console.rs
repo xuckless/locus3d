@@ -11,6 +11,7 @@ use parallax::{
 use crate::{
     model::Model,
     panel::{dock_panel, empty},
+    source::Spot,
 };
 
 /// The levels, each with its icon and its button's name.
@@ -26,11 +27,16 @@ pub struct Console {
     hidden: Vec<Level>,
     /// The lines on show, counted from the first one ever.
     lines: Vec<usize>,
+    errors: usize,
     list: ListState,
     focus: FocusHandle,
 }
 
-dock_panel!(Console, "console", "Console");
+// Another tab may be in front when something goes wrong.
+dock_panel!(Console, "console", |console| match console.errors {
+    0 => "Console".to_string(),
+    errors => format!("Console ({errors})"),
+});
 
 impl Console {
     pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
@@ -42,6 +48,7 @@ impl Console {
             model,
             hidden: Vec::new(),
             lines: Vec::new(),
+            errors: 0,
             list,
             focus: cx.focus_handle(),
         }
@@ -53,6 +60,9 @@ impl Console {
             .filter(|(_, log)| !self.hidden.contains(&log.level))
             .map(|(index, _)| model.log_cut + index)
             .collect();
+        self.errors = (model.log.iter())
+            .filter(|log| log.level == Level::Error)
+            .count();
         if lines == self.lines {
             return;
         }
@@ -87,7 +97,9 @@ impl Console {
             return div().into_any_element();
         };
         let colors = cx.theme().colors;
+        let place = Spot::of_log(log);
         div()
+            .id(("line", index))
             .w_full()
             .flex()
             .items_start()
@@ -110,6 +122,14 @@ impl Console {
                     .text_color(colors.muted_foreground)
                     .child(log.from.clone()),
             )
+            .when_some(place, |this, place| {
+                let model = self.model.clone();
+                this.cursor_pointer()
+                    .hover(|style| style.bg(colors.accent.opacity(0.6)))
+                    .on_click(move |_, _, cx| {
+                        model.update(cx, |model, cx| model.open_text(&place, cx));
+                    })
+            })
             .into_any_element()
     }
 }
