@@ -486,7 +486,7 @@ fn serve(listener: UnixListener, heard: Sender<Heard>) -> io::Result<()> {
                 .try_for_each(|message: FromEngine| write_message(&mut outgoing, &message))
         });
         thread::spawn(move || {
-            while let Ok(Some(Request { number, command })) = read_message(&mut incoming) {
+            while let Ok(Some(Request { number, command, .. })) = read_message(&mut incoming) {
                 let (sender, answer) = mpsc::channel();
                 let _ = heard.send(Heard::Command(command, sender));
                 let Ok(result) = answer.recv() else { return };

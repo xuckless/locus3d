@@ -168,3 +168,25 @@ fn a_call_with_a_limit_gives_up_on_a_silent_engine() {
         );
     }
 }
+
+/// A client that knows nothing of gestures sends none, and gets none in its way.
+#[test]
+fn a_gesture_is_optional_on_the_wire() {
+    let command = Command::Undo {};
+    let rows = [
+        (None, json!({"number": 1, "command": {"do": "undo"}})),
+        (
+            Some(7),
+            json!({"number": 1, "command": {"do": "undo"}, "gesture": 7}),
+        ),
+    ];
+    for (gesture, wire) in rows {
+        let request = Request {
+            number: 1,
+            command: command.clone(),
+            gesture,
+        };
+        assert_eq!(serde_json::to_value(&request).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Request>(wire).unwrap(), request);
+    }
+}

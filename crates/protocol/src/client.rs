@@ -77,11 +77,25 @@ impl Client {
 
     /// Asks and waits for the answer.
     pub fn call(&self, command: Command) -> Result<Reply, ClientError> {
-        self.call_within(command, Duration::MAX)
+        self.ask(command, None, Duration::MAX)
     }
 
     /// Like `call`, giving up after `limit`: for callers that must not hang on a frozen engine.
     pub fn call_within(&self, command: Command, limit: Duration) -> Result<Reply, ClientError> {
+        self.ask(command, None, limit)
+    }
+
+    /// Like `call`, for one of several edits that are to be undone together ([`Request::gesture`]).
+    pub fn call_in_gesture(&self, command: Command, gesture: u64) -> Result<Reply, ClientError> {
+        self.ask(command, Some(gesture), Duration::MAX)
+    }
+
+    fn ask(
+        &self,
+        command: Command,
+        gesture: Option<u64>,
+        limit: Duration,
+    ) -> Result<Reply, ClientError> {
         let (answer, wait) = channel();
         let number = {
             let mut line = self.line.lock().unwrap_or_else(PoisonError::into_inner);
@@ -92,7 +106,16 @@ impl Client {
             *next += 1;
             waiting.insert(number, answer);
             // Written under the lock, so two callers' lines never mix.
-            if write_message(&mut &self.stream, &Request { number, command }).is_err() {
+            if write_message(
+                &mut &self.stream,
+                &Request {
+                    number,
+                    command,
+                    gesture,
+                },
+            )
+            .is_err()
+            {
                 *line = Line::Closed;
                 return Err(ClientError::Gone);
             }

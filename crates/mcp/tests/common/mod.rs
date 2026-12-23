@@ -22,7 +22,10 @@ pub fn stand_in(socket: PathBuf) -> Receiver<Command> {
             thread::spawn(move || {
                 let mut incoming = BufReader::new(stream.try_clone().unwrap());
                 let mut out = &stream;
-                while let Ok(Some(Request { number, command })) = read_message(&mut incoming) {
+                while let Ok(Some(Request {
+                    number, command, ..
+                })) = read_message(&mut incoming)
+                {
                     // Status is also how the server probes: not every test cares.
                     let _ = seen.send(command.clone());
                     let result = match command {

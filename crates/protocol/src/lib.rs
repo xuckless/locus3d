@@ -113,6 +113,8 @@ pub enum Command {
 
     /// Choose the entities the editor shows and its gizmo moves; an empty list chooses none. Not an edit: undo skips it.
     Select { ids: Vec<Id> },
+    /// Turn the editor's view to these entities, near enough to fill it. The scene's own cameras stay where they are.
+    Focus { ids: Vec<Id> },
     /// Choose what dragging the gizmo in the view does.
     UseTool { tool: Tool },
     /// The entity seen at a point of the view, in pixels from its top left.
@@ -312,6 +314,9 @@ pub struct Request {
     /// Any number the client has not used yet; the answer carries it.
     pub number: u64,
     pub command: Command,
+    /// Edits of one client that follow each other with the same number are one undo step: a drag in the inspector.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gesture: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
