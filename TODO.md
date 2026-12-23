@@ -22,8 +22,8 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Editor: hierarchy, inspector, console, viewport with picking and gizmos
 - [x] Editor: start screen, projects, asset browser, script errors where they belong
 - [x] Viewport: four-buffer ring, engine off by itself when the editor goes, a heartbeat for a frozen engine, drags that leave the panel, the editor's GPU chosen by name (never tried on a machine with two). Memory does not grow with resizing
-- [ ] Viewport: orbit past the picture's edge, panning, and models dropped where the pointer is
-- [ ] Dmabuf handover: the engine's half is done; Parallax PR 15 waits for a merge and a release. Before AMD or Intel is tried
+- [x] Viewport: orbit, pan, fly and zoom to the pointer; models dropped where the pointer is; the game gets the keys, Shift+Esc gives them back
+- [x] Dmabuf handover between the processes, with Parallax at commit bf147518 until its next release (`tools/parallax.sh`). AMD and Intel not tried
 - [x] Scenes in BSN: save and load
 - [x] Scenes in scenes (Godot's workflow): an instance keeps only what differs from its file
 - [x] Signals: an entity's signal calls a function of another entity's script; connections are data in the scene. The engine emits touched, parted and removed
@@ -37,7 +37,9 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 
 ## Phase 2: Blender bridge and asset cooker
 
-- [ ] Blender add-on (start from Skein): export on save, headless export, live link to the editor
+- [x] Blender add-on (`blender/`): export on save and headless, the engine's components edited on objects
+- [ ] The engine's half: `assets/` watched, components read from models, a model's nodes as entities, `Solid` from a mesh
+- [ ] Live link: an object dragged in Blender moves in the running game
 - [ ] Cooker daemon: file watching, glTF to zero-copy blobs (interleaved vertices, meshlets, bone matrices, BVH), BC7 and ASTC textures, hot reload
 - [ ] Principled BSDF to OpenPBR/MaterialX; unsupported nodes baked to textures
 - [ ] Physics assets from Blender: bone colliders, joint limits, vertex masks
