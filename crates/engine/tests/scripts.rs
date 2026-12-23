@@ -332,7 +332,7 @@ fn both_languages_have_every_function() {
         "Warn there is no entity 99",
         "Warn the entity has no Shape",
         &format!(
-            r#"Warn {bad} invalid length 2, expected a sequence of 3 f32 values; expected something like {{"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0],"translation":[0.0,0.0,0.0]}}"#
+            r#"Warn {bad} invalid length 2, expected a sequence of 3 f32 values; expected something like {{"translation":[0.0,0.0,0.0],"rotation":[0.0,0.0,0.0,1.0],"scale":[1.0,1.0,1.0]}}"#
         ),
         &format!(
             r#"Warn {bad} sizes must be above zero; expected something like {{"Cuboid":{{"size":[1.0,1.0,1.0]}}}}"#

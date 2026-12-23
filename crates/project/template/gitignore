@@ -3,3 +3,5 @@
 # The picture that AGENTS.md has you take
 /view.png
 node_modules/
+# What one player has rebound.
+input.user.json

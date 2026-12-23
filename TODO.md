@@ -20,15 +20,18 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] `locus` command line: the same commands for agents without MCP, and playtest files that CI can run
 - [x] `locus new`: a project with a scene, a playtest and an `AGENTS.md` that teaches an agent the engine, its commands and its scripts; every example in it is run by a test
 - [x] Editor: hierarchy, inspector, console, viewport with picking and gizmos
-- [ ] Editor: open a project, asset browser
-- [ ] Viewport from the spike: four-buffer ring, engine off by itself when the editor goes. Still to add: a heartbeat for a frozen engine, drags that leave the panel, the editor's GPU chosen on two-GPU machines, the engine's memory growth under constant resizing
+- [x] Editor: start screen, projects, asset browser, script errors where they belong
+- [x] Viewport: four-buffer ring, engine off by itself when the editor goes, a heartbeat for a frozen engine, drags that leave the panel, the editor's GPU chosen by name (never tried on a machine with two). Memory does not grow with resizing
+- [ ] Viewport: orbit past the picture's edge, panning, and models dropped where the pointer is
 - [ ] Dmabuf handover: the engine's half is done; Parallax PR 15 waits for a merge and a release. Before AMD or Intel is tried
 - [x] Scenes in BSN: save and load
-- [ ] Scenes: instance a scene in a scene (Godot's workflow), signals
+- [x] Scenes in scenes (Godot's workflow): an instance keeps only what differs from its file
+- [ ] Signals: an entity's signal calls a function of another entity's script
 - [x] Fixed tick (60 Hz) with interpolation; the same playtest gives the same state (seen on one machine)
 - [x] Both script hosts in the engine, with hot reload, typings made from the schema and an example (`examples/runner`)
 - [x] Script templates for a new project: TypeScript, or Rust with `--rust`
-- [ ] Input actions: contexts, rebinding, deadzones, haptics (bevy_enhanced_input)
+- [x] Input actions as data in `input.json`: contexts, rebinding, deadzones, rumble (bevy_enhanced_input). Not tried with a real gamepad
+- [ ] Input actions in scripts
 
 **Exit:** edit a scene, press play, change a script while it runs. An agent can do the same through MCP.
 

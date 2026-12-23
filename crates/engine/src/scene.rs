@@ -30,7 +30,7 @@ use crate::script::Project;
 
 /// The entity's lasting id in a file.
 const ID: &str = "locus::Id";
-/// On an entity that an instance brings: the components it has in its own file and not in this one.
+/// The components an entity would have, from what the others bring along or from an instance's own file, and has not.
 const WITHOUT: &str = "locus::Without";
 
 /// The file the scene came from or was last saved to.
@@ -164,12 +164,17 @@ fn write_entity(
     registry: &TypeRegistry,
 ) -> Result<Entity, String> {
     let (components, without) = match records[&id].as_ref().expect("listed as a child") {
-        Saved::Own(record) => (&record.components, &[][..]),
+        Saved::Own(record) => {
+            let mut gone = record.components.clone();
+            complete(&mut gone, kinds, registry);
+            gone.retain(|name, _| !record.components.contains_key(name));
+            (&record.components, gone.into_keys().collect())
+        }
         Saved::Changed {
             components,
             without,
             ..
-        } => (components, &without[..]),
+        } => (components, without.clone()),
     };
     let mut patches = Vec::new();
     if let Some(name) = components.get("Name").and_then(Value::as_str) {
@@ -203,8 +208,8 @@ fn write_entity(
     Ok(document.create_entity_node(patches))
 }
 
-/// An entity with an id in the file is as the engine saved it, whole. One without was written by hand: it gets an id, from
-/// `next` on, and what its components bring along, as if it were spawned. One whose id is of an instance's making holds
+/// Every entity gets what its components bring along, as if it were spawned, but for what `WITHOUT` names. One without an
+/// id, written by hand, gets one from `next` on. One whose id is of an instance's making holds
 /// what was changed on that entity, and stands right below the instance, wherever the instance's own file has it.
 pub fn from_text(
     text: &str,
@@ -241,8 +246,7 @@ pub fn from_text(
     let mut own = records.keys().filter(|id| !id.is_inner());
     let first = own.next_back().map_or(0, |last| last.0 + 1).max(next);
     let id = |index: usize| Id(first + index as u64);
-    for (index, (parent, mut components)) in nameless.into_iter().enumerate() {
-        complete(&mut components, kinds, registry);
+    for (index, (parent, components)) in nameless.into_iter().enumerate() {
         let parent = match parent {
             Parent::None => None,
             Parent::Known(id) => Some(id),
@@ -337,6 +341,10 @@ impl Reader<'_> {
                 return Err(format!("{path} is there twice on one entity"));
             }
         }
+        if !id.is_some_and(|id: Id| id.is_inner()) {
+            complete(&mut components, self.kinds, self.registry);
+            components.retain(|name, _| !without.contains(name));
+        }
         let this = match id {
             Some(id) => {
                 let parent = match parent {
@@ -351,7 +359,7 @@ impl Reader<'_> {
                     (true, Some(instance)) => Saved::Changed {
                         instance,
                         components,
-                        without: std::mem::take(&mut without),
+                        without,
                     },
                     (true, None) => {
                         return Err(format!("entity {} is not below its instance", id.0));
@@ -367,9 +375,6 @@ impl Reader<'_> {
                 Parent::Nameless(self.nameless.len() - 1)
             }
         };
-        if !without.is_empty() {
-            return Err(format!("{WITHOUT} is for the entities of an instance"));
-        }
         children
             .into_iter()
             .try_for_each(|child| self.entity(child, this))

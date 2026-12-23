@@ -654,6 +654,13 @@ fn a_scene_written_by_hand_gets_ids_and_defaults() {
         scene[2].components["Transform"]["scale"],
         json!([1.0, 1.0, 1.0])
     );
+
+    // Ids of one's own change nothing about that.
+    std::fs::write(&path, "locus::Id(7) locus::Shape::Sphere { radius: 2.0 }").unwrap();
+    engine.call(json!({"do": "open", "path": path}));
+    let scene = engine.scene();
+    assert_eq!(scene[0].id, Id(7));
+    assert_eq!(scene[0].components["Visibility"], json!("Inherited"));
 }
 
 /// JSON schema, as far as the engine's schemas use it. A crate for all of it would have Bevy built twice, for other features
