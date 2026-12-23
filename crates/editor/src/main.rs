@@ -23,16 +23,9 @@ mod viewport;
 
 use std::{env, path::PathBuf, process::ExitCode};
 
-use parallax::{
-    gpui::QuitMode,
-    prelude::*,
-    widgets::actions::{Confirm, SelectDown, SelectUp},
-};
+use parallax::{gpui::QuitMode, prelude::*};
 
-use crate::{
-    editor::After,
-    shell::{Opening, Shell},
-};
+use crate::shell::{Opening, Shell};
 
 const USAGE: &str = "usage: locus-editor [--engine <path>] [<project directory> | <scene file>]";
 
@@ -84,24 +77,10 @@ fn main() -> ExitCode {
         parallax::widgets::init(cx);
         parallax_dock_panels::init(cx);
         parallax_command_palette::init(cx);
-        // The palette's text field keeps these keys for itself (PARALLAX.md).
-        let context = Some("Command > TextField");
-        cx.bind_keys([
-            KeyBinding::new("enter", Confirm { secondary: false }, context),
-            KeyBinding::new("up", SelectUp, context),
-            KeyBinding::new("down", SelectDown, context),
-        ]);
         actions::bind_keys(cx);
-        cx.set_quit_mode(QuitMode::Explicit);
+        cx.set_quit_mode(QuitMode::LastWindowClosed);
         let shell = cx.new(|_| Shell::new(engine));
-        editor::open(shell.clone(), opening, cx);
-        // Parallax's own close button closes the window without asking (PARALLAX.md). The shell is still here, so the
-        // window comes back with the question.
-        cx.on_window_closed(move |cx, _| match shell.read(cx).unsaved(cx) {
-            true => editor::open(shell.clone(), Opening::Asking(After::Quit), cx),
-            false => cx.quit(),
-        })
-        .detach();
+        editor::open(shell, opening, cx);
     });
     match ran {
         Ok(()) => ExitCode::SUCCESS,

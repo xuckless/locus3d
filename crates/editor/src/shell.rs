@@ -1,16 +1,11 @@
-//! What outlives a window: the project that is open, with its engine, and the list of those that were. The window shows
+//! What is behind the window: the project that is open, with its engine, and the list of those that were. The window shows
 //! the editor, or the start screen when no project is open.
 
 use std::path::{Path, PathBuf};
 
 use parallax::{gpui::EntityId, prelude::*};
 
-use crate::{
-    editor::{After, Editor},
-    model::Model,
-    project::Recent,
-    start::Start,
-};
+use crate::{editor::Editor, model::Model, project::Recent, start::Start};
 
 pub struct Shell {
     /// The engine.
@@ -65,10 +60,6 @@ impl Shell {
         }
         cx.notify();
     }
-
-    pub fn unsaved(&self, cx: &App) -> bool {
-        (self.open.as_ref()).is_some_and(|model| model.read(cx).known.unsaved())
-    }
 }
 
 /// What a new window begins with.
@@ -78,8 +69,6 @@ pub enum Opening {
         project: PathBuf,
         scene: Option<PathBuf>,
     },
-    /// A question about the project that is open.
-    Asking(After),
 }
 
 enum Face {
@@ -101,14 +90,9 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let asking = match opening {
-            Opening::Nothing => None,
-            Opening::Project { project, scene } => {
-                shell.update(cx, |shell, cx| shell.start(project, scene, window, cx));
-                None
-            }
-            Opening::Asking(after) => Some(after),
-        };
+        if let Opening::Project { project, scene } = opening {
+            shell.update(cx, |shell, cx| shell.start(project, scene, window, cx));
+        }
         cx.observe_in(&shell, window, |desk, shell, window, cx| {
             let open = shell.read(cx).open.as_ref().map(Entity::entity_id);
             if desk.shown != open {
@@ -118,13 +102,6 @@ impl Desk {
         })
         .detach();
         let (shown, face) = Self::face(&shell, window, cx);
-        if let (Some(after), Face::Editor(editor)) = (asking, &face) {
-            // Dialogs open in `Root`, which the window has only after this.
-            let editor = editor.clone();
-            window.defer(cx, move |window, cx| {
-                editor.update(cx, |editor, cx| editor.guard(after, window, cx));
-            });
-        }
         Self { shown, face }
     }
 

@@ -463,9 +463,10 @@ impl Inspector {
                 })
             })
             .collect();
-        DropdownMenu::new(SharedString::from(place.name()))
+        let menu = DropdownMenu::new(SharedString::from(place.name()))
             .trigger(
                 boxed(place, cx)
+                    .w_full()
                     .accessibility_label(format!("{chosen}, change"))
                     .child(
                         div()
@@ -480,8 +481,9 @@ impl Inspector {
                             .color(colors.muted_foreground),
                     ),
             )
-            .items(items)
-            .into_any_element()
+            .items(items);
+        // In a flex row the menu is only as wide as its button.
+        div().flex_1().min_w_0().child(menu).into_any_element()
     }
 
     fn color(&self, place: &Place, value: &Value, cx: &Context<Self>) -> AnyElement {
