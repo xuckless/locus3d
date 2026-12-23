@@ -9,7 +9,7 @@ A drop-in replacement for Three.js: same API, engine written in Odin, shipped as
 - **State model**: Three-compatible JS classes are facades over typed-array views into engine memory. `mesh.position.x = 5` is a memory store plus a dirty bit, never a WASM call or a postMessage. Math classes (`Vector3`, `Matrix4`, ...) stay pure JS.
 - **Sync queries**: a second instance of the same WASM module runs on the main thread over the same shared memory, exposing read-only query/math entry points (raycast, bounds, world matrices). One implementation, in Odin.
 - **Frame handoff**: `renderer.render()` commits a snapshot of dirty state and wakes the worker. The worker never reads memory the main thread is mutating.
-- **GPU**: WebGPU first (`vendor:wgpu`, WGSL). WebGL2 backend later, behind the same RHI. Nothing above `core/rhi` may call a GPU API directly.
+- **GPU**: WebGPU first (`vendor:wgpu`, WGSL). WebGL2 backend behind the same RHI, built at the start of Phase 2 (owner's decision, 2026-11-18: Firefox on Linux has no WebGPU by default); from then on renderer features land on both backends. Nothing above `core/rhi` may call a GPU API directly.
 - **Custom GLSL** (`ShaderMaterial`, `onBeforeCompile`): a lazy-loaded GLSL-to-WGSL translator chunk, fetched only on first use. Built-in materials are hand-translated WGSL and never pay for it.
 - **Loaders**: native Odin in the worker, translated from Three.js / wamr3d, behind the unchanged Three loader API.
 - **Lifetime**: `dispose()` behaves exactly as in Three.js; `FinalizationRegistry` frees engine slots for facades that were garbage-collected without it.
