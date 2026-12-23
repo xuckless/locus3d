@@ -5,5 +5,16 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# No Bevy here: an MCP client starts this server, so it must be small and quick to build.
 [dependencies]
+base64.workspace = true
+image.workspace = true
 locus-protocol.workspace = true
+rmcp.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

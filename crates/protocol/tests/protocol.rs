@@ -149,3 +149,22 @@ fn a_client_gets_its_answers_news_and_the_end() {
     assert!(matches!(&news[..], [Event::Log(Log { text, .. })] if text == "two\nlines"));
     engine.join().unwrap();
 }
+
+/// The stand-in reads and never answers: only a limit ends the wait.
+#[test]
+fn a_call_with_a_limit_gives_up_on_a_silent_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("engine.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let (client, _events) = Client::connect(&path).unwrap();
+    let (_silent, _) = listener.accept().unwrap();
+    for limit in [
+        std::time::Duration::ZERO,
+        std::time::Duration::from_millis(1),
+    ] {
+        assert!(
+            matches!(client.call_within(Command::Status {}, limit), Err(ClientError::Slow(after)) if after == limit),
+            "{limit:?}"
+        );
+    }
+}

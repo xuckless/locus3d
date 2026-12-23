@@ -16,6 +16,13 @@ schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+base64 = "0.23"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rmcp = { version = "3.15", default-features = false, features = ["server", "transport-io"] }
+tokio = { version = "1", features = ["macros", "rt", "signal"] }
+parallax = "0.10.1"
+parallax-command-palette = "0.10.1"
+parallax-dock-panels = "0.10.1"
 # No Bevy audio: bevy_seedling brings the sound engine (TODO.md, phase 5), and one app has one.
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
 

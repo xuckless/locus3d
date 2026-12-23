@@ -5,9 +5,10 @@ use std::io::{self, BufReader};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 use crate::{
     Command, CommandError, Event, FromEngine, Reply, Request, read_message, write_message,
@@ -21,6 +22,8 @@ pub enum ClientError {
     Refused(#[from] CommandError),
     #[error("the engine is gone")]
     Gone,
+    #[error("the engine did not answer in {0:?}; what was asked may still happen")]
+    Slow(Duration),
 }
 
 /// Who waits for which answer.
@@ -74,8 +77,13 @@ impl Client {
 
     /// Asks and waits for the answer.
     pub fn call(&self, command: Command) -> Result<Reply, ClientError> {
+        self.call_within(command, Duration::MAX)
+    }
+
+    /// Like `call`, giving up after `limit`: for callers that must not hang on a frozen engine.
+    pub fn call_within(&self, command: Command, limit: Duration) -> Result<Reply, ClientError> {
         let (answer, wait) = channel();
-        {
+        let number = {
             let mut line = self.line.lock().unwrap_or_else(PoisonError::into_inner);
             let Line::Open { next, waiting } = &mut *line else {
                 return Err(ClientError::Gone);
@@ -88,8 +96,19 @@ impl Client {
                 *line = Line::Closed;
                 return Err(ClientError::Gone);
             }
+            number
+        };
+        match wait.recv_timeout(limit) {
+            Ok(answer) => Ok(answer?),
+            Err(RecvTimeoutError::Disconnected) => Err(ClientError::Gone),
+            Err(RecvTimeoutError::Timeout) => {
+                let mut line = self.line.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Line::Open { waiting, .. } = &mut *line {
+                    waiting.remove(&number);
+                }
+                Err(ClientError::Slow(limit))
+            }
         }
-        Ok(wait.recv().map_err(|_| ClientError::Gone)??)
     }
 }
 
