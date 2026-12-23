@@ -16,7 +16,7 @@ use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
 use crate::shape::Loading;
-use crate::{TICK_HZ, gizmo, input, pointer, script};
+use crate::{TICK_HZ, action, gizmo, input, pointer, script};
 
 pub type Answer = Result<Reply, CommandError>;
 /// Where an answer goes.
@@ -280,7 +280,11 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             keys,
             buttons,
             pointer,
-        } => done(input::hold(world, &keys, &buttons, pointer)),
+            actions,
+        } => done(input::hold(world, &keys, &buttons, pointer, &actions)),
+        Command::Actions {} => action::list(world).map(Reply::Actions),
+        Command::UseContext { name, active } => done(action::use_context(world, &name, active)),
+        Command::Rebind { action, bindings } => done(action::rebind(world, &action, bindings)),
         Command::NewScene {} => {
             scene::new(world);
             Ok(Reply::Done)
@@ -313,6 +317,9 @@ fn only_looks(command: &Command) -> bool {
         Command::Status {}
             | Command::Types {}
             | Command::Scripts {}
+            | Command::Actions {}
+            | Command::UseContext { .. }
+            | Command::Rebind { .. }
             | Command::Query { .. }
             | Command::Get { .. }
             | Command::Pick { .. }

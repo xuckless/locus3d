@@ -21,6 +21,17 @@ pub use wire::{engine_socket, find_engines, read_message, write_message};
 #[serde(transparent)]
 pub struct Id(pub u64);
 
+impl Id {
+    /// From here on, the ids of entities that an `Instance` brings: worked out from the instance's id and the one the
+    /// entity has in its own file. Below 2^53, so that JavaScript holds them.
+    pub const FIRST_INNER: Self = Self(1 << 52);
+
+    /// Whether the entity comes from a scene that stands in this one.
+    pub fn is_inner(self) -> bool {
+        self >= Self::FIRST_INNER
+    }
+}
+
 /// Component values by type name, short ("Transform") or full where two types share a short name.
 pub type Components = BTreeMap<String, Value>;
 
@@ -50,13 +61,19 @@ pub enum Command {
     Get { id: Id },
 
     /// Make an entity. A Transform is added when none is given. Can be undone.
+    ///
+    /// To put a scene file into this scene, give the entity the component Instance: the file's path in the project, such
+    /// as {"Instance": "scenes/tree.bsn"}. What is in the file appears below the entity, as often as you do it, and
+    /// follows every change of the file. Find it with `query` or `look`; its ids are large and lasting. You can set,
+    /// insert and remove components there and put entities below: this scene keeps only those differences.
     Spawn {
         #[serde(default)]
         components: Components,
         #[serde(default)]
         parent: Option<Id>,
     },
-    /// Delete an entity and its children. Can be undone.
+    /// Delete an entity and its children. Can be undone. What an instance brings can't be deleted one by one while
+    /// editing: open its own file for that, or set its Visibility to "Hidden" here.
     Despawn { id: Id },
     /// Put components on an entity, replacing the ones it has. Fields left out get their default. Can be undone.
     Insert { id: Id, components: Components },
@@ -69,7 +86,8 @@ pub enum Command {
         path: String,
         value: Value,
     },
-    /// Move an entity under another, or to the top with no parent. Its local Transform stays. Can be undone.
+    /// Move an entity under another, or to the top with no parent. Its local Transform stays. Can be undone. What an
+    /// instance brings stays where its own file has it while editing.
     Reparent {
         id: Id,
         #[serde(default)]
@@ -101,6 +119,24 @@ pub enum Command {
         /// How far the pointer moves each tick, in pixels right and down.
         #[serde(default)]
         pointer: [f32; 2],
+        /// The project's actions by name, whatever keys they are on: {"jump": 1, "move": [0, 1]}. One held here ignores
+        /// its inputs, also when it is held at 0.
+        #[serde(default)]
+        actions: BTreeMap<String, Amount>,
+    },
+    /// What the player can do, by name: the project's contexts and actions with their inputs, and their values in the last
+    /// tick. They are data in the project's input.json, {"contexts": [...]} as in the answer. Edit that file to change
+    /// them; a change is taken over at once, also while the game runs.
+    Actions {},
+    /// Turn a context of input.json on or off, until the game ends. With several on, an input goes to the one with the
+    /// highest priority that has an action for it.
+    UseContext { name: String, active: bool },
+    /// The player's own inputs for an action, instead of those in input.json. Kept in input.user.json, for every game after.
+    Rebind {
+        action: String,
+        /// None: back to those in input.json.
+        #[serde(default)]
+        bindings: Option<Vec<Binding>>,
     },
     /// End the game and put the scene back as it was before Play.
     Stop {},
@@ -222,6 +258,113 @@ pub struct Status {
     pub tool: Tool,
 }
 
+/// How much of an action there is: one number for a button (1 is down) or an axis, right and up for a 2D axis.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Amount {
+    One(f32),
+    Two([f32; 2]),
+}
+
+/// Actions that are on and off together, such as those of walking, of driving, of a menu.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Context {
+    pub name: String,
+    /// Higher ones get the inputs first.
+    #[serde(default)]
+    pub priority: u32,
+    /// Whether a game starts with it on.
+    #[serde(default = "yes")]
+    pub active: bool,
+    pub actions: Vec<Action>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Action {
+    /// No other action of the project has it.
+    pub name: String,
+    pub kind: ActionKind,
+    /// They add up.
+    #[serde(default)]
+    pub bindings: Vec<Binding>,
+    /// Of the sum. On a 2D axis it also keeps a diagonal of two keys from being longer than a straight line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dead_zone: Option<DeadZone>,
+    /// The power the value is raised to, after the dead zone: 2 makes small motions finer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curve: Option<f32>,
+    /// Leaves its inputs to other actions too. Else they get none of what this one uses.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shares: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionKind {
+    /// Down or up. Down is half the way of an input that has a way.
+    Button,
+    Axis,
+    /// Right and up.
+    Axis2,
+}
+
+/// An input that an action listens to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Binding {
+    /// A key as in `hold`; "MouseLeft", "MouseMiddle", "MouseRight"; "MouseX", "MouseY" (pixels right and down in a tick),
+    /// "WheelX", "WheelY"; or "Gamepad" and one of its buttons or sticks, such as "GamepadSouth", "GamepadDPadUp",
+    /// "GamepadRightTrigger2", "GamepadLeftStickX".
+    pub input: String,
+    /// What it gives when it is fully down, right and up: [0, 1] for "KeyW" to walk on, [-1, 0] for "KeyA". An axis has
+    /// only the first number. Also turns an input round and scales it.
+    #[serde(default = "rightward")]
+    pub to: [f32; 2],
+    /// Of this input alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dead_zone: Option<DeadZone>,
+}
+
+fn rightward() -> [f32; 2] {
+    [1.0, 0.0]
+}
+
+/// Values up to `lower` count as 0, those from `upper` on as 1.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct DeadZone {
+    pub lower: f32,
+    pub upper: f32,
+    /// For each axis of a 2D axis alone, not for its length.
+    pub each_axis: bool,
+}
+
+impl Default for DeadZone {
+    fn default() -> Self {
+        Self {
+            lower: 0.2,
+            upper: 1.0,
+            each_axis: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Actions {
+    /// As in input.json, with `active` as it is now.
+    pub contexts: Vec<Context>,
+    /// The player's own inputs, by action.
+    pub rebound: BTreeMap<String, Vec<Binding>>,
+    /// Of every action, in the last tick.
+    pub values: BTreeMap<String, Amount>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Entity {
     pub id: Id,
@@ -284,6 +427,7 @@ pub enum Reply {
     Batch(Vec<Reply>),
     Seen(Vec<Seen>),
     Hit(Option<Hit>),
+    Actions(Actions),
 }
 
 /// Why a command did nothing. A failed command never leaves a half-made change.
@@ -308,6 +452,12 @@ pub enum CommandError {
     NotAnEdit(String),
     #[error("an entity can't be moved under itself or its own child")]
     ParentLoop,
+    /// The change would take more than a difference to that file can say.
+    #[error(
+        "it is part of {scene}, which entity {} is an instance of: open that file to delete or move it or to change \
+         its Instance; here its components can be changed, and Visibility \"Hidden\" hides it", .instance.0
+    )]
+    PartOfScene { instance: Id, scene: String },
     #[error("nothing to undo or redo")]
     NoHistory,
     #[error("not possible while the engine is in {0:?} mode")]

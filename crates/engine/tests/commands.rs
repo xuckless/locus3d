@@ -12,6 +12,7 @@ use bevy::window::PrimaryWindow;
 use common::{Engine, command};
 use locus_engine::Screen;
 use locus_engine::edit::Gesture;
+use locus_engine::script::Project;
 use locus_protocol::{Command, CommandError, Id, Mode, Reply, Tool};
 use schemars::schema_for;
 use serde_json::{Value, json};
@@ -84,6 +85,12 @@ fn every_command_in_every_mode() {
         (json!({"do": "pause"}), ALWAYS),
         (json!({"do": "step", "ticks": 1}), [false, false, true]),
         (json!({"do": "hold", "keys": ["KeyW"]}), ALWAYS),
+        (json!({"do": "actions"}), ALWAYS),
+        (
+            json!({"do": "use_context", "name": "all", "active": false}),
+            [false, true, true],
+        ),
+        (json!({"do": "rebind", "action": "jump"}), ALWAYS),
         (json!({"do": "stop"}), ALWAYS),
         (json!({"do": "new_scene"}), EDIT),
         (json!({"do": "open", "path": file}), EDIT),
@@ -119,6 +126,10 @@ fn every_command_in_every_mode() {
     assert_eq!(covered, all);
 
     let mut engine = furnished();
+    let input =
+        json!({"contexts": [{"name": "all", "actions": [{"name": "jump", "kind": "button"}]}]});
+    std::fs::write(dir.path().join("input.json"), input.to_string()).unwrap();
+    engine.0.insert_resource(Project(dir.path().into()));
     engine.call(json!({"do": "save", "path": file}));
     for (row, works) in rows {
         for (mode, works) in MODES.into_iter().zip(works) {
@@ -703,6 +714,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
     let expected = [
         "Camera3d",
         "DirectionalLight",
+        "Instance",
         "Lens",
         "Model",
         "Name",

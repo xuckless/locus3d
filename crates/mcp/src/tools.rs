@@ -17,6 +17,7 @@ const READ_ONLY: &[&str] = &[
     "get",
     "pick",
     "look",
+    "actions",
     "cast",
     "engine_list",
     "engine_log",

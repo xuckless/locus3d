@@ -3,6 +3,8 @@
 //! Bevy keeps "just pressed" for a frame, and a frame may hold no tick or many. So the game's ticks get input resources of
 //! their own, swapped in while they run, in which a press is new for exactly one tick.
 
+use std::collections::BTreeMap;
+
 use bevy::ecs::component::Mutable;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::input::keyboard::{Key, KeyboardInput, keyboard_input_system};
@@ -15,14 +17,14 @@ use bevy::prelude::*;
 use bevy::reflect::enums::{DynamicEnum, DynamicVariant, Enum, VariantInfo};
 use bevy::reflect::{TypeInfo, Typed};
 use bevy::window::{CursorGrabMode, CursorMoved, CursorOptions, PrimaryWindow};
-use locus_protocol::{CommandError, PointerButton};
+use locus_protocol::{Amount, CommandError, PointerButton};
 
 use crate::author::close;
-use crate::mode;
 use crate::script::Moment;
+use crate::{action, mode};
 
 /// The buttons of the mouse, as scripts call them.
-const BUTTONS: [(&str, MouseButton); 3] = [
+pub const BUTTONS: [(&str, MouseButton); 3] = [
     ("MouseLeft", MouseButton::Left),
     ("MouseMiddle", MouseButton::Middle),
     ("MouseRight", MouseButton::Right),
@@ -39,6 +41,8 @@ struct Down {
 struct Hold {
     wanted: Down,
     pointer: Vec2,
+    /// By action.
+    actions: BTreeMap<String, Vec2>,
     /// What the messages sent so far have pressed.
     sent: Down,
 }
@@ -181,13 +185,15 @@ fn window(world: &mut World) -> Entity {
     windows.single(world).unwrap_or(Entity::PLACEHOLDER)
 }
 
-/// The `Hold` command. An unknown key name changes nothing.
+/// The `Hold` command. An unknown name changes nothing.
 pub fn hold(
     world: &mut World,
     keys: &[String],
     buttons: &[PointerButton],
     pointer: [f32; 2],
+    actions: &BTreeMap<String, Amount>,
 ) -> Result<(), CommandError> {
+    let actions = action::held(world, actions)?;
     let button = |button: &PointerButton| match button {
         PointerButton::Left => MouseButton::Left,
         PointerButton::Middle => MouseButton::Middle,
@@ -203,7 +209,13 @@ pub fn hold(
     let mut hold = world.resource_mut::<Hold>();
     hold.wanted = wanted;
     hold.pointer = pointer.into();
+    hold.actions = actions;
     Ok(())
+}
+
+/// The actions the `Hold` command holds, with their values.
+pub fn held(world: &World) -> &BTreeMap<String, Vec2> {
+    &world.resource::<Hold>().actions
 }
 
 /// Lets go of everything at once, for the end of a game.
@@ -211,6 +223,7 @@ pub fn let_go(world: &mut World) {
     let mut hold = world.resource_mut::<Hold>();
     hold.wanted = Down::default();
     hold.pointer = Vec2::ZERO;
+    hold.actions.clear();
     press(world);
 }
 
@@ -246,14 +259,18 @@ pub fn pointer(world: &World) -> Vec2 {
 
 /// Of every key and button that `is` knows.
 pub fn names() -> impl Iterator<Item = &'static str> {
-    let TypeInfo::Enum(info) = KeyCode::type_info() else {
-        unreachable!("KeyCode is an enum");
+    variants::<KeyCode>().chain(BUTTONS.map(|(name, _)| name))
+}
+
+/// The names `named` knows.
+pub fn variants<T: Typed>() -> impl Iterator<Item = &'static str> {
+    let TypeInfo::Enum(info) = T::type_info() else {
+        unreachable!("only asked of enums");
     };
-    let keys = info
+    let units = info
         .iter()
-        .filter(|key| matches!(key, VariantInfo::Unit(_)));
-    keys.map(VariantInfo::name)
-        .chain(BUTTONS.map(|(name, _)| name))
+        .filter(|variant| matches!(variant, VariantInfo::Unit(_)));
+    units.map(VariantInfo::name)
 }
 
 fn key(name: &str) -> Result<KeyCode, CommandError> {
@@ -266,7 +283,7 @@ fn key(name: &str) -> Result<KeyCode, CommandError> {
 }
 
 /// The variant without fields of this name.
-fn named<T: Enum + FromReflect + Typed>(name: &str) -> Option<T> {
+pub fn named<T: Enum + FromReflect + Typed>(name: &str) -> Option<T> {
     let TypeInfo::Enum(info) = T::type_info() else {
         return None;
     };

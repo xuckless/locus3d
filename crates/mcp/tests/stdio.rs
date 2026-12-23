@@ -203,6 +203,7 @@ fn arguments_become_commands_and_replies_come_back() {
                 keys: vec!["KeyW".into()],
                 buttons: vec![],
                 pointer: [0.0, 0.0],
+                actions: [].into(),
             },
         ),
         (
