@@ -23,9 +23,9 @@ base64 = "0.23"
 image = { version = "0.25", default-features = false, features = ["png"] }
 rmcp = { version = "3.15", default-features = false, features = ["server", "transport-io"] }
 tokio = { version = "1", features = ["macros", "rt", "signal"] }
-parallax = "0.10.1"
-parallax-command-palette = "0.10.1"
-parallax-dock-panels = "0.10.1"
+parallax = { version = "0.10.1", path = "../parallax-locus3d/crates/parallax" }
+parallax-command-palette = { version = "0.10.1", path = "../parallax-locus3d/plugins/command-palette" }
+parallax-dock-panels = { version = "0.10.1", path = "../parallax-locus3d/plugins/dock-panels" }
 # No Bevy audio: bevy_seedling brings the sound engine (TODO.md, phase 5), and one app has one.
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
 avian3d = { version = "0.8.0", default-features = false, features = ["3d", "parry-f32", "xpbd_joints", "parallel"] }
@@ -54,3 +54,31 @@ wgpu = { version = "30", default-features = false, features = ["vulkan"] }
 opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
+
+# Parallax after 0.10.1, until its next release: commit bf147518 checked out in ../parallax-locus3d, where
+# scripts/apply-patches.sh makes these. Then these rows go, and the paths in the dependencies above.
+[patch.crates-io]
+parallax-accesskit-atspi-common = { path = "../parallax-locus3d/build/parallax-gpui/parallax-accesskit-atspi-common" }
+parallax-accesskit-macos = { path = "../parallax-locus3d/build/parallax-gpui/parallax-accesskit-macos" }
+parallax-accesskit-unix = { path = "../parallax-locus3d/build/parallax-gpui/parallax-accesskit-unix" }
+parallax-accesskit-windows = { path = "../parallax-locus3d/build/parallax-gpui/parallax-accesskit-windows" }
+parallax-gpui = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui" }
+parallax-gpui-apple = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-apple" }
+parallax-gpui-bench-metrics = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-bench-metrics" }
+parallax-gpui-d3d11 = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-d3d11" }
+parallax-gpui-derive-refineable = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-derive-refineable" }
+parallax-gpui-http-client = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-http-client" }
+parallax-gpui-ios = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-ios" }
+parallax-gpui-linux = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-linux" }
+parallax-gpui-macos = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-macos" }
+parallax-gpui-macros = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-macros" }
+parallax-gpui-metal = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-metal" }
+parallax-gpui-platform = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-platform" }
+parallax-gpui-refineable = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-refineable" }
+parallax-gpui-scheduler = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-scheduler" }
+parallax-gpui-shared-string = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-shared-string" }
+parallax-gpui-sum-tree = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-sum-tree" }
+parallax-gpui-util = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-util" }
+parallax-gpui-web = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-web" }
+parallax-gpui-wgpu = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-wgpu" }
+parallax-gpui-windows = { path = "../parallax-locus3d/build/parallax-gpui/parallax-gpui-windows" }
