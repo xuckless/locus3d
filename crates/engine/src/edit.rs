@@ -10,8 +10,11 @@ use serde_json::Value;
 
 use crate::author::{Authored, component_of};
 use crate::ids::{Ids, SceneId};
+use crate::instance::{self, Inner, Instance, Placed, Source, Templates};
 use crate::look::Selection;
 use crate::mode::Game;
+use crate::scene::SceneFile;
+use crate::script::Project;
 
 /// An entity as people and agents made it.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,8 +23,21 @@ pub struct Record {
     pub components: Components,
 }
 
+/// An entity as scene files and the history hold it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Saved {
+    Own(Record),
+    /// One that an instance brings: only how it differs from its own file.
+    Changed {
+        instance: Id,
+        components: Components,
+        /// The components it has in its file and not here.
+        without: Vec<String>,
+    },
+}
+
 /// Entities by id; `None` for one that is not there.
-pub type Records = BTreeMap<Id, Option<Record>>;
+pub type Records = BTreeMap<Id, Option<Saved>>;
 
 struct Edit {
     before: Records,
@@ -132,11 +148,45 @@ struct Draft<'w> {
     world: &'w World,
     registry: &'w TypeRegistry,
     kinds: &'w Authored,
-    changed: Records,
+    changed: BTreeMap<Id, Option<Record>>,
     next: u64,
+    templates: &'w mut Templates,
 }
 
 impl Draft<'_> {
+    /// What the file of an instance says of the entity, if one brought it.
+    fn inner(&self, id: Id) -> Option<&Inner> {
+        self.world.get(self.world.resource::<Ids>().get(id)?)
+    }
+
+    /// Refuses what the difference to a file can't hold.
+    fn part_of_scene(&self, inner: &Inner) -> CommandError {
+        let ids = self.world.resource::<Ids>();
+        let instance =
+            (ids.get(inner.instance)).and_then(|entity| self.world.get::<Instance>(entity));
+        CommandError::PartOfScene {
+            instance: inner.instance,
+            scene: instance.cloned().unwrap_or_default().0,
+        }
+    }
+
+    /// Whether the entity may be deleted or moved. In a game everything may: Stop puts the scene back.
+    fn is_free(&self, id: Id) -> Result<(), CommandError> {
+        let editing = self.world.resource::<Game>().mode() == Mode::Edit;
+        match self.inner(id).filter(|_| editing) {
+            Some(inner) => Err(self.part_of_scene(inner)),
+            None => Ok(()),
+        }
+    }
+
+    fn doom(&mut self, id: Id) {
+        let mut doomed = vec![id];
+        while let Some(id) = doomed.pop() {
+            doomed.extend(self.children(id));
+            self.changed.insert(id, None);
+        }
+    }
+
     fn record(&self, id: Id) -> Result<Record, CommandError> {
         let changed = self.changed.get(&id).cloned();
         changed
@@ -144,8 +194,37 @@ impl Draft<'_> {
             .ok_or(CommandError::NoEntity(id))
     }
 
-    fn put(&mut self, id: Id, record: Record) {
+    fn put(&mut self, id: Id, record: Record) -> Result<(), CommandError> {
+        let was = self.record(id).ok();
+        let file = instance::file_of(&record.components);
+        if file
+            != was
+                .as_ref()
+                .and_then(|was| instance::file_of(&was.components))
+        {
+            if let Some(inner) = self.inner(id) {
+                return Err(self.part_of_scene(inner));
+            }
+            if let Some(file) = file {
+                let Project(project) = self.world.resource();
+                let scene = self.world.resource::<SceneFile>().0.as_ref();
+                let scene = scene.and_then(|scene| instance::name_in(project, scene));
+                let source = Source {
+                    project,
+                    kinds: self.kinds,
+                    registry: self.registry,
+                };
+                (self.templates.need(file, scene.as_deref(), source))
+                    .map_err(CommandError::File)?;
+            }
+            for child in self.children(id) {
+                if self.inner(child).is_some() {
+                    self.doom(child);
+                }
+            }
+        }
         self.changed.insert(id, Some(record));
+        Ok(())
     }
 
     fn children(&self, parent: Id) -> Vec<Id> {
@@ -196,21 +275,18 @@ impl Draft<'_> {
                 complete(&mut record.components, self.kinds, self.registry);
                 let id = Id(self.next);
                 self.next += 1;
-                self.put(id, record);
+                self.put(id, record)?;
                 return Ok(Reply::Spawned(id));
             }
             Command::Despawn { id } => {
                 self.record(*id)?;
-                let mut doomed = vec![*id];
-                while let Some(id) = doomed.pop() {
-                    doomed.extend(self.children(id));
-                    self.changed.insert(id, None);
-                }
+                self.is_free(*id)?;
+                self.doom(*id);
             }
             Command::Insert { id, components } => {
                 let mut record = self.record(*id)?;
                 self.add(&mut record, components)?;
-                self.put(*id, record);
+                self.put(*id, record)?;
             }
             Command::Remove { id, components } => {
                 let mut record = self.record(*id)?;
@@ -219,7 +295,7 @@ impl Draft<'_> {
                     (record.components.remove(name))
                         .ok_or_else(|| CommandError::NoComponent(name.into()))?;
                 }
-                self.put(*id, record);
+                self.put(*id, record)?;
             }
             Command::Set {
                 id,
@@ -232,7 +308,7 @@ impl Draft<'_> {
                 let now = (record.components.get_mut(kind.name))
                     .ok_or_else(|| CommandError::NoComponent(kind.name.into()))?;
                 *now = kind.set(self.registry, now, path, value)?;
-                self.put(*id, record);
+                self.put(*id, record)?;
             }
             Command::Reparent { id, parent } => {
                 let mut record = self.record(*id)?;
@@ -243,8 +319,9 @@ impl Draft<'_> {
                     }
                     above = self.record(ancestor)?.parent;
                 }
+                self.is_free(*id)?;
                 record.parent = *parent;
-                self.put(*id, record);
+                self.put(*id, record)?;
             }
             other => {
                 let json = serde_json::to_value(other).expect("commands are JSON");
@@ -291,14 +368,48 @@ pub fn carry_out(
     command: &Command,
     gesture: Option<Gesture>,
 ) -> Result<Reply, CommandError> {
-    let registry = world.resource::<AppTypeRegistry>().clone();
-    let registry = registry.read();
+    // Out of the world while the draft reads files into it.
+    let mut templates = std::mem::take(&mut *world.resource_mut::<Templates>());
+    let drafted = draft(world, command, &mut templates);
+    world.insert_resource(templates);
+    let (reply, changed, next) = drafted?;
+    let before = changed.keys().map(|id| (*id, save(world, *id))).collect();
+    let mut after = Records::new();
+    for (id, record) in changed {
+        let entity = world.resource::<Ids>().get(id);
+        let inner = entity.and_then(|entity| world.get::<Inner>(entity));
+        let saved = record.map(|record| match inner {
+            Some(inner) if record.parent == Some(inner.parent) => inner.change(record),
+            _ => Saved::Own(record),
+        });
+        // One that a game moves away from its instance is its own from then on.
+        if let (Some(entity), Some(Saved::Own(_))) = (entity, &saved) {
+            world.entity_mut(entity).remove::<Inner>();
+        }
+        after.insert(id, saved);
+    }
+    world.resource_mut::<Ids>().next = next;
+    apply(world, &after);
+    record(world, before, after, gesture);
+    Ok(reply)
+}
+
+type Drafted = (Reply, BTreeMap<Id, Option<Record>>, u64);
+
+/// Works an edit out: the answer, the entities it changes, and the next new id.
+fn draft(
+    world: &World,
+    command: &Command,
+    templates: &mut Templates,
+) -> Result<Drafted, CommandError> {
+    let registry = world.resource::<AppTypeRegistry>().read();
     let mut draft = Draft {
         world,
         registry: &registry,
         kinds: world.resource::<Authored>(),
-        changed: Records::new(),
+        changed: BTreeMap::new(),
         next: world.resource::<Ids>().next,
+        templates,
     };
     let reply = match command {
         Command::Batch { edits } => {
@@ -312,13 +423,7 @@ pub fn carry_out(
         }
         edit => draft.edit(edit)?,
     };
-    let (after, next) = (draft.changed, draft.next);
-    let before = after.keys().map(|id| (*id, read(world, *id))).collect();
-    drop(registry);
-    world.resource_mut::<Ids>().next = next;
-    apply(world, &after);
-    record(world, before, after, gesture);
-    Ok(reply)
+    Ok((reply, draft.changed, draft.next))
 }
 
 /// Notes a change that is already in the world.
@@ -397,32 +502,68 @@ pub fn find(world: &World, with: &[String], without: &[String]) -> Result<Vec<Id
     Ok(ids.all().into_iter().filter(fits).collect())
 }
 
-/// The whole scene as it is in the world now.
+/// An entity as it is in the world now, as the history holds it.
+pub fn save(world: &World, id: Id) -> Option<Saved> {
+    let record = read(world, id)?;
+    let entity = world.resource::<Ids>().get(id)?;
+    Some(match world.get::<Inner>(entity) {
+        Some(inner) => inner.change(record),
+        None => Saved::Own(record),
+    })
+}
+
+/// The whole scene as it is in the world now, as its file holds it.
 pub fn read_all(world: &World) -> Records {
     let ids = world.resource::<Ids>().all();
-    ids.into_iter().map(|id| (id, read(world, id))).collect()
+    let mut all: Records = ids.into_iter().map(|id| (id, save(world, id))).collect();
+    let parents: Vec<Id> = (all.values())
+        .filter_map(|saved| match saved {
+            Some(Saved::Own(record)) => record.parent,
+            _ => None,
+        })
+        .collect();
+    // One that is as in its own file is worth a line only for what was put below it.
+    all.retain(|id, saved| match saved {
+        Some(Saved::Changed {
+            components,
+            without,
+            ..
+        }) => !components.is_empty() || !without.is_empty() || parents.contains(id),
+        _ => true,
+    });
+    all
 }
 
 /// Makes the entities in the world what the records say.
 pub fn apply(world: &mut World, records: &Records) {
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
+    let live = |id: Id| world.resource::<Ids>().get(id);
+    let made = world.resource::<Templates>().place(
+        records,
+        |id| world.get::<Inner>(live(id)?).cloned(),
+        |id, file| {
+            let instance = live(id).and_then(|entity| world.get::<Instance>(entity));
+            instance.is_some_and(|instance| instance.0 == file)
+        },
+    );
+    let outgrown = instance::outgrown(world, records);
     world.resource_scope(|world, kinds: Mut<Authored>| {
-        let made: Vec<_> = (records.iter())
-            .filter_map(|(id, record)| Some((*id, record.as_ref()?)))
-            .collect();
-        for (id, _) in &made {
-            if world.resource::<Ids>().get(*id).is_none() {
-                world.spawn(SceneId(*id));
+        for (id, Placed { inner, .. }) in &made {
+            let entity = match world.resource::<Ids>().get(*id) {
+                Some(entity) => entity,
+                None => world.spawn(SceneId(*id)).id(),
+            };
+            if let Some(inner) = inner {
+                world.entity_mut(entity).insert(inner.clone());
             }
         }
         // Now that every parent exists.
-        for (id, record) in &made {
+        for (id, Placed { record, .. }) in &made {
             let ids = world.resource::<Ids>();
             let entity = ids.get(*id).expect("made above");
-            let parent = record
-                .parent
-                .map(|parent| ids.get(parent).expect("records are whole"));
+            // An undone edit may be of one below an entity that is gone from its instance's file since.
+            let parent = record.parent.and_then(|parent| ids.get(parent));
             if world.get::<ChildOf>(entity).map(ChildOf::parent) != parent {
                 match parent {
                     Some(parent) => world.entity_mut(entity).insert(ChildOf(parent)),
@@ -432,10 +573,10 @@ pub fn apply(world: &mut World, records: &Records) {
         }
         // The places of all come first: a new body takes its own from them, for the rays cast before the next tick.
         let place = kinds.find("Transform").expect("authored").name;
-        for (id, record, places) in [true, false]
-            .into_iter()
-            .flat_map(|places| made.iter().map(move |(id, record)| (id, record, places)))
-        {
+        for (id, record, places) in [true, false].into_iter().flat_map(|places| {
+            made.iter()
+                .map(move |(id, made)| (id, &made.record, places))
+        }) {
             let entity = world.resource::<Ids>().get(*id).expect("made above");
             let mut entity = world.entity_mut(entity);
             let values = record.components.iter();
@@ -463,10 +604,15 @@ pub fn apply(world: &mut World, records: &Records) {
             }
         }
     });
-    // Last, so that a child that moved away from a deleted parent lives.
-    for (id, _) in records.iter().filter(|(_, record)| record.is_none()) {
-        if let Some(entity) = world.resource::<Ids>().get(*id) {
-            world.despawn(entity);
+    // Last, so that a child that moved away from a deleted parent lives. An instance's new file may have an entity of the
+    // same id as one that goes with the old.
+    let gone = (records.iter()).filter(|(id, saved)| saved.is_none() && !made.contains_key(id));
+    let gone: Vec<Entity> = gone
+        .filter_map(|(id, _)| world.resource::<Ids>().get(*id))
+        .collect();
+    for entity in gone.into_iter().chain(outgrown) {
+        if let Ok(entity) = world.get_entity_mut(entity) {
+            entity.despawn();
         }
     }
     world.flush();

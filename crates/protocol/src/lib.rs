@@ -21,6 +21,17 @@ pub use wire::{engine_socket, find_engines, read_message, write_message};
 #[serde(transparent)]
 pub struct Id(pub u64);
 
+impl Id {
+    /// From here on, the ids of entities that an `Instance` brings: worked out from the instance's id and the one the
+    /// entity has in its own file. Below 2^53, so that JavaScript holds them.
+    pub const FIRST_INNER: Self = Self(1 << 52);
+
+    /// Whether the entity comes from a scene that stands in this one.
+    pub fn is_inner(self) -> bool {
+        self >= Self::FIRST_INNER
+    }
+}
+
 /// Component values by type name, short ("Transform") or full where two types share a short name.
 pub type Components = BTreeMap<String, Value>;
 
@@ -50,13 +61,19 @@ pub enum Command {
     Get { id: Id },
 
     /// Make an entity. A Transform is added when none is given. Can be undone.
+    ///
+    /// To put a scene file into this scene, give the entity the component Instance: the file's path in the project, such
+    /// as {"Instance": "scenes/tree.bsn"}. What is in the file appears below the entity, as often as you do it, and
+    /// follows every change of the file. Find it with `query` or `look`; its ids are large and lasting. You can set,
+    /// insert and remove components there and put entities below: this scene keeps only those differences.
     Spawn {
         #[serde(default)]
         components: Components,
         #[serde(default)]
         parent: Option<Id>,
     },
-    /// Delete an entity and its children. Can be undone.
+    /// Delete an entity and its children. Can be undone. What an instance brings can't be deleted one by one while
+    /// editing: open its own file for that, or set its Visibility to "Hidden" here.
     Despawn { id: Id },
     /// Put components on an entity, replacing the ones it has. Fields left out get their default. Can be undone.
     Insert { id: Id, components: Components },
@@ -69,7 +86,8 @@ pub enum Command {
         path: String,
         value: Value,
     },
-    /// Move an entity under another, or to the top with no parent. Its local Transform stays. Can be undone.
+    /// Move an entity under another, or to the top with no parent. Its local Transform stays. Can be undone. What an
+    /// instance brings stays where its own file has it while editing.
     Reparent {
         id: Id,
         #[serde(default)]
@@ -308,6 +326,12 @@ pub enum CommandError {
     NotAnEdit(String),
     #[error("an entity can't be moved under itself or its own child")]
     ParentLoop,
+    /// The change would take more than a difference to that file can say.
+    #[error(
+        "it is part of {scene}, which entity {} is an instance of: open that file to delete or move it or to change \
+         its Instance; here its components can be changed, and Visibility \"Hidden\" hides it", .instance.0
+    )]
+    PartOfScene { instance: Id, scene: String },
     #[error("nothing to undo or redo")]
     NoHistory,
     #[error("not possible while the engine is in {0:?} mode")]

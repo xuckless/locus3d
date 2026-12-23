@@ -96,7 +96,7 @@ fn note(world: &mut World, drag: Drag) {
     if let Drag::Moving { before, .. } = drag {
         let after = before
             .keys()
-            .map(|id| (*id, edit::read(world, *id)))
+            .map(|id| (*id, edit::save(world, *id)))
             .collect();
         edit::record(world, before, after, None);
     }
@@ -162,7 +162,7 @@ fn begin(world: &mut World, grip: Entity) -> Drag {
         grip: world.get::<Transform>(grip).copied().unwrap_or_default(),
         before: held
             .iter()
-            .map(|held| (held.id, edit::read(world, held.id)))
+            .map(|held| (held.id, edit::save(world, held.id)))
             .collect(),
         held,
     }

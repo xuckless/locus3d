@@ -22,12 +22,16 @@ use serde_json::{Value, json};
 
 use crate::author::Authored;
 use crate::cameras;
-use crate::edit::{self, History, Record, Records, complete};
+use crate::edit::{self, History, Record, Records, Saved, complete};
 use crate::ids::Ids;
+use crate::instance::{self, Source, Templates};
 use crate::mode::Game;
+use crate::script::Project;
 
 /// The entity's lasting id in a file.
 const ID: &str = "locus::Id";
+/// On an entity that an instance brings: the components it has in its own file and not in this one.
+const WITHOUT: &str = "locus::Without";
 
 /// The file the scene came from or was last saved to.
 #[derive(Resource, Default)]
@@ -61,13 +65,25 @@ pub fn open(world: &mut World, path: &Path) -> Result<(), CommandError> {
     let text = fs::read_to_string(path).map_err(|error| file_error(path, error))?;
     let registry = world.resource::<AppTypeRegistry>().read();
     let next = world.resource::<Ids>().next;
-    let records = from_text(&text, world.resource(), &registry, next);
+    let Project(project) = world.resource();
+    let source = Source {
+        project,
+        kinds: world.resource(),
+        registry: &registry,
+    };
+    // The files as they are now. Those of the scene before went with its history.
+    let mut templates = Templates::default();
+    let records = from_text(&text, source.kinds, &registry, next).and_then(|records| {
+        let scene = instance::name_in(project, path);
+        templates.need_all(&records, scene.as_deref(), source)?;
+        Ok(records)
+    });
     drop(registry);
-    show(
-        world,
-        &records.map_err(|error| file_error(path, error))?,
-        Some(path.into()),
-    );
+    let records = records.map_err(|error| file_error(path, error))?;
+    // No entity of the old scene may be left when the new files are there.
+    show(world, &Records::new(), None);
+    world.insert_resource(templates);
+    show(world, &records, Some(path.into()));
     Ok(())
 }
 
@@ -80,6 +96,15 @@ pub fn save(world: &mut World, path: Option<&Path>) -> Result<(), CommandError> 
         Some(before) => before.clone(),
         None => edit::read_all(world),
     };
+    let Project(project) = world.resource();
+    if let Some(name) = instance::name_in(project, &path)
+        && world.resource::<Templates>().stands_in(&name, &records)
+    {
+        return Err(file_error(
+            &path,
+            "it stands in this scene, which would then stand in itself",
+        ));
+    }
     let registry = world.resource::<AppTypeRegistry>().read();
     let text = to_text(&records, world.resource(), &registry);
     drop(registry);
@@ -91,6 +116,8 @@ pub fn save(world: &mut World, path: Option<&Path>) -> Result<(), CommandError> 
         .map_err(|error| file_error(&path, error))?;
     world.resource_mut::<History>().mark_saved();
     world.insert_resource(SceneFile(Some(path)));
+    // The file may be one that is used as an instance next.
+    instance::refresh(world);
     Ok(())
 }
 
@@ -100,11 +127,13 @@ pub fn to_text(
     registry: &TypeRegistry,
 ) -> Result<String, String> {
     let mut children: BTreeMap<Option<Id>, Vec<Id>> = BTreeMap::new();
-    for (id, record) in records {
-        let record = record
-            .as_ref()
-            .ok_or("a scene can't hold a deleted entity")?;
-        children.entry(record.parent).or_default().push(*id);
+    for (id, saved) in records {
+        let parent = match saved.as_ref() {
+            Some(Saved::Own(record)) => record.parent,
+            Some(Saved::Changed { instance, .. }) => Some(*instance),
+            None => return Err("a scene can't hold a deleted entity".into()),
+        };
+        children.entry(parent).or_default().push(*id);
     }
     let mut document = SceneBsnAst::default();
     for id in children.get(&None).into_iter().flatten() {
@@ -130,16 +159,32 @@ fn write_entity(
     kinds: &Authored,
     registry: &TypeRegistry,
 ) -> Result<Entity, String> {
-    let record = records[&id].as_ref().expect("listed as a child");
+    let (components, without) = match records[&id].as_ref().expect("listed as a child") {
+        Saved::Own(record) => (&record.components, &[][..]),
+        Saved::Changed {
+            components,
+            without,
+            ..
+        } => (components, &without[..]),
+    };
     let mut patches = Vec::new();
-    if let Some(name) = record.components.get("Name").and_then(Value::as_str) {
+    if let Some(name) = components.get("Name").and_then(Value::as_str) {
         patches.push(BsnPatch::Name(name.into()));
     }
     patches.push(BsnPatch::TupleStruct(BsnTupleStructData {
         type_path: ID.into(),
         values: vec![BsnValue::Int(id.0.into())],
     }));
-    for (name, value) in record.components.iter().filter(|(name, _)| *name != "Name") {
+    if !without.is_empty() {
+        patches.push(BsnPatch::TupleStruct(BsnTupleStructData {
+            type_path: WITHOUT.into(),
+            values: (without.iter())
+                .map(|name| Ok(BsnValue::String(kinds.find(name)?.path.into())))
+                .collect::<Result<_, CommandError>>()
+                .map_err(|error| error.to_string())?,
+        }));
+    }
+    for (name, value) in components.iter().filter(|(name, _)| *name != "Name") {
         let value = (kinds.find(name))
             .and_then(|kind| kind.read(registry, value))
             .map_err(|error| error.to_string())?;
@@ -155,7 +200,8 @@ fn write_entity(
 }
 
 /// An entity with an id in the file is as the engine saved it, whole. One without was written by hand: it gets an id, from
-/// `next` on, and what its components bring along, as if it were spawned.
+/// `next` on, and what its components bring along, as if it were spawned. One whose id is of an instance's making holds
+/// what was changed on that entity, and stands right below the instance, wherever the instance's own file has it.
 pub fn from_text(
     text: &str,
     kinds: &Authored,
@@ -178,7 +224,18 @@ pub fn from_text(
         nameless,
         ..
     } = reader;
-    let first = (records.keys().last().map_or(0, |last| last.0 + 1)).max(next);
+    for saved in records.values() {
+        if let Some(Saved::Changed { instance, .. }) = saved
+            && !matches!(records.get(instance), Some(Some(Saved::Own(of))) if instance::file_of(&of.components).is_some())
+        {
+            return Err(format!(
+                "entity {} holds changes to an instance and is none",
+                instance.0
+            ));
+        }
+    }
+    let mut own = records.keys().filter(|id| !id.is_inner());
+    let first = own.next_back().map_or(0, |last| last.0 + 1).max(next);
     let id = |index: usize| Id(first + index as u64);
     for (index, (parent, mut components)) in nameless.into_iter().enumerate() {
         complete(&mut components, kinds, registry);
@@ -187,7 +244,7 @@ pub fn from_text(
             Parent::Known(id) => Some(id),
             Parent::Nameless(index) => Some(id(index)),
         };
-        records.insert(id(index), Some(Record { parent, components }));
+        records.insert(id(index), Some(Saved::Own(Record { parent, components })));
     }
     Ok(records)
 }
@@ -213,6 +270,7 @@ impl Reader<'_> {
     fn entity(&mut self, node: Entity, parent: Parent) -> Result<(), String> {
         let patches = self.document.get_patches(node).ok_or("a broken document")?;
         let mut id = None;
+        let mut without = Vec::new();
         let mut components = Components::new();
         let mut children = Vec::new();
         for patch in &patches.0 {
@@ -234,13 +292,25 @@ impl Reader<'_> {
                         .map_err(|_| format!("{number} is no id"))?));
                     continue;
                 }
+                BsnPatch::TupleStruct(data) if data.type_path == WITHOUT => {
+                    for value in &data.values {
+                        let BsnValue::String(name) = value else {
+                            return Err(format!("{WITHOUT} takes the names of components"));
+                        };
+                        let kind = self.kinds.find(name).map_err(|error| error.to_string())?;
+                        without.push(kind.name.to_owned());
+                    }
+                    continue;
+                }
                 BsnPatch::Type(path) => (path, BsnValue::Type(path.clone())),
                 BsnPatch::Struct(data) => (&data.type_path, BsnValue::Struct(data.clone())),
                 BsnPatch::TupleStruct(data) => {
                     (&data.type_path, BsnValue::TupleStruct(data.clone()))
                 }
                 BsnPatch::Base(path) => {
-                    return Err(format!("scenes in scenes can't be read yet: {path}"));
+                    return Err(format!(
+                        "a scene can't inherit from {path}: put it below an entity with locus::Instance"
+                    ));
                 }
                 BsnPatch::Template(path, _) => {
                     return Err(format!("templates can't be read: @{path}"));
@@ -272,11 +342,18 @@ impl Reader<'_> {
                         return Err(format!("entity {} is under one without an id", id.0));
                     }
                 };
-                if self
-                    .records
-                    .insert(id, Some(Record { parent, components }))
-                    .is_some()
-                {
+                let saved = match (id.is_inner(), parent) {
+                    (false, _) => Saved::Own(Record { parent, components }),
+                    (true, Some(instance)) => Saved::Changed {
+                        instance,
+                        components,
+                        without: std::mem::take(&mut without),
+                    },
+                    (true, None) => {
+                        return Err(format!("entity {} is not below its instance", id.0));
+                    }
+                };
+                if self.records.insert(id, Some(saved)).is_some() {
                     return Err(format!("the id {} is there twice", id.0));
                 }
                 Parent::Known(id)
@@ -286,6 +363,9 @@ impl Reader<'_> {
                 Parent::Nameless(self.nameless.len() - 1)
             }
         };
+        if !without.is_empty() {
+            return Err(format!("{WITHOUT} is for the entities of an instance"));
+        }
         children
             .into_iter()
             .try_for_each(|child| self.entity(child, this))

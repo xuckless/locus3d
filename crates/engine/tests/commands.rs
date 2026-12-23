@@ -703,6 +703,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
     let expected = [
         "Camera3d",
         "DirectionalLight",
+        "Instance",
         "Lens",
         "Model",
         "Name",

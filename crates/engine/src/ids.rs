@@ -39,7 +39,9 @@ fn enter(mut world: DeferredWorld, context: HookContext) {
         .0;
     let mut ids = world.resource_mut::<Ids>();
     ids.entities.insert(id, context.entity);
-    ids.next = ids.next.max(id.0 + 1);
+    if !id.is_inner() {
+        ids.next = ids.next.max(id.0 + 1);
+    }
 }
 
 fn leave(mut world: DeferredWorld, context: HookContext) {

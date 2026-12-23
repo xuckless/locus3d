@@ -7,6 +7,7 @@ pub mod execute;
 mod gizmo;
 mod ids;
 mod input;
+pub mod instance;
 mod look;
 mod mode;
 mod picture;
@@ -33,6 +34,7 @@ use bevy::winit::WinitPlugin;
 
 use author::{Author, Authored};
 use execute::Inbox;
+use instance::Instance;
 use script::{Project, Script};
 use shape::{Lens, Model, Shape, Solid, Surface};
 
@@ -143,6 +145,7 @@ impl Plugin for EnginePlugin {
                 pointer::plugin,
                 execute::plugin,
                 script::plugin,
+                instance::plugin,
                 server::plugin,
             ));
         app.author::<Name>()
@@ -158,7 +161,8 @@ impl Plugin for EnginePlugin {
             .author_checked::<Shape>(shape::check_shape)
             .author::<Surface>()
             .author::<Model>()
-            .author_checked::<Script>(script::check_script);
+            .author_checked::<Script>(script::check_script)
+            .author_checked::<Instance>(instance::check_instance);
         app.register_required_components::<Camera3d, Lens>();
     }
 

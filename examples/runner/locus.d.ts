@@ -74,6 +74,7 @@ declare module "locus" {
   export interface Components {
     "Camera3d": Camera3d;
     "DirectionalLight": DirectionalLight;
+    "Instance": string;
     "Lens": Lens;
     "Model": string;
     "Name": string;
