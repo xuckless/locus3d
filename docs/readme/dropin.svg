@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="480" height="140" viewBox="0 0 480 140" role="img" aria-label="Swapping the import from three to locus3d keeps the same API and runs the engine in WASM.">
-<title>Swapping the import from three to locus3d keeps the same API and runs the engine in WASM.</title>
-<style>
-text { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; font-size: 13px; }
-.sans { font-family: -apple-system, 'Segoe UI', Inter, Roboto, 'Helvetica Neue', Arial, sans-serif; font-size: 12px; }
-</style>
-<rect x="0.5" y="0.5" width="479" height="139" rx="10" fill="#1f2335" stroke="#2f3449"/>
-<text x="24" y="38" fill="#8089b3">// before</text><text x="24" y="60" fill="#bb9af7">import</text><text x="76" y="60" fill="#c0caf5">* as THREE</text><text x="168" y="60" fill="#bb9af7">from</text><text x="206" y="60" fill="#9ece6a">'three'</text><text x="24" y="90" fill="#8089b3">// after</text><text x="24" y="112" fill="#bb9af7">import</text><text x="76" y="112" fill="#c0caf5">* as THREE</text><text x="168" y="112" fill="#bb9af7">from</text><text x="206" y="112" fill="#73daca">'locus3d'</text><rect x="318" y="26" width="140" height="22" rx="5" fill="#2a2f45"/><text class="sans" x="388" y="41" text-anchor="middle" fill="#c0caf5">same API</text><rect x="318" y="98" width="140" height="22" rx="5" fill="#7aa2f7"/><text class="sans" x="388" y="113" text-anchor="middle" fill="#16161e">WASM engine</text><path d="M388 50V94" stroke="#737aa2" stroke-width="2" stroke-dasharray="6 6"/>
-</svg>

@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["spikes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/xuckless/locus3d"
+
+[workspace.dependencies]
+# No Bevy audio: bevy_seedling brings the sound engine (TODO.md, phase 5), and one app has one.
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
+
+# Bevy is unplayable unoptimised: dependencies are optimised, our code stays quick to compile.
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3

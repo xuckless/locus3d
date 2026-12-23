@@ -1,3 +1,0 @@
-// GLSL shader chunk skinning_vertex: three.js GLSL as shipped in the npm build (comments and blank lines stripped by three's build transform).
-// Translated from three.js r187 src/renderers/shaders/ShaderChunk/skinning_vertex.glsl.js
-export default /* glsl */ "#ifdef USE_SKINNING\n\tvec4 skinVertex = bindMatrix * vec4( transformed, 1.0 );\n\tvec4 skinned = vec4( 0.0 );\n\tskinned += boneMatX * skinVertex * skinWeight.x;\n\tskinned += boneMatY * skinVertex * skinWeight.y;\n\tskinned += boneMatZ * skinVertex * skinWeight.z;\n\tskinned += boneMatW * skinVertex * skinWeight.w;\n\ttransformed = ( bindMatrixInverse * skinned ).xyz;\n#endif";

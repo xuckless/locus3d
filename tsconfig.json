@@ -1,9 +1,0 @@
-{
-  "extends": "./tsconfig.base.json",
-  "compilerOptions": { "noEmit": true, "allowImportingTsExtensions": true,
-    "types": ["node", "vite/client"],
-    "paths": { "locus3d": ["./js/src/index.ts"] }
-  },
-  "include": ["js/src", "js/vite.config.ts", "tests", "tools/layout", "bench", "vitest.config.ts"],
-  "exclude": ["tests/visual/out", "js/dist"]
-}

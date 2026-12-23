@@ -1,3 +1,0 @@
-// GLSL shader chunk envmap_common_pars_fragment: three.js GLSL as shipped in the npm build (comments and blank lines stripped by three's build transform).
-// Translated from three.js r187 src/renderers/shaders/ShaderChunk/envmap_common_pars_fragment.glsl.js
-export default /* glsl */ "#ifdef USE_ENVMAP\n\tuniform float envMapIntensity;\n\tuniform mat3 envMapRotation;\n\tuniform samplerCube envMap;\n\t#ifdef ENVMAP_TYPE_PMREM\n\t\tfloat roughnessToMip( const in float roughness ) {\n\t\t\tfloat r = clamp( roughness, 0.0, 1.0 );\n\t\t\treturn ENVMAP_MAX_LOD * r * ( 2.0 - r );\n\t\t}\n\t#endif\n#endif";

@@ -1,3 +1,0 @@
-// GLSL shader chunk skinnormal_vertex: three.js GLSL as shipped in the npm build (comments and blank lines stripped by three's build transform).
-// Translated from three.js r187 src/renderers/shaders/ShaderChunk/skinnormal_vertex.glsl.js
-export default /* glsl */ "#ifdef USE_SKINNING\n\tmat4 skinMatrix = mat4( 0.0 );\n\tskinMatrix += skinWeight.x * boneMatX;\n\tskinMatrix += skinWeight.y * boneMatY;\n\tskinMatrix += skinWeight.z * boneMatZ;\n\tskinMatrix += skinWeight.w * boneMatW;\n\tskinMatrix = bindMatrixInverse * skinMatrix * bindMatrix;\n\tobjectNormal = vec4( skinMatrix * vec4( objectNormal, 0.0 ) ).xyz;\n\t#ifdef USE_TANGENT\n\t\tobjectTangent = vec4( skinMatrix * vec4( objectTangent, 0.0 ) ).xyz;\n\t#endif\n#endif";
