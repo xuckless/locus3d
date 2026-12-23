@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+id = "locus_blender"
+version = "0.1.0"
+name = "locus3d"
+tagline = "Save in Blender, see it in the running game"
+maintainer = "locus3d"
+type = "add-on"
+blender_version_min = "5.2.0"
+license = ["SPDX:MIT"]
+
+[permissions]
+files = "Writes the game's models into its project"
+
+[build]
+paths_exclude_pattern = ["__pycache__/"]
