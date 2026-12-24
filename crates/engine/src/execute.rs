@@ -275,7 +275,12 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         } => done(pose::show(world, id, animation, seconds)),
         Command::Live { model, nodes } => done(instance::show_live(world, &model, &nodes)),
         Command::Graphs {} => Ok(Reply::Graphs(graph::list(world))),
-        Command::Materials { id } => material::list(world, id).map(Reply::Materials),
+        Command::Materials { id, file } => {
+            material::list(world, id, file.as_deref()).map(Reply::Materials)
+        }
+        Command::SetMaterial { file, path, value } => {
+            material::set(world, file, &path, value, gesture)
+        }
         Command::Preview { file } => preview::take(world, &file).map(Reply::Picture),
         Command::Emit { .. } if mode == Mode::Edit => Err(CommandError::WrongMode(mode)),
         Command::Emit { id, signal, data } => done(signal::emit(world, id, &signal, |_| data)),

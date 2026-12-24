@@ -68,7 +68,7 @@ impl Spot {
     /// Where a script said something, or what is wrong in a file. An error begins with its place, as compilers write it: "scripts/a.ts:3:7: …".
     pub fn of_log(log: &Log) -> Option<Self> {
         let file = PathBuf::from(&log.from);
-        if !matches!(Kind::of(&file), Kind::Script | Kind::Text) {
+        if !matches!(Kind::of(&file), Kind::Script | Kind::Material | Kind::Text) {
             return None;
         }
         let place = (log.text.strip_prefix(&log.from))

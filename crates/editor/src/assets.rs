@@ -15,11 +15,13 @@ use parallax::{
     icons::icon,
     prelude::*,
     widgets::{
-        ContextMenu, ControlSize, MenuItem, ScrollView,
+        ContextMenu, ControlSize, MenuItem, ScrollView, Tooltip,
         actions::Cancel,
         text_field::{TextField, TextFieldEvent},
     },
 };
+
+use serde_json::json;
 
 use crate::{
     actions::{Act, Do},
@@ -33,10 +35,19 @@ use crate::{
 
 /// How long after one look at the disk comes the next. The engine looks for changed scripts in the same way.
 const LOOK: Duration = Duration::from_secs(1);
+/// How long after its last change a file has a new thumbnail.
+const CALM: Duration = Duration::from_secs(2);
 /// The most pixels a thumbnail has on a side, for screens of twice the density.
 const THUMBNAIL: u32 = 112;
 /// The row of a file's menu that only texts have.
 const EXTERNAL: &str = "Open in External Editor";
+
+/// The buttons that make something in the folder that is shown.
+type Make = fn(&mut Assets, &mut Window, &mut Context<Assets>);
+const NEW: [(&str, &str, Make); 2] = [
+    ("New Material", "palette", Assets::new_material),
+    ("New Folder", "folder-plus", Assets::new_folder),
+];
 
 /// A file on its way into the scene, and what the pointer carries.
 #[derive(Clone)]
@@ -153,6 +164,8 @@ impl Assets {
         }
         self.model.update(cx, |model, cx| {
             model.files = listing;
+            // Its file or one of its pictures may be another.
+            model.read_materials(cx);
             cx.notify();
         });
         cx.notify();
@@ -176,10 +189,15 @@ impl Assets {
             let can = match file.kind {
                 Kind::Image => true,
                 // The engine draws these.
-                Kind::Model | Kind::Scene => model.known.status.is_some(),
+                Kind::Model | Kind::Material | Kind::Scene => model.known.status.is_some(),
                 _ => false,
             };
-            can && (self.thumbnails.get(&file.path)).is_none_or(|(of, _)| *of != file.changed)
+            // One that someone is just changing is drawn when they are done: every picture takes the engine a while.
+            let calm = |at: SystemTime| at.elapsed().is_ok_and(|since| since > CALM);
+            can && match self.thumbnails.get(&file.path) {
+                Some((of, _)) => *of != file.changed && file.changed.is_none_or(calm),
+                None => true,
+            }
         };
         let shown = model.files.shown(&self.folder, &words);
         let Some(file) = shown.iter().find(missing).map(|file| (*file).clone()) else {
@@ -206,7 +224,7 @@ impl Assets {
             };
             let made = cx
                 .background_executor()
-                .spawn(async move { path.and_then(|path| thumbnail(&path)) });
+                .spawn(async move { path.and_then(|path| thumbnail(&path, THUMBNAIL)) });
             let image = made.await;
             assets.update(cx, |assets, cx| {
                 assets.drawing = false;
@@ -254,19 +272,23 @@ impl Assets {
         let Some(from) = self.movable(&path, cx) else {
             return;
         };
-        let name = from.file_name().unwrap_or_default().to_string_lossy();
+        let file = File::new(path.clone());
+        let (kind, (name, end)) = (file.kind, file.title());
         let field = small_field("Name", &name, window, cx);
         let done = cx.subscribe(&field, move |assets, field, event, cx| {
             if matches!(event, TextFieldEvent::Submit | TextFieldEvent::Blur)
                 && assets.renaming.take().is_some()
             {
                 let name = field.read(cx).text().trim().to_string();
-                match files::rename(&from, &name) {
+                match files::rename(&from, &(name + &end)) {
                     Ok(to) => {
                         let project = &assets.model.read(cx).project;
                         let within =
                             |path: &Path| path.strip_prefix(project).map(Path::to_path_buf);
                         if let (Ok(from), Ok(to)) = (within(&from), within(&to)) {
+                            if kind == Kind::Material {
+                                (assets.model).update(cx, |model, cx| model.open(&to, cx));
+                            }
                             cx.emit(Renamed { from, to });
                         }
                     }
@@ -297,6 +319,41 @@ impl Assets {
             }
             Err(error) => self.refuse(error, cx),
         }
+    }
+
+    /// Has the engine write a material that says nothing yet, so that undo takes it away again, and opens it.
+    fn new_material(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        let folder = match self.folder.starts_with(project::ASSETS) {
+            true => self.folder.clone(),
+            // The engine finds it nowhere else.
+            false => Path::new(project::ASSETS).join("materials"),
+        };
+        let path = files::new_material(&model.project.join(&folder));
+        let name = path.file_name().unwrap_or_default();
+        let (path, file) = (folder.join(name), folder.join(name));
+        let file = file.strip_prefix(project::ASSETS).expect("it is in it");
+        let write = Command::SetMaterial {
+            file: file.to_string_lossy().into_owned(),
+            path: String::new(),
+            value: json!({}),
+        };
+        let written = self.model.update(cx, |model, cx| model.ask(write, cx));
+        cx.spawn_in(window, async move |assets, cx| {
+            if written.await.is_none() {
+                return Ok(());
+            }
+            assets.update_in(cx, |assets, window, cx| {
+                if assets.folder != folder {
+                    assets.enter(folder, window, cx);
+                }
+                assets.look(cx);
+                assets.selected = Some(path.clone());
+                assets.model.update(cx, |model, cx| model.open(&path, cx));
+                assets.rename(path, window, cx);
+            })
+        })
+        .detach();
     }
 
     /// Looks at the disk at once, after a change of ours.
@@ -339,7 +396,7 @@ impl Assets {
 
     fn menu(&self, file: &File, cx: &mut Context<Self>) -> Vec<MenuItem> {
         type Does = fn(&mut Assets, &File, &mut Window, &mut Context<Assets>);
-        let rows: [(&str, &str, Does); 6] = [
+        let rows: [(&str, &str, Does); 7] = [
             ("Open", "file-input", |assets, file, window, cx| {
                 assets.open(file, window, cx);
             }),
@@ -360,11 +417,14 @@ impl Assets {
             ("New Folder", "folder-plus", |assets, _, window, cx| {
                 assets.new_folder(window, cx);
             }),
+            ("New Material", "palette", |assets, _, window, cx| {
+                assets.new_material(window, cx);
+            }),
             ("Move to Trash", "trash-2", |assets, file, _, cx| {
                 assets.throw_away(&file.path, cx);
             }),
         ];
-        let is_text = matches!(file.kind, Kind::Script | Kind::Text);
+        let is_text = matches!(file.kind, Kind::Script | Kind::Material | Kind::Text);
         (rows.into_iter())
             .filter(|(title, ..)| is_text || *title != EXTERNAL)
             .map(|(title, image, does)| {
@@ -380,7 +440,7 @@ impl Assets {
 
     fn tile(&self, file: &File, cx: &mut Context<Self>) -> AnyElement {
         let selected = self.selected.as_ref() == Some(&file.path);
-        let name = SharedString::from(file.name());
+        let name = SharedString::from(file.title().0);
         let id = SharedString::from(file.path.to_string_lossy().into_owned());
         let picture = (self.thumbnails.get(&file.path)).and_then(|(_, image)| image.clone());
         let picture = match picture {
@@ -502,12 +562,12 @@ impl Assets {
 }
 
 /// An image file, small, in the bytes GPUI draws from.
-fn thumbnail(path: &Path) -> Option<Arc<RenderImage>> {
+pub fn thumbnail(path: &Path, most: u32) -> Option<Arc<RenderImage>> {
     let read = || -> io::Result<RgbaImage> {
         let reader = ImageReader::open(path)?.with_guessed_format()?;
         let image = reader.decode().map_err(io::Error::other)?;
-        Ok(match image.width().max(image.height()) > THUMBNAIL {
-            true => image.resize(THUMBNAIL, THUMBNAIL, imageops::FilterType::Triangle),
+        Ok(match image.width().max(image.height()) > most {
+            true => image.resize(most, most, imageops::FilterType::Triangle),
             false => image,
         }
         .into_rgba8())
@@ -545,14 +605,18 @@ impl Render for Assets {
                         .child("Too many files: not all are here"),
                 )
             })
-            .child(
-                Button::new("new-folder")
-                    .icon(icon("folder-plus").size(ICON))
-                    .accessibility_label("New Folder")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Small)
-                    .on_click(cx.listener(|assets, _, window, cx| assets.new_folder(window, cx))),
-            )
+            .children(NEW.map(|(name, image, make)| {
+                Tooltip::new(SharedString::from(format!("{name}-tip")), name).trigger(
+                    Button::new(name)
+                        .icon(icon(image).size(ICON))
+                        .accessibility_label(name)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ControlSize::Small)
+                        .on_click(
+                            cx.listener(move |assets, _, window, cx| make(assets, window, cx)),
+                        ),
+                )
+            }))
             .child(small_search("search", &self.search, cx).w(WORDS * 0.75));
         let nothing = match words.trim().is_empty() {
             true => (

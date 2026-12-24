@@ -14,13 +14,17 @@ pub enum Kind {
     Vector(Vec<String>),
     /// A quaternion as x, y, z, w, shown as degrees around X, Y and Z.
     Rotation,
-    /// Red, green, blue and alpha, bare or inside a variant that names the colour space.
-    Color,
+    /// Red, green, blue and alpha, `bare` or inside a variant that names the colour space.
+    Color {
+        bare: bool,
+    },
     Struct(Vec<(String, Kind)>),
     /// One of several shapes: a word, or an object whose one key is the variant's name.
     Variants(Vec<(String, Option<Kind>)>),
     /// Any number of these.
     List(Box<Kind>),
+    /// Any number of these, each with a name.
+    Map(Box<Kind>),
     /// Null, or the kind inside.
     Optional(Box<Kind>),
     /// No field for it: shown as JSON, not edited.
@@ -113,10 +117,11 @@ fn variants(shapes: &[Value], within: impl Fn(&Value) -> Kind) -> Kind {
         }
     }
     let color = |(name, inner): &(String, Option<Kind>)| {
-        ["Srgba", "LinearRgba"].contains(&name.as_str()) && *inner == Some(Kind::Color)
+        ["Srgba", "LinearRgba"].contains(&name.as_str())
+            && matches!(inner, Some(Kind::Color { .. }))
     };
     if found.iter().any(color) {
-        return Kind::Color;
+        return Kind::Color { bare: false };
     }
     match found.iter().all(|(_, inner)| inner.is_none()) {
         true => Kind::Choice(found.into_iter().map(|(name, _)| name).collect()),
@@ -136,7 +141,10 @@ fn plain(name: &str, schema: &Value, within: impl Fn(&Value) -> Kind) -> Kind {
         "array" => list(schema, within),
         "object" => match schema["properties"].as_object() {
             Some(fields) => object(fields, within),
-            None => Kind::Raw,
+            None => match within(&schema["additionalProperties"]) {
+                Kind::Raw => Kind::Raw,
+                item => Kind::Map(Box::new(item)),
+            },
         },
         _ => Kind::Raw,
     }
@@ -193,7 +201,7 @@ fn object(fields: &Map<String, Value>, within: impl Fn(&Value) -> Kind) -> Kind 
         numbers && kinds.len() == names.len() && names.iter().all(|name| fields.contains_key(*name))
     };
     if named(&CHANNELS) {
-        return Kind::Color;
+        return Kind::Color { bare: true };
     }
     match (2..=4).find(|count| named(&AXES[..*count])) {
         Some(count) => Kind::Vector(AXES[..count].iter().map(|a| a.to_string()).collect()),
@@ -242,12 +250,15 @@ impl Place {
         place
     }
 
-    /// The last step; empty for a whole component.
-    pub fn field_name(&self) -> &str {
-        let last = self.inner.last().or(self.fields.last());
-        last.map_or("", String::as_str)
+    /// Whether the last steps are these, such as "pictures.color", with "*" for any. Empty: the whole component.
+    pub fn ends(&self, steps: &str) -> bool {
+        let mut own = self.fields.iter().chain(&self.inner).rev();
+        match steps {
+            "" => own.next().is_none(),
+            _ => (steps.rsplit('.'))
+                .all(|step| own.next().is_some_and(|own| step == "*" || step == own)),
+        }
     }
-
     /// Unique in the entity, for element ids.
     pub fn name(&self) -> String {
         let steps = self.fields.iter().chain(&self.inner);
@@ -267,7 +278,13 @@ impl Place {
     /// The edit that puts `new` here, given the component's value now.
     pub fn edit(&self, component: &Value, new: Value) -> Option<Edit> {
         let mut value = component.pointer(&pointer(&self.fields))?.clone();
-        *value.pointer_mut(&pointer(&self.inner))? = new;
+        match self.inner.split_last() {
+            // It may be a name that is not there yet.
+            Some((last, within)) if value.pointer(&pointer(within))?.is_object() => {
+                value.pointer_mut(&pointer(within))?[last] = new;
+            }
+            _ => *value.pointer_mut(&pointer(&self.inner))? = new,
+        }
         Some(Edit {
             path: self.fields.join("."),
             value,
@@ -293,7 +310,13 @@ pub fn blank(kind: &Kind) -> Value {
         Kind::Choice(words) => json!(words.first()),
         Kind::Vector(axes) => json!(vec![1.; axes.len()]),
         Kind::Rotation => json!([0., 0., 0., 1.]),
-        Kind::Color => json!({"Srgba": {"red": 1., "green": 1., "blue": 1., "alpha": 1.}}),
+        Kind::Color { bare } => {
+            let white = json!({"red": 1., "green": 1., "blue": 1., "alpha": 1.});
+            match bare {
+                true => white,
+                false => json!({ "Srgba": white }),
+            }
+        }
         Kind::Struct(fields) => (fields.iter())
             .map(|(name, inner)| (name.clone(), blank(inner)))
             .collect(),
@@ -302,6 +325,7 @@ pub fn blank(kind: &Kind) -> Value {
             first => json!(first.map(|(name, _)| name)),
         },
         Kind::List(_) => json!([]),
+        Kind::Map(_) => json!({}),
         Kind::Optional(_) | Kind::Raw => Value::Null,
     }
 }
@@ -553,11 +577,15 @@ mod tests {
                     ("turn".into(), Kind::Rotation),
                 ]),
             ),
-            ("bare colour channels", channels.clone(), Kind::Color),
+            (
+                "bare colour channels",
+                channels.clone(),
+                Kind::Color { bare: true },
+            ),
             (
                 "a colour inside its space",
                 json!({"oneOf": [{"type": "object", "properties": {"Srgba": channels}}]}),
-                Kind::Color,
+                Kind::Color { bare: false },
             ),
             (
                 "words",
@@ -612,7 +640,16 @@ mod tests {
                 json!({"type": "array"}),
                 Kind::Raw,
             ),
-            ("a map", json!({"type": "object"}), Kind::Raw),
+            (
+                "an object of who knows what",
+                json!({"type": "object"}),
+                Kind::Raw,
+            ),
+            (
+                "a map",
+                json!({"type": "object", "additionalProperties": {"type": "string"}}),
+                Kind::Map(Box::new(Kind::Text)),
+            ),
             (
                 "a reference to nothing",
                 json!({"$ref": "#/$defs/Gone"}),
@@ -669,6 +706,13 @@ mod tests {
                 &shape,
                 "",
                 json!({"Box": {"half": [9, 2]}}),
+            ),
+            (
+                "a name that is new in a map",
+                whole.inside("Ball"),
+                &shape,
+                "",
+                json!({"Box": {"half": [1, 2]}, "Ball": 9}),
             ),
         ];
         for (name, place, component, path, value) in rows {
