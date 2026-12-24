@@ -25,6 +25,7 @@ use crate::scene::{self, SceneFile};
 use crate::schema::schema;
 use crate::shots::{self, Framing};
 use crate::terrain::{Along, patches};
+use crate::timeline::{self, Keyed, Shown};
 use crate::{
     TICK_HZ, action, brush, cameras, cells, data_file, effect, environment, gizmo, input, instance,
     interface, kit, material, mind, model, nav, pointer, preview, replay, saves, script, signal,
@@ -220,7 +221,7 @@ fn moment(world: &World) -> Moment {
         world.resource::<History>().revision,
         world.resource::<Game>().tick(),
         world.resource::<model::Looks>().given,
-        world.resource::<Posed>().changes,
+        world.resource::<Posed>().changes + world.resource::<Shown>().changes,
         interface::stood(world),
     ]
 }
@@ -441,6 +442,32 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             animation,
             seconds,
         } => done(pose::show(world, id, animation, seconds)),
+        Command::Seek { id, seconds } => done(timeline::show(world, id, seconds)),
+        Command::Key {
+            id,
+            entity,
+            seconds,
+            component,
+            path,
+            value,
+        } => {
+            let field = match (component, path) {
+                (Some(component), Some(path)) => Some((component, path)),
+                (None, None) => None,
+                _ => {
+                    return Progress::Done(Err(CommandError::BadValue(
+                        "`component` and `path` go together".into(),
+                    )));
+                }
+            };
+            let keyed = Keyed {
+                entity,
+                field,
+                seconds,
+                value,
+            };
+            done(timeline::key(world, id, keyed, gesture))
+        }
         Command::Reach { id, to } => {
             let to = Vec3::from(to) - world.resource::<Origin>().0;
             posing::reach(world, id, to, gesture).map(Reply::Reached)
@@ -610,6 +637,7 @@ fn only_looks(command: &Command) -> bool {
             | Command::Connections {}
             | Command::Animations { .. }
             | Command::Pose { .. }
+            | Command::Seek { .. }
             | Command::SavePose { .. }
             | Command::Live { .. }
             | Command::Graphs {}

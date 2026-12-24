@@ -64,6 +64,11 @@ fn every_command_in_every_mode() {
         (json!({"do": "connections"}), ALWAYS),
         (json!({"do": "animations", "id": 0}), ALWAYS),
         (json!({"do": "pose", "id": 0}), EDIT),
+        (json!({"do": "seek", "id": 0, "seconds": 1}), EDIT),
+        (
+            json!({"do": "key", "id": 0, "entity": 0, "seconds": 1}),
+            EDIT,
+        ),
         (
             json!({"do": "live", "model": "none.glb", "nodes": {}}),
             ALWAYS,
@@ -248,7 +253,7 @@ fn every_command_in_every_mode() {
     engine.0.insert_resource(Project(dir.path().into()));
     // `animations` is asked of it.
     engine
-        .call(json!({"do": "insert", "id": 0, "components": {"Model": "", "AnimationGraph": {}, "Terrain": {}}}));
+        .call(json!({"do": "insert", "id": 0, "components": {"Model": "", "AnimationGraph": {}, "Terrain": {}, "Timeline": {}}}));
     engine.call(json!({"do": "save", "path": file}));
     for (row, works) in rows {
         for (mode, works) in MODES.into_iter().zip(works) {
@@ -894,6 +899,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Noticed",
         "Orbit",
         "Panel",
+        "Passed",
         "Persona",
         "Pin",
         "PointLight",
@@ -917,6 +923,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Surface",
         "Terrain",
         "Thoughts",
+        "Timeline",
         "Transform",
         "Trigger",
         "Visibility",

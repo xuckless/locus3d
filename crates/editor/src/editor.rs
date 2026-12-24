@@ -24,6 +24,7 @@ use crate::{
     assets::{Assets, Renamed},
     console::Console,
     docks,
+    film::Film,
     inspector::Inspector,
     known::Known,
     look::{self, BAR, GAP, ICON, Tone, glyph, mark},
@@ -186,6 +187,7 @@ impl Editor {
         let inspector = cx.new(|cx| Inspector::new(model.clone(), window, cx));
         let console = cx.new(|cx| Console::new(model.clone(), cx));
         let assets = cx.new(|cx| Assets::new(model.clone(), cx));
+        let film = cx.new(|cx| Film::new(model.clone(), cx));
         cx.subscribe(&assets, |editor, _, Renamed { from, to }, cx| {
             for text in &editor.texts {
                 text.update(cx, |text, cx| text.renamed(from, to, cx));
@@ -199,6 +201,7 @@ impl Editor {
         docks.update(cx, |docks, cx| {
             docks.set_center(tabs(viewport.clone(), cx), window, cx);
             let below = tabs(assets, cx).panel_view(panel_handle(console), cx);
+            let below = below.panel_view(panel_handle(film), cx);
             let sides = [
                 (DockPlacement::Left, tabs(scene.clone(), cx), 250.),
                 (DockPlacement::Right, tabs(inspector, cx), 360.),

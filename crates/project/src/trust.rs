@@ -61,13 +61,15 @@ impl Trusted {
         self.by(project).is_some()
     }
 
-    pub fn allow(&self, project: &Path) -> io::Result<()> {
-        if self.has(project) {
-            return Ok(());
+    /// Answers with where it really is, which is what is allowed.
+    pub fn allow(&self, project: &Path) -> io::Result<PathBuf> {
+        let project = project.canonicalize()?;
+        if !self.has(&project) {
+            let mut list = self.read();
+            list.push(project.clone());
+            self.write(&list)?;
         }
-        let mut list = self.read();
-        list.push(project.canonicalize()?);
-        self.write(&list)
+        Ok(project)
     }
 
     /// Takes a directory off the list. Whether it was on it.

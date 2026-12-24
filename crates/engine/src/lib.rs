@@ -56,6 +56,7 @@ mod solids;
 pub mod sound;
 mod strike;
 pub mod terrain;
+pub mod timeline;
 mod touch;
 pub mod trust;
 #[cfg(any(test, target_os = "android"))]
@@ -108,6 +109,7 @@ use signal::Connections;
 use sound::Sound;
 use terrain::Terrain;
 use terrain::scatter::{self, Scatter};
+use timeline::{Passed, Timeline};
 
 /// Simulation ticks per second; rendering runs at its own rate.
 pub const TICK_HZ: f64 = 60.0;
@@ -229,7 +231,7 @@ impl Plugin for EnginePlugin {
                 character::plugin,
                 (
                     cameras::plugin,
-                    shots::plugin,
+                    (shots::plugin, timeline::plugin),
                     environment::plugin,
                     terrain::plugin,
                 ),
@@ -313,6 +315,8 @@ impl Plugin for EnginePlugin {
             .author::<Socket>()
             .author_checked::<Shots>(shots::check_shots)
             .author::<Showing>()
+            .author_checked::<Timeline>(timeline::check_timeline)
+            .author::<Passed>()
             .author_checked::<Panel>(interface::check_panel)
             .author_checked::<Label>(interface::check_label)
             .author_checked::<Bar>(interface::check_bar)

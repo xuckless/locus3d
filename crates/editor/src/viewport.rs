@@ -389,7 +389,7 @@ impl Viewport {
             .when(running, |this| {
                 this.child(slip(cx).px_2p5().child("Changes made now are lost at Stop"))
             })
-            .when(model.is_foreign(), |this| {
+            .when_some(model.foreign(), |this, place| {
                 let allow = Button::new("trust")
                     .label("Allow")
                     .variant(ButtonVariant::Secondary)
@@ -407,7 +407,13 @@ impl Viewport {
                         .gap_2()
                         .pl_2p5()
                         .child(icon("shield-alert").size(SMALL_ICON).color(Tone::Warning.of(cx)))
-                        .child("This project came from elsewhere. Its scripts could run any program, so none is built or run.")
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child("This project came from elsewhere. Its scripts could run any program, so none is built or run.")
+                                .child(div().text_color(Tone::Quiet.of(cx)).child(place.display().to_string())),
+                        )
                         .child(allow),
                 )
             })

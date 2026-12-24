@@ -225,6 +225,21 @@ pub fn out(world: &World, entity: Entity, components: &mut Components) {
     }
 }
 
+/// The other way: a component of an entity, as all who are not the engine see it.
+pub fn seen(world: &World, entity: Entity, name: &str, value: Value) -> Value {
+    let mut one = Components::from([(name.to_owned(), value)]);
+    out(world, entity, &mut one);
+    one.remove(name).expect("just put in")
+}
+
+/// Where the Transform of an entity counts from, seen from the engine's zero.
+pub fn zero(world: &World, entity: Entity) -> Vec3 {
+    match is_top(world, entity) {
+        true => world.resource::<Origin>().0,
+        false => Vec3::ZERO,
+    }
+}
+
 /// A component of a record, as the engine has it for this entity. Where it is as `out` gave it, it is as it was.
 pub fn given(world: &World, entity: Entity, name: &str, value: &Value) -> Value {
     let origin = world.resource::<Origin>().0;
