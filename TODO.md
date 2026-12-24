@@ -74,7 +74,9 @@ Begun: terrain and sky (branch `world`).
 - [x] Materials as files (`.material.json`): pictures for colour, normal, roughness, metallic, occlusion, emission and height; tiling in metres on a `Shape`, in place of what a `Model` says for any part of it, cooked for the GPU
 - [x] Surfaces of a terrain by material file, as walls have; `Scatter` only where a surface is painted
 - [ ] Materials, further: an inspector for them; coats, cloth and glass
-- [ ] Soft sun shadows, as wide as the sun is: Bevy has them only behind an experimental feature; skin that light goes into
+- [x] Softer shadows and contact shadows with `Temporal` edges; without, their noise is seen
+- [ ] Sun shadows that widen with distance: Bevy has them only behind an experimental feature (`experimental_pbr_pcss`)
+- [ ] Skin that light goes into: Bevy 0.20 has none. Its light through thin things (`diffuse_transmission`) gives hands and wrists patches with hard edges and leaves ears as they were; it is for leaves and paper, and worth a field of the material file for those
 - [x] Terrain: a heightmap with up to four surfaces mixed by a weightmap, finer near each camera, and Avian's heightfield as its `Solid`
 - [x] Sculpting and painting a terrain as commands, a stroke being one edit; its files show their changes by themselves
 - [x] Brushes in the editor's view for sculpting and painting, with a ring on the ground
