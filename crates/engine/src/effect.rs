@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use avian3d::prelude::{Sensor, SpatialQuery, SpatialQueryFilter};
+use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::camera::RenderTarget;
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::ecs::system::SystemState;
@@ -1048,12 +1048,12 @@ fn light(world: &mut World, at: Vec3) -> (Vec3, Vec3, Vec3) {
     let mut state = SystemState::<SpatialQuery>::new(world);
     let world = &*world;
     let bodies = state.get(world).expect("the engine has physics");
-    let solid = |entity| world.get::<Sensor>(entity).is_none();
     let towards = Dir3::new(to_sun).unwrap_or(Dir3::Y);
     let all = SpatialQueryFilter::default();
     // From a little beside what it may come out of.
     let from = at + 0.3 * to_sun;
-    let shade = bodies.cast_ray_predicate(from, towards, 500.0, false, &all, &solid);
+    let stays = |entity| ground::stays(world, entity);
+    let shade = bodies.cast_ray_predicate(from, towards, 500.0, false, &all, &stays);
     let sun = match shade {
         Some(_) => Vec3::ZERO,
         None => sun,

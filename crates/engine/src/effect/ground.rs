@@ -63,6 +63,14 @@ impl Square {
     }
 }
 
+/// Whether something is there for good. What moves would be long gone from where it was measured, and whoever stirs up dust
+/// is not to darken all of it.
+pub fn stays(world: &World, entity: Entity) -> bool {
+    let body = world.get::<ColliderOf>(entity);
+    let body = body.and_then(|of| world.get::<RigidBody>(of.body));
+    body.is_none_or(RigidBody::is_static) && world.get::<Sensor>(entity).is_none()
+}
+
 /// Measures the ground around a place, `wide` metres to each side, and returns the corner of the square.
 pub fn measure(
     world: &mut World,
@@ -80,18 +88,14 @@ pub fn measure(
     let cell = 2.0 * wide / PATCH as f32;
     let mut state = SystemState::<SpatialQuery>::new(world);
     let world_now = &*world;
-    // What moves would be long gone from where it was measured.
-    let stays = |entity| {
-        let body = world_now.get::<ColliderOf>(entity);
-        let body = body.and_then(|of| world_now.get::<RigidBody>(of.body));
-        body.is_none_or(RigidBody::is_static) && world_now.get::<Sensor>(entity).is_none()
-    };
     let bodies = state.get(world_now).expect("the engine has physics");
     let all = SpatialQueryFilter::default();
     let heights = (0..PATCH * PATCH).map(|texel| {
         let at = (uvec2(texel % PATCH, texel / PATCH).as_vec2() + 0.5) * cell;
         let from = corner + vec3(at.x, ABOVE, at.y);
-        let hit = bodies.cast_ray_predicate(from, Dir3::NEG_Y, BELOW, true, &all, &stays);
+        let hit = bodies.cast_ray_predicate(from, Dir3::NEG_Y, BELOW, true, &all, &|entity| {
+            stays(world_now, entity)
+        });
         hit.map_or(NONE, |hit| ABOVE - hit.distance)
     });
     let texels = heights.flat_map(|height| f16::from_f32(height).to_le_bytes());
