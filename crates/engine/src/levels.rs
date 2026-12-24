@@ -14,6 +14,7 @@ use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::prelude::*;
 use serde::Deserialize;
 
+use crate::bones::{self, Bones, Skin};
 use crate::material;
 
 /// How far, in pixels, a part may be from where the first mesh would be.
@@ -137,7 +138,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             PostUpdate,
             choose
-                .after(TransformSystems::Propagate)
+                .after(bones::see)
                 .after(VisibilitySystems::VisibilityPropagate)
                 .before(VisibilitySystems::CalculateBounds)
                 .before(VisibilitySystems::CheckVisibility),
@@ -152,20 +153,20 @@ struct Eye {
 }
 
 /// Where a mesh is: what its corners are multiplied with.
-type Placed<'a> = (&'a GlobalTransform, Option<&'a SkinnedMesh>);
+type Placed<'a> = (&'a GlobalTransform, Option<(&'a Skin, &'a SkinnedMesh)>);
 
 /// The pixels that a unit of a mesh has at most.
 fn size(
     eyes: &[Eye],
     ball: Ball,
     (place, skin): Placed,
-    bones: &Query<&GlobalTransform>,
+    figures: &Query<&Bones>,
     binds: &Assets<SkinnedMeshInverseBindposes>,
 ) -> f32 {
-    let bone = skin.and_then(|skin| {
-        let bind = binds.get(&skin.inverse_bindposes)?.first()?;
-        let bone = bones.get(*skin.joints.first()?).ok()?;
-        Some(bone.affine() * Affine3A::from_mat4(*bind))
+    let bone = skin.and_then(|(skin, own)| {
+        let binds = binds.get(&own.inverse_bindposes)?;
+        let first = skin.matrices(figures.get(skin.figure).ok()?, binds).next();
+        Some(Affine3A::from_mat4(first??))
     });
     let place = bone.unwrap_or(place.affine());
     let axes = [place.x_axis, place.y_axis, place.z_axis];
@@ -182,14 +183,14 @@ type OfParts<'a> = (
     &'a Levels,
     &'a mut Mesh3d,
     &'a GlobalTransform,
-    Option<&'a SkinnedMesh>,
+    Option<(&'a Skin, &'a SkinnedMesh)>,
 );
 
 type OfFigure<'a> = (
     Entity,
     &'a Far,
     &'a GlobalTransform,
-    Option<&'a SkinnedMesh>,
+    Option<(&'a Skin, &'a SkinnedMesh)>,
     Has<RenderLayers>,
 );
 
@@ -198,7 +199,7 @@ fn choose(
     mut parts: Query<OfParts>,
     figures: Query<OfFigure>,
     looks: Query<(&InheritedVisibility, Has<material::Own>)>,
-    bones: Query<&GlobalTransform>,
+    bones: Query<&Bones>,
     binds: Res<Assets<SkinnedMeshInverseBindposes>>,
     mut commands: Commands,
 ) {

@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::{fs, io};
 
-use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use locus_protocol::{CommandError, Id, Place, PoseFrom, Tool};
@@ -440,16 +439,10 @@ fn joints(world: &mut World) -> Vec<(Id, Vec3, Option<Vec3>)> {
     let Some(Ok(figure)) = chosen.map(|id| Figure::of(world, id)) else {
         return Vec::new();
     };
-    let joints = figure.joints.values();
-    let parts = joints.filter_map(|joint| world.get::<Children>(joint.entity));
-    let skins = parts
-        .flatten()
-        .filter_map(|part| world.get::<SkinnedMesh>(*part));
-    let bones: bevy::ecs::entity::EntityHashSet =
-        skins.flat_map(|skin| &skin.joints).copied().collect();
+    let skeleton = world.resource::<Templates>().skeleton(&figure.file);
     let at = |entity: Entity| place(world, entity).translation();
     let mut all: Vec<(usize, &Id, &Joint)> = (figure.joints.iter())
-        .filter(|(_, joint)| bones.is_empty() || bones.contains(&joint.entity))
+        .filter(|(key, _)| (skeleton.as_ref()).is_none_or(|bones| bones.at(**key).is_some()))
         .map(|(key, joint)| (figure.line(*key).count(), key, joint))
         .collect();
     all.sort_by_key(|(depth, key, _)| (*depth, **key));

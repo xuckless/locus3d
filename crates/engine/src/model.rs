@@ -19,13 +19,14 @@ use bevy::gltf::extensions::{
 use bevy::gltf::{Gltf, GltfLoaderSettings, gltf};
 use bevy::math::Affine3A;
 use bevy::mesh::PrimitiveTopology;
+use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAsset;
 use locus_protocol::{Components, Id};
 use serde_json::{Value, json};
 
 use crate::animation::{self, Clip};
-use crate::bones::{Bones, Skeleton};
+use crate::bones::{self, Bones, Skeleton, Skin};
 use crate::edit::{Record, Records, Saved, complete};
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Source, Templates};
@@ -578,8 +579,9 @@ fn dress(world: &mut World, model: Id, entity: Entity, look: &Handle<Gltf>) {
     };
     let nodes = nodes_of(world, model, entity);
     let file = name_of(path);
-    if let Some(skeleton) = world.resource::<Templates>().skeleton(&file) {
-        let bones = Bones::new(skeleton, |key| nodes.get(&key).copied());
+    let skeleton = world.resource::<Templates>().skeleton(&file);
+    if let Some(skeleton) = &skeleton {
+        let bones = Bones::new(skeleton.clone(), |key| nodes.get(&key).copied());
         world.entity_mut(entity).insert(bones);
     }
     let old: Vec<Entity> = (nodes.values())
@@ -617,9 +619,24 @@ fn dress(world: &mut World, model: Id, entity: Entity, look: &Handle<Gltf>) {
             error!("the model of entity {} can't be shown: {error}", model.0);
         }
         for (part, PartOf(node)) in parts.iter(made) {
-            if let (Some(part), Some(node)) = (map.get(&part), map.get(node)) {
-                world.entity_mut(*part).insert((Part, ChildOf(*node)));
+            let (Some(live), Some(node)) = (map.get(&part), map.get(node)) else {
+                continue;
+            };
+            let mut live = world.entity_mut(*live);
+            if let (Some(skin), Some(skeleton)) = (made.get::<SkinnedMesh>(part), &skeleton) {
+                let bone = |joint: &Entity| skeleton.at(made.get::<Key>(*joint)?.0);
+                live.insert((
+                    Skin {
+                        figure: entity,
+                        bones: skin.joints.iter().map(bone).collect(),
+                    },
+                    SkinnedMesh {
+                        joints: bones::no_joints(skin.joints.len()),
+                        ..skin.clone()
+                    },
+                ));
             }
+            live.insert((Part, ChildOf(*node)));
         }
         for stray in strays {
             world.despawn(stray);
