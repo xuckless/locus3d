@@ -14,7 +14,7 @@ use std::time::SystemTime;
 use bevy::gltf::Gltf;
 use bevy::prelude::*;
 use bevy::reflect::TypeRegistry;
-use locus_protocol::{Components, Id, Mode};
+use locus_protocol::{Animation, CommandError, Components, Id, Mode};
 
 use crate::author::Authored;
 use crate::edit::{self, History, Record, Records, Saved};
@@ -131,6 +131,8 @@ struct Template {
     records: BTreeMap<Id, (Record, Option<Node>)>,
     /// Itself and all that stand in it, or that a model needs beside it.
     files: BTreeSet<String>,
+    /// A model's.
+    animations: Vec<Animation>,
     /// Keeps what a model looks like loaded while the scene may need it.
     _look: Option<Handle<Gltf>>,
     /// Why its newest version can't be read. What stands in the scene is still the last good one.
@@ -154,6 +156,11 @@ pub struct Source<'a> {
 }
 
 impl Templates {
+    /// Those of a file that `need` has let in.
+    pub fn animations(&self, file: &str) -> &[Animation] {
+        &self.read[file].animations
+    }
+
     /// Has a file ready to be placed in the scene that is called `scene` in the project.
     pub fn need(&mut self, file: &str, scene: Option<&str>, source: Source) -> Result<(), String> {
         self.read(file, source, &mut Vec::new())?;
@@ -198,20 +205,20 @@ impl Templates {
             self.stamps.insert(file.into(), stamp(source.project, file));
             let within = |error| format!("{}: {error}", above.join(" > "));
             let mut files = BTreeSet::from([file.to_owned()]);
-            let (records, look) = if model::is_model(file) {
+            let (records, animations, look) = if model::is_model(file) {
                 let model = model::read(file, source).map_err(within)?;
                 for beside in model.beside {
                     let stamp = stamp(source.project, &beside);
                     self.stamps.insert(beside.clone(), stamp);
                     files.insert(beside);
                 }
-                (model.records, Some(model.look))
+                (model.records, model.animations, Some(model.look))
             } else {
                 let text = fs::read_to_string(source.project.join(file));
                 let records = (text.map_err(|error| error.to_string()))
                     .and_then(|text| scene::from_text(&text, source.kinds, source.registry, 0))
                     .map_err(within)?;
-                (records, None)
+                (records, Vec::new(), None)
             };
             for saved in records.values() {
                 if let Some(Saved::Own(record)) = saved
@@ -235,6 +242,7 @@ impl Templates {
             let template = Template {
                 records: placed.map(part).collect(),
                 files,
+                animations,
                 _look: look.clone(),
                 trouble: None,
             };
@@ -485,6 +493,20 @@ impl Templates {
         kept.stamps = now;
         Some((kept, changed))
     }
+}
+
+/// The names of the animations that an entity's model has.
+pub fn animations(world: &World, id: Id) -> Result<Vec<Animation>, CommandError> {
+    let entity = (world.resource::<Ids>().get(id)).ok_or(CommandError::NoEntity(id))?;
+    let path = world.get(entity).map(|Model(path)| path.as_str());
+    let path = path.ok_or_else(|| CommandError::NoComponent("Model".into()))?;
+    Ok(match path {
+        "" => Vec::new(),
+        path => (world
+            .resource::<Templates>()
+            .animations(&model::name_of(path)))
+        .to_vec(),
+    })
 }
 
 /// Takes the entities of a file that an entity stops standing for out of the scene. They are to be despawned once all that

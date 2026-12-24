@@ -15,7 +15,7 @@ use crate::mode::{self, Game, Order};
 use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
-use crate::{TICK_HZ, action, gizmo, input, model, pointer, script, signal};
+use crate::{TICK_HZ, action, gizmo, input, instance, model, pointer, script, signal};
 
 pub type Answer = Result<Reply, CommandError>;
 /// Where an answer goes.
@@ -251,6 +251,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         Command::Types {} => Ok(Reply::Types(types(world))),
         Command::Scripts {} => Ok(Reply::Scripts(script::list(world))),
         Command::Connections {} => Ok(Reply::Connections(script::connections(world))),
+        Command::Animations { id } => instance::animations(world, id).map(Reply::Animations),
         Command::Emit { .. } if mode == Mode::Edit => Err(CommandError::WrongMode(mode)),
         Command::Emit { id, signal, data } => done(signal::emit(world, id, &signal, |_| data)),
         Command::Query {
@@ -320,6 +321,7 @@ fn only_looks(command: &Command) -> bool {
             | Command::Types {}
             | Command::Scripts {}
             | Command::Connections {}
+            | Command::Animations { .. }
             | Command::Emit { .. }
             | Command::Actions {}
             | Command::UseContext { .. }

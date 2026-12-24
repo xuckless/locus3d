@@ -153,6 +153,7 @@ fn a_models_nodes_are_entities_that_keep_only_what_differs() {
             json!({"do": "spawn", "components": {"Model": "yard.png"}}),
             "models/tree.glb",
         ),
+        (json!({"do": "animations", "id": lid}), "no Model"),
     ];
     for (command, reason) in rows {
         let error = engine.refused(command.clone()).to_string();
@@ -312,6 +313,30 @@ fn a_whole_model_is_solid() {
     engine.call(json!({"do": "step", "ticks": 120}));
     let rest = height(&mut engine, ball);
     assert!((rest - 3.5).abs() < 0.05, "{rest}");
+}
+
+#[test]
+fn a_models_animations_have_names() {
+    let (mut engine, dir, id) = project(yard(3.0));
+    let channel = json!({"sampler": 0, "target": {"node": 0, "path": "translation"}});
+    let sampler = json!({"input": 3, "output": 4});
+    let more = json!({"animations": [
+        {"name": "Wave", "channels": [channel], "samplers": [sampler]},
+        {"channels": [channel], "samplers": [sampler]},
+    ]});
+    for (more, expected) in [
+        (json!({}), vec![]),
+        (more, vec![("Wave", 1.5), ("Animation1", 1.5)]),
+    ] {
+        put(dir.path(), "yard.glb", &glb(yard(3.0), more));
+        let Reply::Animations(found) = engine.call(json!({"do": "animations", "id": id})) else {
+            panic!("a list of animations");
+        };
+        let found: Vec<_> = (found.iter())
+            .map(|animation| (animation.name.as_str(), animation.seconds))
+            .collect();
+        assert_eq!(found, expected);
+    }
 }
 
 #[test]

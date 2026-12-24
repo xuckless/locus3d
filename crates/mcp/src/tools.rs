@@ -14,6 +14,7 @@ const READ_ONLY: &[&str] = &[
     "types",
     "scripts",
     "connections",
+    "animations",
     "query",
     "get",
     "pick",

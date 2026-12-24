@@ -16,7 +16,7 @@ use bevy::math::Affine3A;
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAsset;
-use locus_protocol::{Components, Id};
+use locus_protocol::{Animation, Components, Id};
 use serde_json::{Value, json};
 
 use crate::edit::{Record, Records, Saved, complete};
@@ -91,6 +91,7 @@ pub fn is_model(name: &str) -> bool {
 /// What is read of a file without loading it.
 pub struct Read {
     pub records: Records,
+    pub animations: Vec<Animation>,
     /// The files it needs beside it, by their paths in the project.
     pub beside: Vec<String>,
     pub look: Handle<Gltf>,
@@ -169,8 +170,16 @@ pub fn read(name: &str, source: Source) -> Result<Read, String> {
         }
         add(key, Some(parent), components);
     }
+    let animations = gltf.animations().map(|animation| Animation {
+        name: (animation.name())
+            .map_or_else(|| format!("Animation{}", animation.index()), str::to_owned),
+        seconds: (animation.channels())
+            .filter_map(|channel| channel.sampler().input().max()?.get(0)?.as_f64())
+            .fold(0.0, f64::max) as f32,
+    });
     Ok(Read {
         records,
+        animations: animations.collect(),
         beside,
         look: load(source.assets, source.project, file),
     })

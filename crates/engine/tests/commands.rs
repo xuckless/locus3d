@@ -63,6 +63,7 @@ fn every_command_in_every_mode() {
         (json!({"do": "types"}), ALWAYS),
         (json!({"do": "scripts"}), ALWAYS),
         (json!({"do": "connections"}), ALWAYS),
+        (json!({"do": "animations", "id": 0}), ALWAYS),
         (
             json!({"do": "query", "with": ["Shape"], "fetch": ["Shape"]}),
             ALWAYS,
@@ -139,6 +140,8 @@ fn every_command_in_every_mode() {
         json!({"contexts": [{"name": "all", "actions": [{"name": "jump", "kind": "button"}]}]});
     std::fs::write(dir.path().join("input.json"), input.to_string()).unwrap();
     engine.0.insert_resource(Project(dir.path().into()));
+    // `animations` is asked of it.
+    engine.call(json!({"do": "insert", "id": 0, "components": {"Model": ""}}));
     engine.call(json!({"do": "save", "path": file}));
     for (row, works) in rows {
         for (mode, works) in MODES.into_iter().zip(works) {

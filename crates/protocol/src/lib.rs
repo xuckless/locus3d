@@ -55,6 +55,8 @@ pub enum Command {
     /// when a body begins and ends to touch another, whose id is the data, and "removed" when an entity is deleted, with
     /// its components as data. Scripts and the emit command emit any other.
     Connections {},
+    /// List what an entity's model can play: the animations in its glTF file, by name, with their length.
+    Animations { id: Id },
     /// Find entities that have every component in `with` and none in `without`. Values of the types in `fetch` come back.
     /// With empty lists: every entity in the scene.
     Query {
@@ -230,6 +232,13 @@ pub struct Viewpoint {
     pub eye: [f32; 3],
     /// The point in the middle of the picture.
     pub at: [f32; 3],
+}
+
+/// An animation in a model's file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Animation {
+    pub name: String,
+    pub seconds: f32,
 }
 
 /// An entity in view.
@@ -462,6 +471,7 @@ pub enum Reply {
     Types(Vec<Type>),
     Scripts(Vec<Script>),
     Connections(Vec<Connection>),
+    Animations(Vec<Animation>),
     Entities(Vec<Entity>),
     Entity(Entity),
     Spawned(Id),
