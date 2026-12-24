@@ -129,7 +129,7 @@ impl Sweep {
     pub fn go_on(mut self, world: &mut World, point: Option<Vec2>) -> Option<Self> {
         let hit = point.and_then(|point| under(world, point));
         let here = hit
-            .filter(|hit| hit.id == self.ground)
+            .filter(|hit| terrain::are_joined(world, self.ground, hit.id))
             .map(|hit| Vec3::from(hit.point));
         let last = std::mem::replace(&mut self.last, here);
         let Some(here) = here else {

@@ -16,6 +16,7 @@ const READ_ONLY: &[&str] = &[
     "connections",
     "animations",
     "graphs",
+    "cells",
     "materials",
     "query",
     "get",
@@ -23,6 +24,8 @@ const READ_ONLY: &[&str] = &[
     "look",
     "actions",
     "cast",
+    "navmeshes",
+    "path",
     "engine_list",
     "engine_log",
 ];

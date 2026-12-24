@@ -155,7 +155,7 @@ type Made = (Slot, blake3::Hash, Image);
 type Work = Task<Result<Vec<Made>, String>>;
 
 /// The pictures that the renderer takes.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
     Color,
     Normal,
@@ -200,7 +200,7 @@ impl Slot {
     }
 
     /// The usual mistake is here: only what is seen as a colour is stored as one, in sRGB.
-    fn role(self, of: &MaterialFile) -> Role {
+    pub fn role(self, of: &MaterialFile) -> Role {
         match self {
             Self::Color => Role::Colour {
                 cutoff: match of.alpha {
@@ -211,7 +211,7 @@ impl Slot {
                 },
             },
             Self::Emission => Role::Colour { cutoff: None },
-            Self::Normal => Role::Normal,
+            Self::Normal => Role::Normal { scale: of.bumps },
             Self::Packed | Self::Depth => Role::Data,
         }
     }
@@ -219,9 +219,8 @@ impl Slot {
     /// The number that is worked into it.
     pub fn number(self, of: &MaterialFile) -> f32 {
         match self {
-            Self::Normal => of.bumps,
             Self::Packed => of.occlusion,
-            Self::Color | Self::Emission | Self::Depth => 1.0,
+            Self::Color | Self::Normal | Self::Emission | Self::Depth => 1.0,
         }
     }
 
@@ -231,18 +230,9 @@ impl Slot {
             return pack(number, read);
         }
         let mut picture = read.remove(0).expect("made only when it is there");
-        match self {
-            Self::Normal if number != 1.0 => {
-                for texel in picture.pixels_mut() {
-                    let [x, y, z, _] = texel.0.map(|part| f32::from(part) / 127.5 - 1.0);
-                    let direction = vec3(x * number, y * number, z).normalize_or(Vec3::Z);
-                    let [x, y, z] = ((direction + 1.0) * 127.5).round().to_array();
-                    texel.0 = [x as u8, y as u8, z as u8, 255];
-                }
-            }
+        if let Self::Depth = self {
             // Bevy asks how deep it is.
-            Self::Depth => (picture.pixels_mut()).for_each(|texel| texel.0[0] = 255 - texel.0[0]),
-            _ => {}
+            (picture.pixels_mut()).for_each(|texel| texel.0[0] = 255 - texel.0[0]);
         }
         picture
     }
@@ -670,6 +660,21 @@ fn begin(world: &mut World, file: &str) {
     server::say(world, Level::Error, &file, error);
 }
 
+/// What a cooked file holds, and whether it was made just now as it was not there.
+pub fn kept(
+    place: Option<&Path>,
+    make: impl FnOnce() -> Result<Vec<u8>, String>,
+) -> Result<(Vec<u8>, bool), String> {
+    if let Some(bytes) = place.and_then(|place| fs::read(place).ok()) {
+        return Ok((bytes, false));
+    }
+    let bytes = make()?;
+    if let Some(place) = place {
+        locus_cook::keep(place, &bytes)?;
+    }
+    Ok((bytes, true))
+}
+
 /// A picture of a material as the GPU takes it, in a KTX2 file.
 struct Cooked {
     slot: Slot,
@@ -713,27 +718,18 @@ fn cook(
         let hash = hash.finalize();
         let name = &hash.to_hex()[..32];
         let place = (shelf.as_ref()).map(|shelf| shelf.join(name).with_extension("ktx2"));
-        let there = place.as_ref().and_then(|place| fs::read(place).ok());
-        let is_new = there.is_none();
-        let bytes = match there {
-            Some(bytes) => bytes,
-            None => {
-                let open = |(bytes, file): (Option<Vec<u8>>, &&str)| {
-                    let picture = bytes.map(|bytes| image::load_from_memory(&bytes));
-                    let picture = picture.transpose();
-                    let picture = picture.map_err(|error| format!("{file}: {error}"))?;
-                    Ok(picture.map(|picture| picture.into_rgba8()))
-                };
-                let read = read.into_iter().zip(&sources).map(open);
-                let picture = slot.draw(number, read.collect::<Result<_, String>>()?);
-                let bytes = locus_cook::cook_picture(picture, role, format)
-                    .map_err(|error| format!("{sources:?}: {error}"))?;
-                if let Some(place) = &place {
-                    locus_cook::keep(place, &bytes)?;
-                }
-                bytes
-            }
-        };
+        let (bytes, is_new) = kept(place.as_deref(), || {
+            let open = |(bytes, file): (Option<Vec<u8>>, &&str)| {
+                let picture = bytes.map(|bytes| image::load_from_memory(&bytes));
+                let picture = picture.transpose();
+                let picture = picture.map_err(|error| format!("{file}: {error}"))?;
+                Ok(picture.map(|picture| picture.into_rgba8()))
+            };
+            let read = read.into_iter().zip(&sources).map(open);
+            let picture = slot.draw(number, read.collect::<Result<_, String>>()?);
+            locus_cook::cook_picture(picture, role, format)
+                .map_err(|error| format!("{sources:?}: {error}"))
+        })?;
         Ok(Cooked {
             slot: *slot,
             hash,
@@ -743,15 +739,22 @@ fn cook(
         })
     };
     let made = (slots.par_iter().map(make)).collect::<Result<Vec<_>, String>>()?;
-    // What was made of earlier versions. Another engine may have, or be reading it.
     if let Some(shelf) = &shelf {
-        for old in locus_cook::files(shelf, &["ktx2"]).unwrap_or_default() {
-            if !made.iter().any(|made| made.place.as_ref() == Some(&old)) {
-                let _ = fs::remove_file(old);
-            }
-        }
+        forget_others(shelf, |file| {
+            made.iter().any(|made| made.place.as_deref() == Some(file))
+        });
     }
     Ok(made)
+}
+
+/// Takes away what was made of earlier versions.
+pub fn forget_others(shelf: &Path, is_of_now: impl Fn(&Path) -> bool) {
+    for old in locus_cook::files(shelf, &["ktx2"]).unwrap_or_default() {
+        if !is_of_now(&old) {
+            // Another engine may have, or be reading it.
+            let _ = fs::remove_file(old);
+        }
+    }
 }
 
 fn load(made: Cooked, support: CompressedImageFormats) -> Result<Made, String> {
@@ -762,11 +765,23 @@ fn load(made: Cooked, support: CompressedImageFormats) -> Result<Made, String> {
         place,
         ..
     } = made;
+    let is_color = matches!(slot, Slot::Color | Slot::Emission);
+    let image = open_cooked(&bytes, place.as_deref(), support, is_color)?;
+    Ok((slot, hash, image))
+}
+
+/// A picture from a KTX2 file, which is made anew the next time if this one is spoilt.
+pub fn open_cooked(
+    bytes: &[u8],
+    place: Option<&Path>,
+    support: CompressedImageFormats,
+    is_color: bool,
+) -> Result<Image, String> {
     let image = Image::from_buffer(
-        &bytes,
+        bytes,
         ImageType::Format(ImageFormat::Ktx2),
         support,
-        matches!(slot, Slot::Color | Slot::Emission),
+        is_color,
         ImageSampler::Descriptor(ImageSamplerDescriptor {
             address_mode_u: ImageAddressMode::Repeat,
             address_mode_v: ImageAddressMode::Repeat,
@@ -777,14 +792,12 @@ fn load(made: Cooked, support: CompressedImageFormats) -> Result<Made, String> {
         }),
         RenderAssetUsages::RENDER_WORLD,
     );
-    let image = image.map_err(|error| {
-        // It is made anew the next time.
-        if let Some(place) = &place {
+    image.map_err(|error| {
+        if let Some(place) = place {
             let _ = fs::remove_file(place);
         }
         format!("its cooked pictures are spoilt: {error}")
-    })?;
-    Ok((slot, hash, image))
+    })
 }
 
 /// Cooks the pictures of all material files of a project, and tells of each.

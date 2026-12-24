@@ -69,6 +69,7 @@ fn every_command_in_every_mode() {
             ALWAYS,
         ),
         (json!({"do": "graphs"}), ALWAYS),
+        (json!({"do": "cells"}), ALWAYS),
         (json!({"do": "materials"}), ALWAYS),
         (
             json!({"do": "query", "with": ["Shape"], "fetch": ["Shape"]}),
@@ -98,6 +99,7 @@ fn every_command_in_every_mode() {
             json!({"do": "sculpt", "id": 0, "brush": "raise", "along": [[0, 0, 0]], "radius": 5, "strength": 1}),
             EDIT,
         ),
+        (json!({"do": "split_terrain", "id": 0, "across": 2}), EDIT),
         (
             json!({"do": "set_material", "file": "a.material.json", "value": {}}),
             EDIT,
@@ -139,6 +141,12 @@ fn every_command_in_every_mode() {
             json!({"do": "cast", "from": [0, 9, 0], "direction": [0, -1, 0]}),
             ALWAYS,
         ),
+        (json!({"do": "navmeshes"}), ALWAYS),
+        // There is no navmesh.
+        (
+            json!({"do": "path", "from": [0, 0, 0], "to": [1, 0, 0]}),
+            ALWAYS,
+        ),
         // It needs a GPU, which this engine has none of; that is its answer in every mode.
         (
             json!({"do": "screenshot", "path": dir.path().join("a.png")}),
@@ -148,7 +156,7 @@ fn every_command_in_every_mode() {
         (json!({"do": "quit"}), ALWAYS),
     ];
     // These are refused in every mode, for reasons of their own.
-    const REFUSED: [&str; 4] = ["screenshot", "focus", "revert", "preview"];
+    const REFUSED: [&str; 5] = ["screenshot", "focus", "revert", "preview", "path"];
     let schema = schema_for!(Command).to_value();
     let all: BTreeSet<&str> = (schema["oneOf"].as_array().unwrap().iter())
         .map(|of| of["properties"]["do"]["const"].as_str().unwrap())
@@ -634,7 +642,8 @@ fn a_saved_scene_opens_the_same() {
     let Reply::Types(types) = engine.call(json!({"do": "types"})) else {
         panic!()
     };
-    for of in &types {
+    // But for a Cell, which only the engine makes.
+    for of in types.iter().filter(|of| of.name != "Cell") {
         engine.spawn(json!({ of.name.clone(): of.default }));
     }
     for name in ["", "two words", "\"quoted\" \\ and\nbroken", "ünï", "true"] {
@@ -775,6 +784,8 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "AnimationGraph",
         "AnimationState",
         "Camera3d",
+        "Cell",
+        "Cells",
         "Character",
         "Connections",
         "DirectionalLight",
@@ -789,12 +800,20 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Material",
         "Model",
         "Name",
+        "NavArea",
+        "NavLink",
+        "Navigator",
+        "Navmesh",
+        "Noticed",
         "Orbit",
         "PointLight",
+        "Presence",
         "Ragdoll",
         "RigidBody",
+        "Route",
         "Scatter",
         "Script",
+        "Senses",
         "Shape",
         "Solid",
         "SpotLight",

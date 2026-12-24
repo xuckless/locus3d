@@ -25,6 +25,12 @@ declare module "locus" {
   export function despawn(entity: Id): void;
 
   /**
+   * Where an entity is in the world, as each tick begins and as you changed it since. Its `Transform` counts from the one
+   * it is below, such as a `Cell`.
+   */
+  export function place(entity: Id): Vec3;
+
+  /**
    * Many Transforms in one call, much faster than `get` and `set`: 10 numbers an entity, in the order of the list
    * (translation xyz, rotation xyzw, scale xyz).
    */

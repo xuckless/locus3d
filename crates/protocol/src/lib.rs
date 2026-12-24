@@ -83,6 +83,10 @@ pub enum Command {
     /// List the animation graphs that entities use, by file, with what is wrong with each, and where. One that is wrong
     /// goes on as it was before, or does nothing.
     Graphs {},
+    /// List the cells of a large world: of a `Cells` only those near to the camera are there, and `query` finds nothing in the
+    /// others. Look from a place while editing (`look`, `cast`, `screenshot` with `from`), and those around it are.
+    /// `get`, `set` and the other edits reach every entity by its id, there or not.
+    Cells {},
     /// List the project's material files, with who uses each and what is wrong with it. With them comes the JSON schema of
     /// such a file, and its default: write one, and name it in the `Material` of a Shape, a Model or a part of a Model.
     Materials {
@@ -168,6 +172,16 @@ pub enum Command {
         radius: f32,
         /// In the middle of the brush: metres for raise and lower; for the others how much of the way they go, up to 1.
         strength: f32,
+    },
+    /// Cut a `Terrain` into so many tiles to a side, each a `Terrain` in a cell of a new `Cells`, so that only those near the
+    /// camera are there: for land too large to be there at once. What scatters on it does so on every tile, and all else
+    /// below it stands in the cells. A tile knows the ones beside it by the names of their `heights`, such as
+    /// "hills_3_-2.png"; `sculpt` goes over their borders. The pictures of the tiles are written when the scene is saved.
+    /// Answers with the id of the `Cells`. One undo step. Only while the scene is being edited.
+    SplitTerrain {
+        id: Id,
+        /// From 2 to 64. A tile is a square of whole metres.
+        across: u32,
     },
     /// Take back what this scene changed on an entity that an instance or a model brings: it is again as its own file has
     /// it. `get` says which components that are, in `changed`. Can be undone.
@@ -282,6 +296,17 @@ pub enum Command {
         /// Any length but zero.
         direction: [f32; 3],
     },
+    /// List the navmeshes, each an entity with the component Navmesh, with how much ground they have and which NavLinks don't
+    /// reach it. Waits until all are made.
+    Navmeshes {},
+    /// Find the way that a walker would take between two places on the ground of a navmesh. Waits until all are made.
+    Path {
+        from: [f32; 3],
+        to: [f32; 3],
+        /// None: the first that has ground at `from`.
+        #[serde(default)]
+        navmesh: Option<Id>,
+    },
     /// Save a picture as a PNG: what the scene's camera sees, or the view from any other place. Answers once the file is
     /// written.
     Screenshot {
@@ -384,6 +409,45 @@ pub struct Hit {
     /// Which way the surface faces there.
     pub normal: [f32; 3],
     pub distance: f32,
+}
+
+/// Where walkers of one size can go.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Navmesh {
+    /// The entity with the component.
+    pub id: Id,
+    pub polygons: u32,
+    /// Square metres of ground, seen from above.
+    pub area: f32,
+    /// The NavLinks that begin or end in its box.
+    pub links: Vec<NavmeshLink>,
+    /// Why some of it could not be made.
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct NavmeshLink {
+    pub id: Id,
+    /// Why nobody can use it.
+    pub error: Option<String>,
+}
+
+/// A way over a navmesh.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Path {
+    /// Whether it leads there. If not, it ends as near as one can get.
+    pub arrives: bool,
+    /// How long it is.
+    pub metres: f32,
+    /// Straight from each to the next.
+    pub points: Vec<PathPoint>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PathPoint {
+    pub point: [f32; 3],
+    /// The entity whose NavLink leads from here to the next point.
+    pub link: Option<Id>,
 }
 
 /// What is at a point of the view.
@@ -595,6 +659,23 @@ pub struct Graph {
     pub error: Option<ScriptError>,
 }
 
+/// A part of a large world, in the answer to `cells`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Cell {
+    /// The entity with the `Cells`.
+    pub cells: Id,
+    /// Its middle is the size of a cell times these from there.
+    pub x: i32,
+    pub z: i32,
+    /// Its own entity, with what is in it below.
+    pub id: Id,
+    /// How many are in it. Of what a scene or a model brings only what was changed counts.
+    pub entities: u32,
+    pub here: bool,
+    /// Whether it is otherwise than in its file. While the game runs none is.
+    pub unsaved: bool,
+}
+
 /// The answer to `materials`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Materials {
@@ -660,6 +741,7 @@ pub enum Reply {
     Animations(Vec<Animation>),
     Graphs(Vec<Graph>),
     Materials(Materials),
+    Cells(Vec<Cell>),
     Entities(Vec<Entity>),
     Entity(Entity),
     Spawned(Id),
@@ -668,6 +750,8 @@ pub enum Reply {
     Batch(Vec<Reply>),
     Seen(Vec<Seen>),
     Hit(Option<Hit>),
+    Navmeshes(Vec<Navmesh>),
+    Path(Path),
     Actions(Actions),
     /// The path of a picture.
     Picture(PathBuf),

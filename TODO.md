@@ -63,6 +63,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Joint limits of our own, as Avian's spherical ones measure wrong
 - [ ] Report those to Avian: swing is measured on the wrong axis, twist is distorted at large swing (`spikes/ragdoll/README.md`)
 - [x] What 12 substeps cost: 0.1 ms a tick without, 1 ms with 20 ragdolls; only while one is awake (`spikes/ragdoll/README.md`)
+- [ ] A `Character` on one box of 5 km loses the ground for single ticks, near the middle too; it rises 1 mm and stands again. The normal that comes back wobbles by up to 1.5 degrees, once by 19. On a box of 400 m it does not; it is the shape cast against a very large form (parry), not the moving zero
 - [ ] Motion matching
 
 ## Phase 4: World and look
@@ -82,10 +83,12 @@ Begun: terrain and sky (branch `world`).
 - [x] Sculpting and painting a terrain as commands, a stroke being one edit; its files show their changes by themselves
 - [x] Brushes in the editor's view for sculpting and painting, with a ring on the ground
 - [x] `Scatter`: copies of a `Model` by density, slope, height and seed, which follow the ground
-- [ ] Terrain, further: scatter from Geometry Nodes; cooked pictures for its surfaces, which take the GPU four times the memory; brushes/CSG ported from Jackdaw
-- [ ] Streaming: a world cut into cells by a grid, in files of their own; loaded and let go around whoever looks or plays, off the main thread, without a stutter; ids, references, signals and saves hold across cells; terrain in tiles
+- [ ] Terrain, further: scatter from Geometry Nodes; `locus cook` makes the pictures of its surfaces beforehand, which the engine now does the first time it shows them; brushes/CSG ported from Jackdaw
+- [x] Streaming: a world cut into cells by a grid (`Cells`), in files of their own; loaded and let go around whoever looks or plays, read on other threads, made a few milliseconds a frame; ids, references, signals, undo and saves hold across cells
+- [x] Terrain in tiles (`split_terrain`): each in a cell, with its own pictures; no gap or seam at their borders, one brush over all
+- [ ] Streaming, further: putting a full cell of a running game away takes up to 6 ms at once; `Cells` in an `Instance`; the cells drawn in the editor
 - [ ] Far things: levels of detail for every model, made by the cooker; whole cells as one far mesh (HLOD); far trees as pictures
-- [ ] Large coordinates: no shaking 100 km from the middle, in physics and picture
+- [x] Large coordinates: no shaking 100 km from the middle, in physics and picture. The engine's own zero moves along with the camera (`origin.rs`), unseen from outside; `big_space` would have made every Transform another, and Avian does not know it
 - [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget
 - [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles
 - [ ] Ray tracing on the desktop (Solari): light that bounces, soft shadows, reflections, with a denoiser of a permissive licence; a choice in `Environment`, and the plain picture wherever the GPU can't
@@ -107,9 +110,10 @@ Begun: terrain and sky (branch `world`).
 
 ## Phase 6: NPCs and AI creation
 
-- [ ] Navmesh (Rerecast): made in the background from what is solid and from terrain, by tile, and anew where the world changed; areas with a cost, links for jumps and doors, several sizes of walker; shown in the editor
-- [ ] Finding a way and avoiding each other (Landmass), steering the same `Steer` as a player; crowds
-- [ ] Senses: sight by cone and ray, hearing from the sounds that play, touch; what was noticed is remembered and fades
+- [x] Navmesh (navmesh-rs, Recast and Detour in Rust): made in the background from what is solid and from terrain, by tile, and anew where the world changed; areas with a cost, links for jumps and doors, several sizes of walker; shown in the editor
+- [x] Finding a way and avoiding each other (after DetourCrowd), steering the same `Steer` as a player; crowds
+- [x] Senses: sight by cone and ray, touch; what was noticed is remembered and fades
+- [ ] Hearing, from the sounds that play
 - [ ] Behaviour as files: trees and utility scores, with actions and conditions in scripts; what an NPC thinks can be read by a command and seen in the editor; the same in every run
 - [ ] Local models, in a process of their own, never waited for by a tick: dialogue as a stream, choosing among actions that exist, vision; answers recorded, so that a playtest repeats without a model; works without any model, and none is shipped or fetched unasked
 - [ ] Staging tools from ArtCraft: posing, kitbashing, camera blocking

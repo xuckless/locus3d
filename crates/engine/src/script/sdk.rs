@@ -58,7 +58,7 @@ pub fn remove(entity: Id, components: &[&str]) -> Result<()> {
 pub fn spawn(components: impl Serialize, parent: Option<Id>) -> Result<Id> {
     entities::spawn(&text(components)?, parent)
 }
-pub use entities::{despawn, read_transforms, write_transforms};
+pub use entities::{despawn, place, read_transforms, write_transforms};
 
 /// Held in this tick: an action of the project's input.json, or else a key or a button of the mouse.
 pub fn down(name: &str) -> Result<bool> {

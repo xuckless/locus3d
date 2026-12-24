@@ -5,7 +5,10 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use avian3d::prelude::{Collider, Mass as BodyMass, RigidBody, Sensor, TrimeshFlags};
 use bevy::mesh::{MeshVertexAttribute, VertexAttributeValues};
 use bevy::prelude::*;
+use locus_protocol::Components;
+use serde_json::json;
 
+use crate::author;
 use crate::character::{self, Character, Stance};
 use crate::ids::owner;
 use crate::instance::Inner;
@@ -194,6 +197,19 @@ pub fn check_joint(joint: &mut Joint) -> Result<(), String> {
 
 pub fn check_trigger(trigger: &mut Trigger) -> Result<(), String> {
     check_solid(&mut trigger.0)
+}
+
+/// Where the Transform of a record puts it.
+pub fn translation(components: &Components) -> Option<Vec3> {
+    let at = components.get("Transform")?["translation"].as_array()?;
+    let along = |index: usize| Some(at.get(index)?.as_f64()? as f32);
+    Some(vec3(along(0)?, along(1)?, along(2)?))
+}
+
+pub fn put_translation(components: &mut Components, place: Vec3) {
+    if let Some(transform) = components.get_mut("Transform") {
+        transform["translation"] = author::shorten(json!(place.to_array()));
+    }
 }
 
 pub fn check_transform(transform: &mut Transform) -> Result<(), String> {

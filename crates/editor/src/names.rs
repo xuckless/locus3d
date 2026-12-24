@@ -39,7 +39,7 @@ const PICTURES: &[&str] = &[".png", ".jpg", ".jpeg"];
 const MATERIALS: Names = asset(&[".material.json"]);
 
 /// By component and field, as `Place::ends` has it; the field is empty for a component that is nothing but the name.
-const FIELDS: [(&str, &str, Names); 23] = [
+const FIELDS: [(&str, &str, Names); 24] = [
     (
         "Script",
         "file",
@@ -106,6 +106,7 @@ const FIELDS: [(&str, &str, Names); 23] = [
     (MATERIAL, "pictures.emission", asset(PICTURES)),
     (MATERIAL, "pictures.height", asset(PICTURES)),
     ("Follow", "target", Names::Entity),
+    ("Navigator", "goal.Entity", Names::Entity),
     ("Connections", "target", Names::Entity),
 ];
 
@@ -215,6 +216,10 @@ mod tests {
             (whole("Animation").field("speed"), None),
             (
                 whole("Follow").field("target"),
+                Some("Player (1) Entity 2 (2)"),
+            ),
+            (
+                whole("Navigator").field("goal").inside("Entity"),
                 Some("Player (1) Entity 2 (2)"),
             ),
             (

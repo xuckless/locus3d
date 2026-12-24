@@ -17,7 +17,7 @@ pub use source::{Source, beside};
 pub use texture::{Format, Role, cook as cook_picture};
 
 /// To be raised with every change to what comes out for the same source.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 3;
 
 /// What a game is cooked for.
 pub struct Target {

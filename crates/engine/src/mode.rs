@@ -33,8 +33,9 @@ use bevy_transform_interpolation::{
 };
 use locus_protocol::{Command, CommandError, Mode};
 
+use crate::cells::{self, Store};
 use crate::edit::{self, Records};
-use crate::{TICK_HZ, action, input, script};
+use crate::{TICK_HZ, action, input, nav, script};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
@@ -74,6 +75,7 @@ pub fn edit_only(command: &Command) -> bool {
             | Command::Open { .. }
             | Command::Pose { .. }
             | Command::Sculpt { .. }
+            | Command::SplitTerrain { .. }
             | Command::SetMaterial { .. }
     )
 }
@@ -81,8 +83,9 @@ pub fn edit_only(command: &Command) -> bool {
 /// A game that has been started and not stopped.
 pub struct Run {
     tick: u64,
-    /// The scene that Stop brings back.
+    /// The scene that Stop brings back, and its cells.
     before: Records,
+    cells: Store,
 }
 
 #[derive(Resource, Default)]
@@ -114,8 +117,15 @@ impl Game {
     }
 
     /// The scene as it was before Play, if the game runs.
-    pub fn before(&self) -> Option<&Records> {
-        self.run().map(|run| &run.before)
+    pub fn before(&self) -> Option<(&Records, &Store)> {
+        self.run().map(|run| (&run.before, &run.cells))
+    }
+
+    /// The cells of that are in files now.
+    pub fn mark_saved(&mut self, cells: Store) {
+        if let Self::Playing(run) | Self::Paused(run) = self {
+            run.cells = cells;
+        }
     }
 }
 
@@ -127,7 +137,10 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<Game>()
         .insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
         .init_schedule(TickStart)
-        .add_systems(TickStart, (count, input::deliver, action::feed).chain())
+        .add_systems(
+            TickStart,
+            (cells::tick, count, input::deliver, action::feed).chain(),
+        )
         // A command that stops the clock does so when this frame's time has already been measured.
         .configure_sets(
             RunFixedMainLoop,
@@ -175,7 +188,7 @@ pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
         Mode::Edit => {
             input::let_go(world);
             action::reset(world);
-            edit::replace_all(world, &run.before);
+            cells::show(world, &run.before, run.cells);
             Game::Edit
         }
     };
@@ -196,13 +209,25 @@ pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
 /// Every run starts from the same state: entities made anew from the scene, clocks at zero, nothing pressed.
 fn begin(world: &mut World) -> Run {
     let before = edit::read_all(world);
-    edit::replace_all(world, &before);
+    let cells = cells::store(world);
     world.insert_resource(Time::<Fixed>::from_hz(TICK_HZ));
     world.insert_resource(Time::<Physics>::default());
     world.insert_resource(Time::new_with(Substeps));
     input::forget(world);
     action::reset(world);
-    Run { tick: 0, before }
+    // The cells around the game's own camera, not around who edits.
+    world.insert_resource(Game::Paused(Run {
+        tick: 0,
+        before: default(),
+        cells: default(),
+    }));
+    cells::show(world, &before, cells.clone());
+    nav::begin(world);
+    Run {
+        tick: 0,
+        before,
+        cells,
+    }
 }
 
 /// Runs one tick now, whatever the time. The world is left showing its end.

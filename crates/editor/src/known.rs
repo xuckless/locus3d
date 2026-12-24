@@ -49,7 +49,7 @@ pub struct Branch {
 }
 
 /// The first of these types an entity has tells what it is, with an icon and a colour. A type the engine lacks is skipped.
-pub const ICONS: [(&str, &str, Tone); 14] = [
+pub const ICONS: [(&str, &str, Tone); 17] = [
     ("Instance", "clapperboard", Tone::Scene),
     ("Camera3d", "video", Tone::Camera),
     ("DirectionalLight", "sun", Tone::Light),
@@ -60,6 +60,9 @@ pub const ICONS: [(&str, &str, Tone); 14] = [
     ("Scatter", "trees", Tone::Mesh),
     ("Model", "package", Tone::Model),
     ("Terrain", "mountain", Tone::Mesh),
+    ("Navmesh", "waypoints", Tone::Body),
+    ("NavArea", "traffic-cone", Tone::Body),
+    ("NavLink", "route", Tone::Body),
     ("Trigger", "square-dashed", Tone::Body),
     ("RigidBody", "weight", Tone::Body),
     ("Shape", "shapes", Tone::Mesh),
@@ -67,7 +70,7 @@ pub const ICONS: [(&str, &str, Tone); 14] = [
 ];
 
 /// The other types that people meet often, for their sections in the inspector.
-const ASPECTS: [(&str, &str, Tone); 19] = [
+const ASPECTS: [(&str, &str, Tone); 25] = [
     ("Name", "tag", Tone::Quiet),
     ("Transform", "move-3d", Tone::Quiet),
     ("Visibility", "eye", Tone::Quiet),
@@ -79,8 +82,14 @@ const ASPECTS: [(&str, &str, Tone); 19] = [
     ("Orbit", "orbit", Tone::Camera),
     ("Mass", "dumbbell", Tone::Body),
     ("Joint", "bone", Tone::Body),
+    ("Ragdoll", "bandage", Tone::Body),
     ("Steer", "navigation", Tone::Body),
     ("Stance", "accessibility", Tone::Body),
+    ("Navigator", "map-pin", Tone::Body),
+    ("Route", "route", Tone::Body),
+    ("Senses", "scan-eye", Tone::Body),
+    ("Presence", "user", Tone::Body),
+    ("Noticed", "bell", Tone::Body),
     ("Animation", "film", Tone::Model),
     ("AnimationGraph", "workflow", Tone::Model),
     ("AnimationState", "activity", Tone::Model),

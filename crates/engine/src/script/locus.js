@@ -21,6 +21,7 @@ export const add = (entity, components) => host.add(entity, json(components));
 export const remove = (entity, ...components) => host.remove(entity, components);
 export const spawn = (components = {}, parent) => host.spawn(json(components), parent);
 export const despawn = (entity) => host.despawn(entity);
+export const place = (entity) => host.place(entity);
 export const readTransforms = (entities) => host.read_transforms(entities);
 export const writeTransforms = (entities, values) => host.write_transforms(entities, values);
 

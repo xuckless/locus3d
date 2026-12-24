@@ -1,7 +1,9 @@
 //! Edits of the scene, as data. An edit is worked out on records of the entities it touches; only when all of it is right
 //! are the new records put into the world. Undo, redo, stop and open put records into the world the same way.
 
-use std::collections::BTreeMap;
+use std::any::TypeId;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, VecDeque};
 
 use bevy::prelude::*;
 use bevy::reflect::TypeRegistry;
@@ -10,13 +12,16 @@ use serde_json::{Value, json};
 
 use crate::animation;
 use crate::author::{Authored, component_of};
+use crate::cells::{self, Cell};
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Placed, Source, Templates};
 use crate::look::Selection;
 use crate::material::{self, Texts};
 use crate::mode::Game;
+use crate::origin;
 use crate::scene::SceneFile;
 use crate::script::Project;
+use crate::shape;
 use crate::signal;
 use crate::terrain::{self, Squares};
 
@@ -181,6 +186,10 @@ struct Draft<'w> {
     changed: BTreeMap<Id, Option<Record>>,
     next: u64,
     templates: &'w mut Templates,
+    /// The cells of each `Cells` that something was put into, by their places.
+    grids: BTreeMap<Id, BTreeMap<[i32; 2], Id>>,
+    /// One that is in a cell which is away, and without which this can't go on.
+    needs: OnceCell<Id>,
 }
 
 impl Draft<'_> {
@@ -220,12 +229,113 @@ impl Draft<'_> {
         let changed = self.changed.get(&id).cloned();
         changed
             .unwrap_or_else(|| read(self.world, id))
-            .ok_or(CommandError::NoEntity(id))
+            .ok_or_else(|| {
+                if cells::away(self.world, id).is_some() {
+                    let _ = self.needs.set(id);
+                }
+                CommandError::NoEntity(id)
+            })
     }
 
-    fn put(&mut self, id: Id, record: Record) -> Result<(), CommandError> {
+    /// Puts something that is to stand below a `Cells`, or has left its cell, into the cell where it is.
+    fn put_in_cell(&mut self, record: &mut Record) -> Result<(), CommandError> {
+        let Some(parent) = record.parent else {
+            return Ok(());
+        };
+        let above = self.record(parent)?;
+        let number = |record: &Record, path: [&str; 2]| {
+            let value = &record.components.get(path[0])?[path[1]];
+            value.as_f64()
+        };
+        let key = |record: &Record| {
+            let [x, z] = ["x", "z"].map(|along| number(record, ["Cell", along]));
+            Some([x? as i32, z? as i32])
+        };
+        let Some(place) = shape::translation(&record.components) else {
+            return Ok(());
+        };
+        let (cells, size, to) = match (key(&above), number(&above, ["Cells", "size"])) {
+            (_, Some(size)) if key(record).is_none() => {
+                let size = size as f32;
+                let to = Cell::move_on([0, 0], place, size).unwrap_or(([0, 0], place));
+                (parent, size, to)
+            }
+            (Some(from), _) => {
+                let Some(cells) = above.parent else {
+                    return Ok(());
+                };
+                let Some(size) = number(&self.record(cells)?, ["Cells", "size"]) else {
+                    return Ok(());
+                };
+                match Cell::move_on(from, place, size as f32) {
+                    Some(to) => (cells, size as f32, to),
+                    None => return Ok(()),
+                }
+            }
+            _ => return Ok(()),
+        };
+        let (at, place) = to;
+        if !self.grids.contains_key(&cells) {
+            let there = self.children(cells).into_iter();
+            let grid = there.filter_map(|id| Some((key(&self.record(id).ok()?)?, id)));
+            let grid = grid.collect();
+            self.grids.insert(cells, grid);
+        }
+        let cell = self.grids[&cells].get(&at).copied();
+        // It may have been taken away in this very edit.
+        let cell = cell.filter(|cell| self.record(*cell).is_ok());
+        let cell = match cell {
+            Some(cell) => cell,
+            None => {
+                if let Some(id) = cells::away_at(self.world, cells, at) {
+                    let _ = self.needs.set(id);
+                    return Err(CommandError::NoEntity(id));
+                }
+                let new = Cell::record(cells, at, size);
+                let mut cell = Record {
+                    parent: new.parent,
+                    components: Components::new(),
+                };
+                self.add(&mut cell, &new.components)?;
+                complete(&mut cell.components, self.kinds, self.registry);
+                let id = Id(self.next);
+                self.next += 1;
+                self.changed.insert(id, Some(cell));
+                (self.grids.entry(cells).or_default()).insert(at, id);
+                id
+            }
+        };
+        record.parent = Some(cell);
+        shape::put_translation(&mut record.components, place);
+        Ok(())
+    }
+
+    fn put(&mut self, id: Id, mut record: Record) -> Result<(), CommandError> {
         instance::check_one(&record.components).map_err(CommandError::BadValue)?;
+        self.put_in_cell(&mut record)?;
         let was = self.record(id).ok();
+        let of_cell = |record: &Record| {
+            let place = record.components.get("Cell")?;
+            Some((
+                place.clone(),
+                record.parent,
+                shape::translation(&record.components),
+            ))
+        };
+        if of_cell(&record) != was.as_ref().and_then(of_cell) {
+            return Err(CommandError::BadValue(
+                "a Cell is made by the engine and stays where it is: put things below the entity with the Cells".into(),
+            ));
+        }
+        let size = |record: &Record| Some(record.components.get("Cells")?["size"].clone());
+        if let Some(was) = &was
+            && size(&record) != size(was)
+            && cells::has_cells(self.world, id)
+        {
+            return Err(CommandError::BadValue(
+                "a Cells that has cells keeps its `size`: make another, and move what is in this one there".into(),
+            ));
+        }
         let file = instance::file_of(&record.components);
         if file
             != was
@@ -460,11 +570,16 @@ pub fn change(
     world: &mut World,
     command: &Command,
 ) -> Result<(Reply, Records, Records), CommandError> {
-    // Out of the world while the draft reads files into it.
-    let mut templates = std::mem::take(&mut *world.resource_mut::<Templates>());
-    let drafted = draft(world, command, &mut templates);
-    world.insert_resource(templates);
-    let (reply, changed, next) = drafted?;
+    let (reply, changed, next) = loop {
+        // Out of the world while the draft reads files into it.
+        let mut templates = std::mem::take(&mut *world.resource_mut::<Templates>());
+        let (drafted, needs) = draft(world, command, &mut templates);
+        world.insert_resource(templates);
+        // Anew, with the cell that it needs, if that can be had.
+        if drafted.is_ok() || !needs.is_some_and(|id| cells::bring(world, id)) {
+            break drafted?;
+        }
+    };
     let before = changed.keys().map(|id| (*id, save(world, *id))).collect();
     let mut after = Records::new();
     for (id, record) in changed {
@@ -495,12 +610,12 @@ pub fn change(
 
 type Drafted = (Reply, BTreeMap<Id, Option<Record>>, u64);
 
-/// Works an edit out: the answer, the entities it changes, and the next new id.
+/// Works an edit out: the answer, the entities it changes, and the next new id. If it fails for one that is away, which.
 fn draft(
     world: &World,
     command: &Command,
     templates: &mut Templates,
-) -> Result<Drafted, CommandError> {
+) -> (Result<Drafted, CommandError>, Option<Id>) {
     let registry = world.resource::<AppTypeRegistry>().read();
     let mut draft = Draft {
         world,
@@ -509,6 +624,8 @@ fn draft(
         changed: BTreeMap::new(),
         next: world.resource::<Ids>().next,
         templates,
+        grids: BTreeMap::new(),
+        needs: OnceCell::new(),
     };
     let reply = match command {
         Command::Batch { edits } => {
@@ -518,11 +635,12 @@ fn draft(
                     error: Box::new(error),
                 })
             });
-            Reply::Batch(each.collect::<Result<_, _>>()?)
+            each.collect::<Result<_, _>>().map(Reply::Batch)
         }
-        edit => draft.edit(edit)?,
+        edit => draft.edit(edit),
     };
-    Ok((reply, draft.changed, draft.next))
+    let needs = draft.needs.get().copied();
+    (reply.map(|reply| (reply, draft.changed, draft.next)), needs)
 }
 
 /// Notes a change of entities that is already in the world.
@@ -545,9 +663,11 @@ pub fn note(world: &mut World, before: State, after: State, gesture: Option<Gest
         return;
     };
     history.revision += 1;
+    let touched: Vec<Id> = edit.after.records.keys().copied().collect();
     if edits {
         history.push(edit, gesture);
     }
+    cells::touch(world, touched.iter());
 }
 
 pub fn undo(world: &mut World) -> Result<Reply, CommandError> {
@@ -576,6 +696,15 @@ fn travel(
     let (now, then) = states(&mut history).ok_or(CommandError::NoHistory)?;
     history.gesture = None;
     history.revision += 1;
+    let above = then.records.values().filter_map(|saved| match saved {
+        Some(Saved::Own(record)) => record.parent,
+        Some(Saved::Changed { instance, .. }) => Some(*instance),
+        None => None,
+    });
+    for id in then.records.keys().copied().chain(above) {
+        cells::bring(world, id);
+    }
+    cells::touch(world, then.records.keys());
     // Before the entities name them.
     material::put(world, &now, &then.materials);
     apply(world, &then.records);
@@ -590,11 +719,12 @@ pub fn read(world: &World, id: Id) -> Option<Record> {
     let parent = world
         .get::<ChildOf>(entity)
         .and_then(|child| world.get::<SceneId>(child.parent()));
+    let kinds = world.resource::<Authored>();
+    let mut components = kinds.capture(&registry, world.entity(entity));
+    origin::out(world, entity, &mut components);
     Some(Record {
         parent: parent.map(|id| id.0),
-        components: world
-            .resource::<Authored>()
-            .capture(&registry, world.entity(entity)),
+        components,
     })
 }
 
@@ -625,9 +755,16 @@ pub fn save(world: &World, id: Id) -> Option<Saved> {
     })
 }
 
-/// The whole scene as it is in the world now, as its file holds it.
+/// The whole scene as it is in the world now, as its file holds it: without what is in cells.
 pub fn read_all(world: &World) -> Records {
-    let ids = world.resource::<Ids>().all();
+    let known = world.resource::<Ids>();
+    let mut ids = known.all();
+    ids.retain(|id| !cells::is_in_cell(world, known.get(*id).expect("listed")));
+    read_some(world, ids)
+}
+
+/// Entities as they are in the world now, as a file holds them.
+pub fn read_some(world: &World, ids: Vec<Id>) -> Records {
     let mut all: Records = ids.into_iter().map(|id| (id, save(world, id))).collect();
     let parents: Vec<Id> = (all.values())
         .filter_map(|saved| match saved {
@@ -701,13 +838,14 @@ pub fn realise(
                 .map(move |(id, made)| (id, &made.record, places))
         }) {
             let entity = world.resource::<Ids>().get(*id).expect("made above");
-            let mut entity = world.entity_mut(entity);
             let values = record.components.iter();
             for (name, value) in values.filter(|(name, _)| (*name == place) == places) {
                 let kind = kinds.find(name).expect("records hold authored types");
-                if kind.capture(&registry, (&entity).into()).as_ref() != Some(value) {
+                let value = origin::given(world, entity, name, value);
+                let mut entity = world.entity_mut(entity);
+                if kind.capture(&registry, (&entity).into()).as_ref() != Some(&value) {
                     let value = kind
-                        .read(&registry, value)
+                        .read(&registry, &value)
                         .expect("records hold checked values");
                     component_of(&registry, kind.type_id).insert(
                         &mut entity,
@@ -717,8 +855,10 @@ pub fn realise(
                 }
             }
             if places {
+                origin::stand(world, entity, &record.components);
                 continue;
             }
+            let mut entity = world.entity_mut(entity);
             // Also what Bevy added along with the others, if it had been taken off.
             for kind in kinds.kinds() {
                 if !record.components.contains_key(kind.name) {
@@ -744,6 +884,93 @@ pub fn realise(
             .0
             .retain(|id| world.resource::<Ids>().get(*id).is_some());
     });
+}
+
+/// An entity to be made, all of it worked out: for a cell, on another thread.
+pub struct Ready {
+    id: Id,
+    parent: Option<Id>,
+    inner: Option<Inner>,
+    values: Vec<Box<dyn Reflect>>,
+}
+
+/// Works out the entities of a cell: first itself, then each that stands in it with all below it, parents first. What is
+/// seen and felt of one can depend on what is below it, so these are not to be made apart.
+pub fn prepare(
+    mut made: BTreeMap<Id, Placed>,
+    cell: Id,
+    kinds: &Authored,
+    registry: &TypeRegistry,
+) -> VecDeque<Vec<Ready>> {
+    let mut children: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+    for (id, Placed { record, .. }) in &made {
+        // One below an entity that is gone from its instance's file since is lost, as in `realise`.
+        if let Some(parent) = record.parent {
+            children.entry(parent).or_default().push(*id);
+        }
+    }
+    let mut ready = |id: Id| {
+        let Placed { record, inner } = made.remove(&id).expect("listed once");
+        let value = |(name, value): (&String, &Value)| {
+            let kind = kinds.find(name).expect("records hold authored types");
+            kind.read(registry, value)
+                .expect("records hold checked values")
+        };
+        Ready {
+            id,
+            parent: record.parent,
+            inner,
+            values: record.components.iter().map(value).collect(),
+        }
+    };
+    let mut groups = VecDeque::from([vec![ready(cell)]]);
+    for id in children.remove(&cell).into_iter().flatten() {
+        let mut ids = VecDeque::from([id]);
+        let mut group = Vec::new();
+        while let Some(id) = ids.pop_front() {
+            ids.extend(children.remove(&id).into_iter().flatten());
+            group.push(ready(id));
+        }
+        groups.push_back(group);
+    }
+    groups
+}
+
+/// Makes a new entity.
+pub fn make(world: &mut World, ready: Ready, registry: &TypeRegistry) {
+    let Ready {
+        id,
+        parent,
+        inner,
+        values,
+    } = ready;
+    let parent = parent.and_then(|parent| world.resource::<Ids>().get(parent));
+    let given: Vec<TypeId> = values.iter().map(|value| (**value).type_id()).collect();
+    let mut entity = world.spawn(SceneId(id));
+    if let Some(inner) = inner {
+        entity.insert(inner);
+    }
+    if let Some(parent) = parent {
+        entity.insert(ChildOf(parent));
+    }
+    // A new body takes its place from it.
+    let (places, others): (Vec<_>, Vec<_>) =
+        (values.iter()).partition(|value| value.is::<Transform>());
+    for value in places.into_iter().chain(others) {
+        let kind = component_of(registry, (**value).type_id());
+        kind.insert(&mut entity, value.as_partial_reflect(), registry);
+    }
+    let entity = entity.id();
+    world.resource_scope(|world, kinds: Mut<Authored>| {
+        let mut entity = world.entity_mut(entity);
+        for kind in kinds.kinds() {
+            // Also what Bevy added along with the others, if it had been taken off.
+            if !given.contains(&kind.type_id) && entity.contains_type_id(kind.type_id) {
+                component_of(registry, kind.type_id).remove(&mut entity);
+            }
+        }
+    });
+    origin::came_in(world, entity);
 }
 
 /// Makes the scene exactly these records, from new entities: nothing of the old ones' derived state lives on.

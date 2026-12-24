@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use crate::animation;
 use crate::author::Authored;
 use crate::cameras;
+use crate::cells::{self, Store};
 use crate::edit::{self, History, Record, Records, Saved, complete};
 use crate::ids::Ids;
 use crate::instance::{self, Source, Templates};
@@ -52,7 +53,7 @@ pub fn file_error(path: &Path, error: impl ToString) -> CommandError {
 }
 
 pub fn new(world: &mut World) {
-    show(world, &Records::new(), None);
+    show(world, &Records::new(), None, Store::default());
 }
 
 /// Shows a small lit scene, for an engine started without a file.
@@ -60,22 +61,28 @@ pub fn demo(world: &mut World) {
     let registry = world.resource::<AppTypeRegistry>().read();
     let records = from_text(include_str!("demo.bsn"), world.resource(), &registry, 0);
     drop(registry);
-    show(world, &records.expect("the demo scene is right"), None);
+    show(
+        world,
+        &records.expect("the demo scene is right"),
+        None,
+        Store::default(),
+    );
 }
 
 /// Puts a scene in place of the current one.
-pub fn show(world: &mut World, records: &Records, file: Option<PathBuf>) {
+pub fn show(world: &mut World, records: &Records, file: Option<PathBuf>, cells: Store) {
     terrain::forget(world);
-    edit::replace_all(world, records);
-    world.resource_mut::<History>().restart();
     world.insert_resource(SceneFile(file));
+    cells::show(world, records, cells);
+    world.resource_mut::<History>().restart();
     cameras::start_from_scene_camera(world);
 }
 
 pub fn open(world: &mut World, path: &Path) -> Result<(), CommandError> {
     let text = fs::read_to_string(path).map_err(|error| file_error(path, error))?;
     let registry = world.resource::<AppTypeRegistry>().read();
-    let next = world.resource::<Ids>().next;
+    let (cells, next) = Store::of(path).map_err(CommandError::File)?;
+    let next = next.max(world.resource::<Ids>().next);
     let Project(project) = world.resource();
     let source = Source {
         project,
@@ -101,9 +108,10 @@ pub fn open(world: &mut World, path: &Path) -> Result<(), CommandError> {
     drop(registry);
     let records = records.map_err(|error| file_error(path, error))?;
     // No entity of the old scene may be left when the new files are there.
-    show(world, &Records::new(), None);
+    show(world, &Records::new(), None, Store::default());
     world.insert_resource(templates);
-    show(world, &records, Some(path.into()));
+    world.resource_mut::<Ids>().next = next;
+    show(world, &records, Some(path.into()), cells);
     Ok(())
 }
 
@@ -112,10 +120,10 @@ pub fn save(world: &mut World, path: Option<&Path>) -> Result<(), CommandError> 
         .or(world.resource::<SceneFile>().0.as_deref())
         .ok_or(CommandError::NoPath)?
         .to_owned();
-    let records = match world.resource::<Game>().before() {
-        Some(before) => before.clone(),
-        None => edit::read_all(world),
-    };
+    let before = world.resource::<Game>().before();
+    let played = before.map(|(records, cells)| (records.clone(), cells.clone()));
+    let is_played = played.is_some();
+    let (records, cells) = played.unwrap_or_else(|| (edit::read_all(world), cells::store(world)));
     let Project(project) = world.resource();
     if let Some(name) = instance::name_in(project, &path)
         && world.resource::<Templates>().stands_in(&name, &records)
@@ -129,7 +137,19 @@ pub fn save(world: &mut World, path: Option<&Path>) -> Result<(), CommandError> 
     let text = to_text(&records, world.resource(), &registry);
     drop(registry);
     let text = text.map_err(|error| file_error(&path, error))?;
-    terrain::save(world)?;
+    let own = |saved| match saved {
+        &Some(Saved::Own(ref record)) => Some(record),
+        _ => None,
+    };
+    let scene = records.values().chain(cells.in_memory()).filter_map(own);
+    terrain::save(world, scene)?;
+    let mut saved = cells.clone();
+    // Before the scene, which names what is in them.
+    saved.save(&path, world)?;
+    match is_played {
+        true => world.resource_mut::<Game>().mark_saved(saved),
+        false => cells::mark_saved(world, &cells, saved),
+    }
     write_whole(&path, &text).map_err(|error| file_error(&path, error))?;
     world.resource_mut::<History>().mark_saved();
     world.insert_resource(SceneFile(Some(path)));

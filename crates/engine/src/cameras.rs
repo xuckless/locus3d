@@ -17,7 +17,7 @@ use crate::shape::Lens;
 #[derive(Component)]
 pub struct Eye;
 
-/// What only the Eye sees, over everything: help for the person's hand, which is in no picture.
+/// What only the Eye sees, and in the editor the game's camera: help for the person who edits, which is in no picture.
 pub const HELP: RenderLayers = RenderLayers::layer(14);
 
 /// A camera that takes a picture for a command, into an image of its own.
@@ -65,12 +65,20 @@ fn aim(
 
 /// The scene's camera: the one with the lowest id that is not hidden.
 pub fn scene_camera(world: &mut World) -> Option<Entity> {
-    let mut cameras =
-        world.query_filtered::<(Entity, &SceneId, &InheritedVisibility), With<Camera3d>>();
-    let visible = cameras.iter(world).filter(|(.., visible)| visible.get());
-    visible
-        .min_by_key(|(_, id, _)| id.0)
-        .map(|(entity, ..)| entity)
+    let mut cameras = world.query_filtered::<(Entity, &SceneId), With<Camera3d>>();
+    (cameras.iter(world))
+        .filter(|(entity, _)| is_visible(world, *entity))
+        .min_by_key(|(_, id)| id.0)
+        .map(|(entity, _)| entity)
+}
+
+/// As it says itself and those above it: Bevy's own answer comes late in each frame, and a game that just began has none.
+fn is_visible(world: &World, entity: Entity) -> bool {
+    let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
+    let mut said = std::iter::successors(Some(entity), above)
+        .filter_map(|entity| world.get::<Visibility>(entity))
+        .filter(|visible| **visible != Visibility::Inherited);
+    said.next() != Some(&Visibility::Hidden)
 }
 
 /// The Eye, if the view is what it sees.
@@ -88,6 +96,11 @@ pub fn eye_in_use(world: &mut World) -> Option<Entity> {
         .query_filtered::<Entity, With<Eye>>()
         .single(world)
         .ok()
+}
+
+/// Whether the view shows what is on the layer `HELP`.
+pub fn shows_help(world: &mut World) -> bool {
+    *world.resource::<Screen>() == Screen::Editor || eye_in_use(world).is_some()
 }
 
 /// Lets the right camera draw the view, and no other.
@@ -108,7 +121,11 @@ pub fn choose(world: &mut World) {
             switched.push(entity);
         }
     }
+    let is_editor = *world.resource::<Screen>() == Screen::Editor;
     for entity in switched {
+        if is_editor && Some(entity) == shown {
+            (world.entity_mut(entity)).insert(RenderLayers::default().union(&HELP));
+        }
         match Some(entity) == shown {
             true => world.entity_mut(entity).insert(Shown::default()),
             false => world.entity_mut(entity).remove::<Shown>(),
@@ -136,8 +153,7 @@ pub fn start_from_scene_camera(world: &mut World) {
 
 /// From the Transforms, as a scene just opened has no places worked out yet.
 fn scene_camera_place(world: &mut World) -> Option<Transform> {
-    let mut cameras = world.query_filtered::<(Entity, &SceneId), With<Camera3d>>();
-    let (entity, _) = cameras.iter(world).min_by_key(|(_, id)| id.0)?;
+    let entity = scene_camera(world)?;
     Some(place(world, entity).compute_transform())
 }
 
