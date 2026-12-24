@@ -1,17 +1,18 @@
 //! Scatter: many copies of a model over the ground of a terrain. Where each stands follows from the seed and its place alone,
 //! so it is the same in every run, and sculpting moves only those that stand where the ground changed. Copies are not
-//! entities of the scene; the renderer draws those of one mesh together.
+//! entities of the scene; how they are seen is in `patches`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 use avian3d::prelude::{Collider, RigidBody};
-use bevy::camera::visibility::VisibilityRange;
+use bevy::camera::primitives::{Aabb, MeshAabb};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use bevy_transform_interpolation::NoTransformEasing;
 use rayon::prelude::*;
 
+use super::patches::{Form, Patch};
 use super::tiles::Name;
 use super::{Ground, Land, Lands, Plot};
 use crate::levels::{Far, Levels};
@@ -92,28 +93,47 @@ pub fn check_scatter(scatter: &mut Scatter) -> Result<(), String> {
 }
 
 /// What one copy is made of, and where that is in the model.
-struct Piece {
-    at: Affine3A,
-    what: What,
+pub struct Piece {
+    pub at: Affine3A,
+    pub what: What,
 }
 
-enum What {
-    Seen(Mesh3d, MeshMaterial3d<StandardMaterial>, Option<Levels>),
+type Look = (Mesh3d, MeshMaterial3d<StandardMaterial>, Option<Levels>);
+
+pub enum What {
+    /// With a box around it.
+    Seen(Look, Aabb),
     Felt(Collider),
 }
 
 /// The copies that stand, for the terrain and the land they were made for.
 #[derive(Component)]
-struct Sown {
+pub struct Sown {
     on: (Entity, Ground),
-    pieces: Vec<Piece>,
-    /// By their cell, the pieces in their order.
-    copies: BTreeMap<u32, Vec<Entity>>,
+    pub pieces: Vec<Piece>,
+    /// By their cell.
+    pub copies: BTreeMap<u32, Copy>,
+    /// Cells along X.
+    pub across: u32,
+    /// Of a ball around the model, from where a copy stands.
+    pub radius: f32,
+    pub patches: BTreeMap<[u32; 2], Patch>,
+    pub form: Form,
+    /// Where the eyes were, to a few metres, for which all is shown as it should be.
+    pub done: Option<Vec<IVec3>>,
+    /// All of them have been shown once.
+    pub is_shown: bool,
 }
 
-/// A piece of a copy.
+pub struct Copy {
+    pub at: Affine3A,
+    /// Its bodies, in the order of the pieces.
+    felt: Vec<Entity>,
+}
+
+/// On what the copies are made of: it is not of the model itself.
 #[derive(Component)]
-struct Copied;
+pub struct Copied;
 
 pub fn plugin(app: &mut App) {
     app.add_observer(|scatter: On<Insert<Scatter>>, mut commands: Commands| {
@@ -142,10 +162,14 @@ pub fn above(world: &World, entity: Entity) -> Option<Entity> {
 /// Takes the copies away. `settle` makes them anew.
 pub fn renew(world: &mut World, entity: Entity) {
     let sown = (world.get_entity_mut(entity).ok()).and_then(|mut entity| entity.take::<Sown>());
-    for copy in sown.into_iter().flat_map(|sown| sown.copies.into_values()) {
-        for piece in copy {
-            world.despawn(piece);
-        }
+    let Some(mut sown) = sown else {
+        return;
+    };
+    for body in sown.copies.into_values().flat_map(|copy| copy.felt) {
+        world.despawn(body);
+    }
+    for patch in sown.patches.values_mut() {
+        patch.clear(world);
     }
 }
 
@@ -175,13 +199,17 @@ fn show_model(world: &mut World, entity: Entity, visibility: Visibility) {
 }
 
 fn pieces(world: &World, entity: Entity) -> Vec<Piece> {
+    let meshes = world.resource::<Assets<Mesh>>();
     let mut pieces = Vec::new();
     for (part, at) in below(world, entity) {
         let look = model::first_mesh(world, part).zip(world.get(part));
         let is_part = world.get::<Part>(part).is_some() && world.get::<Far>(part).is_none();
         if let Some((mesh, material)) = look.filter(|_| is_part) {
             let (mesh, levels) = (Mesh3d(mesh.clone()), world.get(part).cloned());
-            let what = What::Seen(mesh, MeshMaterial3d::clone(material), levels);
+            let look = (mesh, MeshMaterial3d::clone(material), levels);
+            let own = meshes.get(model::first_mesh_of(&look.0, look.2.as_ref()));
+            let around = own.and_then(|mesh| mesh.get_aabb()).unwrap_or_default();
+            let what = What::Seen(look, around);
             pieces.push(Piece { at, what });
         }
         if world.get::<Solid>(part).is_some()
@@ -273,41 +301,74 @@ impl Cells {
     }
 }
 
-fn spawn(
-    world: &mut World,
-    entity: Entity,
-    scatter: &Scatter,
-    pieces: &[Piece],
-    copy: Transform,
-) -> Vec<Entity> {
-    let copy = copy.compute_affine();
-    let one = |piece: &Piece| {
-        let place = Transform::from_matrix((copy * piece.at).into());
-        // As a `Part` it does not count for what the scene is made of.
-        let mut made = world.spawn((Copied, Part, ChildOf(entity), place, Visibility::Inherited));
-        match &piece.what {
-            What::Seen(mesh, material, levels) => {
-                made.insert((mesh.clone(), material.clone()));
-                if let Some(levels) = levels {
-                    made.insert(levels.clone());
-                }
-                if scatter.sight > 0.0 {
-                    let fades = scatter.sight * 0.9..scatter.sight;
-                    made.insert(VisibilityRange {
-                        start_margin: 0.0..0.0,
-                        end_margin: fades,
-                        use_aabb: false,
-                    });
-                }
+/// Makes the bodies of a copy.
+fn spawn(world: &mut World, entity: Entity, pieces: &[Piece], at: Affine3A) -> Copy {
+    let felt = pieces.iter().filter_map(|piece| {
+        let What::Felt(collider) = &piece.what else {
+            return None;
+        };
+        let place = Transform::from_matrix((at * piece.at).into());
+        // As a `Part` it does not count for what the scene is made of. It never moves, so there is nothing to ease, which
+        // would cost each of them time in every frame.
+        let body = (Copied, Part, ChildOf(entity), place, Visibility::Inherited);
+        let body = world.spawn((body, collider.clone(), RigidBody::Static, NoTransformEasing));
+        Some(body.id())
+    });
+    Copy {
+        felt: felt.collect(),
+        at,
+    }
+}
+
+/// How far the model reaches from where it stands.
+fn radius(pieces: &[Piece]) -> f32 {
+    let reach = pieces.iter().filter_map(|piece| {
+        let What::Seen(_, around) = &piece.what else {
+            return None;
+        };
+        let middle = piece.at.transform_point3a(around.center).length();
+        let axes = [piece.at.x_axis, piece.at.y_axis, piece.at.z_axis];
+        let scale = axes
+            .map(|axis| axis.length())
+            .into_iter()
+            .fold(0.0, f32::max);
+        Some(middle + around.half_extents.length() * scale)
+    });
+    reach.fold(0.0, f32::max)
+}
+
+impl Sown {
+    /// A box around each mesh of each copy, and where that is as the `Scatter` sees it.
+    pub fn boxes(&self) -> impl Iterator<Item = (&Aabb, Affine3A)> {
+        self.copies.values().flat_map(|copy| {
+            self.pieces.iter().filter_map(|piece| match &piece.what {
+                What::Seen(_, around) => Some((around, copy.at * piece.at)),
+                What::Felt(_) => None,
+            })
+        })
+    }
+
+    /// Works out anew what a patch has around it, or drops it if it has no copy.
+    fn bound(&mut self, world: &mut World, key: [u32; 2]) {
+        let copies = Patch::cells(key, self.across).filter_map(|cell| self.copies.get(&cell));
+        let ends = copies.map(|copy| {
+            let reach = Vec3::splat(self.radius * copy.at.matrix3.x_axis.length());
+            let at = Vec3::from(copy.at.translation);
+            (at - reach, at + reach)
+        });
+        let ends = ends.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+        self.done = None;
+        let Some((low, high)) = ends else {
+            if let Some(mut patch) = self.patches.remove(&key) {
+                patch.clear(world);
             }
-            What::Felt(collider) => {
-                // It never moves, so there is nothing to ease, which would cost each of them time in every frame.
-                made.insert((collider.clone(), RigidBody::Static, NoTransformEasing));
-            }
-        }
-        made.id()
-    };
-    pieces.iter().map(one).collect()
+            return;
+        };
+        let patch = self.patches.entry(key).or_default();
+        (patch.low, patch.high, patch.is_old) = (low, high, true);
+        // It would show how they stood.
+        patch.coming = None;
+    }
 }
 
 /// Makes the copies that are missing.
@@ -348,12 +409,23 @@ pub(super) fn places(scatter: &Scatter, plot: Plot) -> Vec<Transform> {
 fn sow(world: &mut World, entity: Entity, on: (Entity, Ground)) {
     let scatter = world.get::<Scatter>(entity).expect("asked for").clone();
     let pieces = pieces(world, entity);
+    let radius = radius(&pieces);
     show_model(world, entity, Visibility::Hidden);
     world.resource_scope(|world, lands: Mut<Lands>| {
         let land = lands.get(&on.1).expect("those in use are kept");
         let cells = Cells::new(&scatter, land.field.size);
         let count = u64::from(cells.count.x) * u64::from(cells.count.y);
-        let mut copies = BTreeMap::new();
+        let mut sown = Sown {
+            on,
+            pieces,
+            copies: default(),
+            across: cells.count.x,
+            radius,
+            patches: default(),
+            form: default(),
+            done: None,
+            is_shown: false,
+        };
         if let Some(surface) = scatter.surface.filter(|surface| !land.plot().has(*surface)) {
             error!("nothing of a Scatter is shown: its Terrain has no surface {surface}; the first is 0");
         }
@@ -365,10 +437,14 @@ fn sow(world: &mut World, entity: Entity, on: (Entity, Ground)) {
                 .filter_map(|cell| Some((cell, cells.copy(&scatter, land.plot(), cell)?)))
                 .collect();
             for (cell, copy) in places {
-                copies.insert(cell, spawn(world, entity, &scatter, &pieces, copy));
+                let copy = spawn(world, entity, &sown.pieces, copy.compute_affine());
+                sown.copies.insert(cell, copy);
+            }
+            let keys = (sown.copies.keys()).map(|cell| Patch::key(*cell, sown.across));
+            for key in keys.collect::<BTreeSet<_>>() {
+                sown.bound(world, key);
             }
         }
-        let sown = Sown { on, pieces, copies };
         world.entity_mut(entity).insert(sown);
     });
 }
@@ -397,27 +473,37 @@ pub fn follow(world: &mut World, terrain: Entity, land: &Land, changed: &[Rect],
             .collect();
         touched.sort_unstable();
         touched.dedup();
+        let mut moved = BTreeSet::new();
         for cell in touched {
             let copy = cells.copy(&scatter, land.plot(), cell);
-            match (sown.copies.get(&cell), copy) {
+            match (sown.copies.get_mut(&cell), copy) {
                 (Some(old), Some(copy)) => {
-                    let copy = copy.compute_affine();
-                    for (piece, entity) in sown.pieces.iter().zip(old) {
-                        let place = Transform::from_matrix((copy * piece.at).into());
-                        world.entity_mut(*entity).insert(place);
+                    old.at = copy.compute_affine();
+                    let pieces = sown.pieces.iter();
+                    let felt = pieces.filter(|piece| matches!(piece.what, What::Felt(_)));
+                    for (piece, body) in felt.zip(&old.felt) {
+                        let place = Transform::from_matrix((old.at * piece.at).into());
+                        world.entity_mut(*body).insert(place);
                     }
                 }
                 (None, Some(copy)) => {
-                    let new = spawn(world, entity, &scatter, &sown.pieces, copy);
+                    let new = spawn(world, entity, &sown.pieces, copy.compute_affine());
                     sown.copies.insert(cell, new);
                 }
                 (Some(_), None) => {
-                    for piece in sown.copies.remove(&cell).into_iter().flatten() {
-                        world.despawn(piece);
+                    for body in (sown.copies.remove(&cell))
+                        .into_iter()
+                        .flat_map(|copy| copy.felt)
+                    {
+                        world.despawn(body);
                     }
                 }
-                (None, None) => {}
+                (None, None) => continue,
             }
+            moved.insert(Patch::key(cell, sown.across));
+        }
+        for key in moved {
+            sown.bound(world, key);
         }
         world.entity_mut(entity).insert(sown);
     }

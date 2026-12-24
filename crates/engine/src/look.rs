@@ -2,15 +2,18 @@
 
 use bevy::camera::primitives::Aabb;
 use bevy::ecs::system::SystemState;
+use bevy::math::Affine3A;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use locus_protocol::{CommandError, Hit, Id, Picked, Seen, Viewpoint};
 
+use crate::afar::Painted;
 use crate::cameras;
 use crate::ids::{Ids, SceneId, owner};
 use crate::levels::Far;
-use crate::terrain::{self, Tile};
+use crate::terrain::scatter::{Copied, Sown};
+use crate::terrain::{self, Tile, patches};
 
 /// The chosen entities, in the order they were chosen.
 #[derive(Resource, Default)]
@@ -138,11 +141,11 @@ fn pose(viewpoint: Viewpoint) -> Result<Transform, CommandError> {
 }
 
 /// Of a box around a part, in the world. Two whose numbers differ in one bit share an edge.
-fn corners(aabb: &Aabb, place: &GlobalTransform) -> [Vec3; 8] {
+fn corners(aabb: &Aabb, place: &Affine3A) -> [Vec3; 8] {
     std::array::from_fn(|corner| {
         let side = |bit: usize| if corner & bit == 0 { -1.0 } else { 1.0 };
         let corner = aabb.center + aabb.half_extents * vec3a(side(1), side(2), side(4));
-        place.transform_point(corner.into())
+        place.transform_point3(corner.into())
     })
 }
 
@@ -166,13 +169,19 @@ pub fn bounds(world: &World, ids: &[Id]) -> Result<(Vec3, Vec3), CommandError> {
         let count = points.len();
         let mut parts = vec![entity];
         while let Some(part) = parts.pop() {
-            if world.get::<Far>(part).is_some() {
+            if world.get::<Far>(part).is_some() || world.get::<Copied>(part).is_some() {
                 continue;
             }
             parts.extend(world.get::<Children>(part).into_iter().flatten());
-            if let (Some(aabb), Some(place)) = (world.get(part), world.get(part)) {
-                points.extend(corners(aabb, place));
+            let Some(place) = world.get::<GlobalTransform>(part) else {
+                continue;
+            };
+            let place = place.affine();
+            if let Some(aabb) = world.get(part) {
+                points.extend(corners(aabb, &place));
             }
+            let copies = world.get::<Sown>(part).into_iter().flat_map(Sown::boxes);
+            points.extend(copies.flat_map(|(aabb, at)| corners(aabb, &(place * at))));
         }
         if points.len() == count {
             let place = world
@@ -201,7 +210,9 @@ pub fn look(
         &'a GlobalTransform,
         &'a InheritedVisibility,
     );
-    let mut parts = world.query_filtered::<OfPart, Without<Far>>();
+    type IsItself = (Without<Far>, Without<Copied>, Without<Painted>);
+    let mut parts = world.query_filtered::<OfPart, IsItself>();
+    let mut scatters = world.query::<(&SceneId, &Sown, &GlobalTransform, &InheritedVisibility)>();
     /// Of all parts of one entity.
     struct Extent {
         rect: Rect,
@@ -209,11 +220,16 @@ pub fn look(
         max: Vec3,
     }
     let mut extents: HashMap<Id, Extent> = HashMap::default();
-    for (entity, aabb, place, visible) in parts.iter(world) {
-        let Some(id) = owner(world, entity).filter(|_| visible.get()) else {
-            continue;
-        };
-        let corners = corners(aabb, place);
+    let own = (parts.iter(world)).filter(|(.., visible)| visible.get());
+    let own = own.filter_map(|(entity, aabb, place, _)| {
+        Some((owner(world, entity)?, corners(aabb, &place.affine())))
+    });
+    let copied = (scatters.iter(world)).filter(|(.., visible)| visible.get());
+    let copied = copied.flat_map(|(id, sown, place, _)| {
+        let boxes = sown.boxes();
+        boxes.map(|(aabb, at)| (id.0, corners(aabb, &(place.affine() * at))))
+    });
+    for (id, corners) in own.chain(copied) {
         let Some(rect) = sight.rect(corners) else {
             continue;
         };
@@ -297,14 +313,18 @@ pub fn first_hit(world: &mut World, ray: Ray3d) -> Option<Hit> {
 
 /// The same, as if some and what is below them were not there.
 pub fn first_hit_beside(world: &mut World, ray: Ray3d, but: &[Entity]) -> Option<Hit> {
-    let hits = [first_mesh(world, ray, but), terrain::first_hit(world, ray)];
+    let hits = [
+        first_mesh(world, ray, but),
+        patches::first_hit(world, ray, but),
+        terrain::first_hit(world, ray),
+    ];
     (hits.into_iter().flatten()).min_by(|a, b| a.distance.total_cmp(&b.distance))
 }
 
 fn first_mesh(world: &mut World, ray: Ray3d, but: &[Entity]) -> Option<Hit> {
     let mut state = SystemState::<(
         MeshRayCast,
-        Query<(Option<&ChildOf>, Has<SceneId>), (Without<Tile>, Without<Far>)>,
+        Query<(Option<&ChildOf>, Has<SceneId>), (Without<Tile>, Without<Far>, Without<Copied>)>,
     )>::new(world);
     let (entity, hit) = {
         let (mut rays, parents) = state.get(world).ok()?;

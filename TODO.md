@@ -91,7 +91,9 @@ Begun: terrain and sky (branch `world`).
 - [ ] Streaming, further: putting a full cell of a running game away takes up to 6 ms at once; `Cells` in an `Instance`; the cells drawn in the editor
 - [x] Levels of detail for every model, made by the cooker and chosen by the error in pixels; a figure is one mesh with few bones far away
 - [x] Cells that are away are seen as one mesh each (HLOD), ground, buildings and trees, simpler with each doubling of the distance; leafy trees in them as four pictures on two crossed squares. Made beside the game and kept nowhere
-- [ ] Far things, further: the copies of a `Scatter` that are there are an entity each, 113 000 in a forest of 45 trees on 100 by 100 m, which costs the CPU more than the GPU takes to draw it (`examples/speed.rs`); characters that stand in a cell that is away are not seen
+- [x] The copies of a `Scatter` are drawn as patches: by themselves near the eye, else all of a patch as one mesh, simpler with each doubling of the distance. A forest of 55 000 trees is 9 000 entities, not 113 000
+- [ ] Figures of fewer entities: each bone of a model is one, 392 of the 450 of a Rain. Bevy reads the skin from them, so fewer need a skin of our own that takes a pose from one component, with an entity only for a bone that a script, an attachment or the feet ask for
+- [ ] Far things, further: characters that stand in a cell that is away are not seen
 - [x] Large coordinates: no shaking 100 km from the middle, in physics and picture. The engine's own zero moves along with the camera (`origin.rs`), unseen from outside; `big_space` would have made every Transform another, and Avian does not know it
 - [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget
 - [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles

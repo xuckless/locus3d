@@ -506,6 +506,13 @@ fn lookers(world: &mut World) -> Vec<Vec3> {
     from
 }
 
+/// From where the scene is seen: where a picture is being taken, and where its camera is.
+pub fn eyes(world: &mut World) -> Vec<Vec3> {
+    let also = world.resource::<crate::afar::Gallery>().also;
+    let also = also.map(|at| at - world.resource::<Origin>().0);
+    also.into_iter().chain([lookers(world)[0]]).collect()
+}
+
 /// Takes note of the cells that edits made and took away.
 fn adopt(world: &mut World) {
     let mut cells = world.query::<(&SceneId, &Cell, &ChildOf)>();

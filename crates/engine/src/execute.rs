@@ -10,6 +10,7 @@ use locus_protocol::{
     Command, CommandError, Hit, Id, Mode, Picked, Reply, Status, Stroke, Tool, Type, Viewpoint,
 };
 
+use crate::afar::Gallery;
 use crate::animation::pose::{self, Posed};
 use crate::animation::posing;
 use crate::author::Authored;
@@ -23,7 +24,7 @@ use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
 use crate::shots::{self, Framing};
-use crate::terrain::Along;
+use crate::terrain::{Along, patches};
 use crate::{
     TICK_HZ, action, brush, cells, data_file, effect, environment, gizmo, input, instance, kit,
     material, mind, model, nav, pointer, preview, script, signal, sound, terrain,
@@ -216,7 +217,10 @@ fn go_on(world: &mut World, job: Job) -> Progress {
         Job::Stepping { left } => step(world, left),
         Job::Settling(command) => observe(world, command),
         Job::Picture(picture) => match picture.go_on(world) {
-            Ok(answer) => Progress::Done(answer),
+            Ok(answer) => {
+                world.resource_mut::<Gallery>().also = None;
+                Progress::Done(answer)
+            }
             Err(picture) => Progress::Later(Job::Picture(picture)),
         },
     }
@@ -257,6 +261,13 @@ fn step(world: &mut World, ticks: u32) -> Progress {
 /// Answers a command that depends on where things are seen, once that is settled.
 fn observe(world: &mut World, command: Command) -> Progress {
     let settled = world.resource::<Desk>().settled == Some(moment(world));
+    if let Command::Screenshot { from, camera, .. } = &command {
+        let through = camera.and_then(|camera| cameras::of(world, camera).ok());
+        let through = through.map(|camera| cameras::place(world, camera).translation());
+        let through = through.map(|eye| eye + world.resource::<Origin>().0);
+        let eye = from.as_ref().map(|from| from.eye.into());
+        world.resource_mut::<Gallery>().also = eye.or(through);
+    }
     let is_there = cells::settle(world, &command)
         && model::settle(world)
         && material::settle(world)
@@ -264,7 +275,8 @@ fn observe(world: &mut World, command: Command) -> Progress {
         && !brush::waits(world)
         && environment::is_there(world.resource())
         && (!asks_for_ways(&command) || nav::settle(world))
-        && (!matches!(command, Command::Screenshot { .. }) || cells::far::settle(world));
+        && (!matches!(command, Command::Screenshot { .. })
+            || patches::settle(world) && cells::far::settle(world));
     if !is_there || !settled {
         return Progress::Later(Job::Settling(command));
     }
@@ -327,7 +339,10 @@ fn observe(world: &mut World, command: Command) -> Progress {
         Command::Screenshot { path, from, camera } => {
             match Picture::start(world, path, from.map(viewpoint), camera) {
                 Ok(picture) => return Progress::Later(Job::Picture(picture)),
-                Err(error) => Err(error),
+                Err(error) => {
+                    world.resource_mut::<Gallery>().also = None;
+                    Err(error)
+                }
             }
         }
         _ => unreachable!("execute sends only the commands above here"),
