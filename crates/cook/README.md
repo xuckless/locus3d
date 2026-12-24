@@ -9,6 +9,8 @@ locus cook --target android     # or linux, windows
 
 It prints a line of JSON for each model and each material, with `did` one of `fresh`, `cooked` and `failed`, and fails if any did. A running engine cooks the models it shows by itself, one after the other on a quarter of the machine's threads, and shows the result between two frames.
 
+The pictures of a terrain's surfaces (`crates/engine/src/terrain/pictures.rs`) are cooked too, for every scene and cell that has a `Terrain`; of these it tells only what failed.
+
 A cooked file is a `.glb` with the same nodes, materials and animations, so Bevy's loader reads it. It is called `.locus/cooked/<format>/<source>/<hash>.glb`; the hash is of the source, the files beside it, the settings and `VERSION` in `src/lib.rs`, which has to be raised with every change to what comes out. Only the newest version of a source is kept.
 
 The pictures of a material file (`crates/engine/src/material.rs`) are cooked the same way, as `.ktx2` files beside one another in a directory named after the material. The engine waits for these: one of 1024 pixels takes a fraction of a second, once.

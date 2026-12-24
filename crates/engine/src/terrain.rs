@@ -14,6 +14,7 @@ pub(crate) mod upload;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::{fs, io};
 
 use avian3d::prelude::Collider;
 use bevy::asset::embedded_asset;
@@ -23,22 +24,25 @@ use bevy::image::{CompressedImageFormatSupport, CompressedImageFormats};
 use bevy::mesh::{Indices, MeshTag, PrimitiveTopology};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
+use bevy::reflect::TypeRegistry;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use image::RgbaImage;
+use locus_cook::{Did, Format, Report};
 use locus_protocol::{Hit, Level};
 use rayon::prelude::*;
 
 use bevy_transform_interpolation::NoTransformEasing;
 
 use crate::cameras::place;
+use crate::edit::Saved;
 use crate::graph::told;
 use crate::ids::SceneId;
 use crate::material::{self, MaterialFile, Pictures};
 use crate::model::ASSETS;
 use crate::script::{Project, inside};
-use crate::{execute, model, server, shape};
+use crate::{author, cooked, execute, model, scene, server, shape};
 pub use brush::{Along, sculpt, waits};
 use field::Field;
 use files::{Files, Raster, SQUARE};
@@ -177,7 +181,7 @@ fn files(terrain: &Terrain) -> impl Iterator<Item = &str> {
 
 impl Layer {
     /// The same as a material file would say it, so that there is one kind of surface from here on.
-    fn look(&self) -> MaterialFile {
+    fn plain(&self) -> MaterialFile {
         MaterialFile {
             pictures: Pictures {
                 color: self.color.clone(),
@@ -191,6 +195,64 @@ impl Layer {
             ..default()
         }
     }
+}
+
+/// What the surfaces of a terrain look like, or what is wrong with their files.
+fn looks<'a>(
+    terrain: &'a Terrain,
+    project: &'a Path,
+    registry: &'a TypeRegistry,
+) -> impl Iterator<Item = Result<MaterialFile, String>> + 'a {
+    terrain.surfaces.iter().map(|layer| match &*layer.material {
+        "" => Ok(layer.plain()),
+        file => material::read(registry, project, file).map_err(|error| told(file, &error)),
+    })
+}
+
+/// Cooks the pictures of the surfaces of all terrains in the project's scenes and their cells, as a phone would take minutes
+/// for it. Tells of each scene for which that fails.
+pub fn cook_all(
+    world: &World,
+    project: &Path,
+    format: Format,
+    mut tell: impl FnMut(Report),
+) -> io::Result<()> {
+    let registry = world.resource::<AppTypeRegistry>().read();
+    // Many tiles have the same.
+    let mut done = BTreeSet::new();
+    for path in locus_cook::files(project, &["bsn"])? {
+        let text = fs::read_to_string(&path)?;
+        if !text.contains("locus::Terrain") {
+            continue;
+        }
+        let mut cook = || {
+            for saved in scene::from_text(&text, world.resource(), &registry, 0)?.values() {
+                let Some(Saved::Own(record)) = saved else {
+                    continue;
+                };
+                let Some(terrain) = record.components.get("Terrain") else {
+                    continue;
+                };
+                if !done.insert(terrain["surfaces"].to_string()) {
+                    continue;
+                }
+                let terrain = author::from_text(&registry, &terrain.to_string());
+                let terrain: Terrain = terrain.map_err(|error| error.to_string())?;
+                let looks: Vec<_> =
+                    looks(&terrain, project, &registry).collect::<Result<_, _>>()?;
+                pictures::of_layers(&looks, project, cooked::needed(format))?;
+            }
+            Ok::<_, String>(())
+        };
+        if let Err(error) = cook() {
+            let file = path.strip_prefix(project).expect("it is in there");
+            tell(Report {
+                file: file.display().to_string(),
+                did: Did::Failed { error },
+            });
+        }
+    }
+    Ok(())
 }
 
 /// What the surfaces of a terrain are made of, and the versions of all their pictures.
@@ -211,22 +273,20 @@ impl Version {
         let assets = project.join("assets");
         let registry = world.resource::<AppTypeRegistry>().clone();
         let mut known = world.resource_mut::<Files>();
-        let mut looks = Vec::new();
-        let mut trouble = None;
-        for layer in &terrain.surfaces {
-            looks.push(match &*layer.material {
-                "" => layer.look(),
-                file => {
-                    // It is watched from now on, right or wrong.
-                    known.version(&assets, file);
-                    let read = material::read(&registry.read(), &project, file);
-                    read.unwrap_or_else(|error| {
-                        trouble = Some(told(file, &error));
-                        MaterialFile::default()
-                    })
-                }
-            });
+        // Watched from now on, right or wrong.
+        let named = terrain.surfaces.iter().map(|layer| &layer.material);
+        for file in named.filter(|file| !file.is_empty()) {
+            known.version(&assets, file);
         }
+        let mut trouble = None;
+        let looks: Vec<MaterialFile> = looks(terrain, &project, &registry.read())
+            .map(|look| {
+                look.unwrap_or_else(|error| {
+                    trouble = Some(error);
+                    MaterialFile::default()
+                })
+            })
+            .collect();
         let mut versions = |files: &mut dyn Iterator<Item = &str>| -> Vec<u64> {
             let named = files.filter(|file| !file.is_empty());
             named.map(|file| known.version(&assets, file)).collect()
