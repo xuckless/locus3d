@@ -219,7 +219,7 @@ pub fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
         .collect();
     all.sort_unstable_by_key(|(id, ..)| *id);
     for (id, entity, feet) in all {
-        let nodes = model::nodes_of(world, id, entity);
+        let nodes = model::live_nodes(world, id, entity);
         let node = |name: &String| nodes.get(&model::key(name)).copied();
         let legs = legs(&feet, |bone| nodes.contains_key(&model::key(bone)));
         let legs = legs.iter().map(|leg| {

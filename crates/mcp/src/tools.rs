@@ -18,6 +18,7 @@ const READ_ONLY: &[&str] = &[
     "graphs",
     "cells",
     "materials",
+    "effects",
     "query",
     "get",
     "pick",

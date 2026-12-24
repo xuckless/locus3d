@@ -10,6 +10,7 @@ pub mod cells;
 pub mod character;
 mod cooked;
 pub mod edit;
+pub mod effect;
 pub mod environment;
 pub mod execute;
 pub mod feet;
@@ -36,6 +37,7 @@ pub mod senses;
 pub mod server;
 pub mod shape;
 pub mod signal;
+mod solids;
 pub mod terrain;
 pub mod view;
 
@@ -59,6 +61,7 @@ use animation::{Animation, AnimationState};
 use author::{Author, Authored};
 use cells::{Cell, Cells};
 use character::{Character, Stance, Steer};
+use effect::Effect;
 use environment::Environment;
 use execute::Inbox;
 use feet::{Feet, Footing};
@@ -190,7 +193,7 @@ impl Plugin for EnginePlugin {
                 mode::plugin,
                 (input::plugin, catch::plugin),
                 action::plugin,
-                shape::plugin,
+                (shape::plugin, solids::plugin),
                 character::plugin,
                 (cameras::plugin, environment::plugin, terrain::plugin),
                 picture::plugin,
@@ -208,6 +211,7 @@ impl Plugin for EnginePlugin {
                     feet::plugin,
                     preview::plugin,
                     ragdoll::plugin,
+                    effect::plugin,
                 ),
                 server::plugin,
             ));
@@ -233,6 +237,7 @@ impl Plugin for EnginePlugin {
             .author_checked::<NavArea>(nav::check_area)
             .author_checked::<NavLink>(nav::check_link)
             .author_checked::<Material>(material::check_component)
+            .author_checked::<Effect>(effect::check_component)
             .author_checked::<Model>(model::check_model)
             .author_checked::<Animation>(animation::check_animation)
             .author_checked::<AnimationGraph>(graph::check_component)

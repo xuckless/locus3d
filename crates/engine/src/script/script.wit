@@ -88,6 +88,13 @@ interface animation {
     animate: func(entity: entity, parameters: list<tuple<string, f32>>) -> result<_, string>;
 }
 
+interface effects {
+    type vec3 = tuple<f32, f32, f32>;
+
+    /// Plays an effect file once, by its path in `assets/`, at a place and with its Y along a direction.
+    burst: func(file: string, at: vec3, direction: vec3) -> result<_, string>;
+}
+
 interface signals {
     use entities.{entity};
 
@@ -110,6 +117,7 @@ world script {
     import input;
     import physics;
     import animation;
+    import effects;
     import signals;
     import logging;
 

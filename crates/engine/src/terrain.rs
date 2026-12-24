@@ -10,7 +10,7 @@ mod pictures;
 pub mod scatter;
 mod sun;
 mod tiles;
-mod upload;
+pub(crate) mod upload;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

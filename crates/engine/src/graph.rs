@@ -269,9 +269,14 @@ impl Graph {
     }
 
     /// The parameters with the values given in place of those in the file.
-    pub fn values(&self, given: &BTreeMap<String, f32>) -> BTreeMap<String, f32> {
+    pub fn values(&self, given: Option<&BTreeMap<String, f32>>) -> BTreeMap<String, f32> {
         let mut values = self.parameters.clone();
-        values.extend(given.clone());
+        values.extend(
+            given
+                .into_iter()
+                .flatten()
+                .map(|(name, value)| (name.clone(), *value)),
+        );
         values
     }
 }
@@ -355,9 +360,11 @@ pub fn told(file: &str, ScriptError { line, column, text }: &ScriptError) -> Str
 
 pub fn misread(error: &serde_json::Error) -> ScriptError {
     let place = format!(" at line {} column {}", error.line(), error.column());
+    // What is wrong with the whole has no place.
+    let is_placed = error.line() > 0;
     ScriptError {
-        line: Some(error.line() as u32),
-        column: Some(error.column().max(1) as u32),
+        line: is_placed.then_some(error.line() as u32),
+        column: is_placed.then_some(error.column().max(1) as u32),
         text: error.to_string().replace(&place, ""),
     }
 }
