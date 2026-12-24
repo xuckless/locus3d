@@ -112,6 +112,20 @@ pub enum Command {
         /// Null takes out what is there, for its default.
         value: Value,
     },
+    /// List the project's effect files (particles: sparks, dust, smoke, fire, trails), with who uses each and what is wrong
+    /// with it, and the effects that play now. With them comes the JSON schema of such a file and its default: write one, and
+    /// name it in the `Effect` of an entity, or play it once with `burst`.
+    Effects {},
+    /// Play an effect file once, as for a hit: at a place, along a direction. Nothing in the game depends on it. Only while
+    /// the game runs or is paused.
+    Burst {
+        /// Its path in `assets/`, such as "effects/sparks.effect.json".
+        file: String,
+        at: [f32; 3],
+        /// Where the effect's own Y goes. None: up.
+        #[serde(default = "up")]
+        direction: [f32; 3],
+    },
     /// Find entities that have every component in `with` and none in `without`. Values of the types in `fetch` come back.
     /// With empty lists: every entity in the scene.
     Query {
@@ -359,6 +373,10 @@ pub enum Command {
     },
     /// End the engine process.
     Quit {},
+}
+
+fn up() -> [f32; 3] {
+    [0.0, 1.0, 0.0]
 }
 
 /// What the engine is doing. The transitions are the table in the engine's `mode` module.
@@ -738,7 +756,43 @@ pub struct Material {
     pub error: Option<ScriptError>,
 }
 
-/// Why a script, a graph or a material is not used, and where in its file, counted from 1.
+/// The answer to `effects`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Effects {
+    pub files: Vec<EffectFile>,
+    pub playing: Vec<Playing>,
+    /// That of an effect file.
+    pub schema: Value,
+    pub default: Value,
+    /// What one of its `parts` has that leaves everything out.
+    pub part: Value,
+}
+
+/// An effect file of the project.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EffectFile {
+    /// By its path in `assets/`, as an `Effect` names it.
+    pub file: String,
+    /// Those whose Effect component names it.
+    pub entities: Vec<Id>,
+    /// What is wrong with it as it is on the disk.
+    pub error: Option<ScriptError>,
+}
+
+/// An effect that plays.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Playing {
+    /// That of the entity with the `Effect`. None: a `burst`.
+    pub id: Option<Id>,
+    pub file: String,
+    pub at: [f32; 3],
+    /// Since it began.
+    pub seconds: f32,
+    /// New particles come. When not, the last ones are on their way.
+    pub flows: bool,
+}
+
+/// Why a script, a graph, a material or an effect is not used, and where in its file, counted from 1.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ScriptError {
     pub line: Option<u32>,
@@ -780,6 +834,7 @@ pub enum Reply {
     Graphs(Vec<DataFile>),
     Behaviours(Vec<DataFile>),
     Materials(Materials),
+    Effects(Effects),
     Cells(Vec<Cell>),
     Entities(Vec<Entity>),
     Entity(Entity),

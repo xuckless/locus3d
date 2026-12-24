@@ -12,6 +12,7 @@ use bevy::asset::{
     AssetPath, AssetTrackingSystems, LoadContext, UntypedAssetId, UntypedAssetLoadFailedEvent,
 };
 use bevy::ecs::entity::EntityHashMap;
+use bevy::ecs::world::DeferredWorld;
 use bevy::gltf::extensions::{
     ErasedGltfExtensionHandler, GltfExtensionHandler, GltfExtensionHandlers,
 };
@@ -27,6 +28,7 @@ use crate::animation::{self, Clip};
 use crate::edit::{Record, Records, Saved, complete};
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Source, Templates};
+use crate::levels::{self, Far, Levels, Said};
 use crate::script::{Project, inside};
 use crate::{cooked, execute, material, shape};
 
@@ -303,6 +305,18 @@ pub fn plugin(app: &mut App) {
         .push(Box::new(Keys));
     app.init_resource::<Looks>()
         .add_observer(show)
+        .add_observer(|hung: On<Insert<ChildOf>>, mut world: DeferredWorld| {
+            forget(&mut world, hung.entity);
+        })
+        .add_observer(|taken: On<Discard<ChildOf>>, mut world: DeferredWorld| {
+            forget(&mut world, taken.entity);
+        })
+        .add_observer(|node: On<Insert<Inner>>, mut world: DeferredWorld| {
+            forget(&mut world, node.entity);
+        })
+        .add_observer(|part: On<Insert<Part>>, mut world: DeferredWorld| {
+            forget(&mut world, part.entity);
+        })
         .add_observer(|model: On<Remove<Model>>, mut commands: Commands| {
             commands
                 .entity(model.entity)
@@ -477,6 +491,31 @@ pub fn settle(world: &mut World) -> bool {
     true
 }
 
+/// What `nodes_of` found for a model, until something is hung elsewhere below it.
+#[derive(Component)]
+struct Nodes(Option<Arc<BTreeMap<Id, Entity>>>);
+
+/// Something is hung below another, or no longer is: whoever is above has to look again.
+fn forget(world: &mut DeferredWorld, entity: Entity) {
+    let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
+    let line: Vec<Entity> = std::iter::successors(Some(entity), above).collect();
+    for entity in line {
+        if let Some(mut nodes) = world.get_mut::<Nodes>(entity) {
+            nodes.0 = None;
+        }
+    }
+}
+
+/// The nodes of a model as `nodes_of` has them, looked up once.
+pub fn live_nodes(world: &mut World, model: Id, entity: Entity) -> Arc<BTreeMap<Id, Entity>> {
+    let known = world.get::<Nodes>(entity).and_then(|nodes| nodes.0.clone());
+    known.unwrap_or_else(|| {
+        let nodes = Arc::new(nodes_of(world, model, entity));
+        world.entity_mut(entity).insert(Nodes(Some(nodes.clone())));
+        nodes
+    })
+}
+
 /// The entities that a model's nodes are, by their ids in its file. Those that the game put elsewhere are not among them.
 pub fn nodes_of(world: &World, model: Id, entity: Entity) -> BTreeMap<Id, Entity> {
     let mut nodes = BTreeMap::new();
@@ -570,6 +609,11 @@ struct Key(Id);
 #[component(clone_behavior = Ignore)]
 struct PartOf(Entity);
 
+/// In the loader's world, on a node of the cooker's own: what `Said::Far` says.
+#[derive(Component)]
+#[component(clone_behavior = Ignore)]
+struct OfFar(f32, Vec<usize>);
+
 /// Makes the loader's scenes such that they can be laid over the engine's own entities for the nodes.
 struct Keys;
 
@@ -585,6 +629,24 @@ impl GltfExtensionHandler for Keys {
         entity: &mut EntityWorldMut,
     ) {
         entity.insert(Index(node.index()));
+        if let Some(Said::Far { far, stands_for }) = Said::of(node.extras()) {
+            entity.insert(OfFar(far, stands_for));
+        }
+    }
+
+    fn on_spawn_mesh_and_material(
+        &mut self,
+        context: &mut LoadContext<'_>,
+        primitive: &gltf::Primitive,
+        _: &gltf::Mesh,
+        _: &gltf::Material,
+        entity: &mut EntityWorldMut,
+        _: &str,
+    ) {
+        let own = entity.get::<Mesh3d>().map(|mesh| mesh.0.clone());
+        if let Some(levels) = own.and_then(|own| levels::read(context, primitive, own)) {
+            entity.insert(levels);
+        }
     }
 
     fn on_scene_completed(
@@ -613,7 +675,29 @@ impl GltfExtensionHandler for Keys {
                 }
             }
         }
+        let at: HashMap<usize, Entity> = found.iter().map(|(node, at)| (*at, *node)).collect();
+        let parts: Vec<(Entity, Entity)> = (world.query::<(Entity, &PartOf)>().iter(world))
+            .map(|(part, of)| (part, of.0))
+            .collect();
         for (node, index) in found {
+            if let Some(OfFar(error, stands_for)) = world.entity_mut(node).take() {
+                // No node of the source, so nothing knows it: its mesh goes to the first of those that it stands for.
+                let nodes: Vec<Entity> = (stands_for.iter())
+                    .filter_map(|index| at.get(index).copied())
+                    .collect();
+                let of = |some: &[Entity]| -> Vec<Entity> {
+                    let of = parts.iter().filter(|(_, of)| some.contains(of));
+                    of.map(|(part, _)| *part).collect()
+                };
+                let others = of(&nodes);
+                for mesh in of(&[node]) {
+                    let mut mesh = world.entity_mut(mesh);
+                    levels::far(&mut mesh, error, others.clone());
+                    mesh.insert(PartOf(nodes[0]));
+                }
+                world.despawn(node);
+                continue;
+            }
             // The records say these, and a person or a game may have changed them.
             world
                 .entity_mut(node)
@@ -641,14 +725,14 @@ pub fn triangles(world: &World, entity: Entity) -> Vec<[Vec3; 3]> {
             let in_whole = whole.is_some_and(|id| of_model == Some(id.0))
                 && world.get::<shape::Solid>(*child).is_none();
             let is_part = world.get::<Part>(*child).is_some();
-            if !in_whole && !is_part {
+            if !in_whole && !is_part || world.get::<Far>(*child).is_some() {
                 continue;
             }
             let local = world.get::<Transform>(*child).copied().unwrap_or_default();
             let place = place * local.compute_affine();
             below.push((*child, place));
-            let mesh = world.get::<Mesh3d>(*child).filter(|_| is_part);
-            let corners = mesh.and_then(|mesh| meshes.get(&mesh.0)).map(corners);
+            let mesh = first_mesh(world, *child).filter(|_| is_part);
+            let corners = mesh.and_then(|mesh| meshes.get(mesh)).map(corners);
             let placed =
                 |triangle: [Vec3; 3]| triangle.map(|corner| place.transform_point3(corner));
             found.extend(corners.into_iter().flatten().map(placed));
@@ -669,6 +753,12 @@ pub fn triangles(world: &World, entity: Entity) -> Vec<[Vec3; 3]> {
         })
     });
     found
+}
+
+/// The mesh that a part is, whichever is drawn now.
+pub fn first_mesh(world: &World, part: Entity) -> Option<&Handle<Mesh>> {
+    let levels = world.get::<Levels>(part).map(Levels::first);
+    levels.or_else(|| Some(&world.get::<Mesh3d>(part)?.0))
 }
 
 fn corners(mesh: &Mesh) -> Vec<[Vec3; 3]> {

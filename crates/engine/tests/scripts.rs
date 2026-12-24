@@ -15,9 +15,7 @@ use locus_engine::execute::Inbox;
 use locus_engine::instance::inner_id;
 use locus_engine::script::{Project, typings};
 use locus_engine::server::Server;
-use locus_protocol::{
-    Client, CommandError, Entity, Event, Id, Level, Mode, Reply, Script, ScriptState,
-};
+use locus_protocol::{Client, CommandError, Event, Id, Level, Mode, Reply, Script, ScriptState};
 use serde_json::{Value, json};
 use tempfile::{NamedTempFile, TempDir};
 
@@ -225,6 +223,7 @@ export function tick(mine: Id[], dt: number): void {
     refused(() => locus.value("jmp" as never));
     refused(() => locus.useContext("driving" as never, true));
     refused(() => locus.emit(99, "rang"));
+    refused(() => locus.burst("effects/dust.effect.json", [0, 0, 0], [0, 0, 0]));
     refused(() => locus.animate(2, { speed: 1, strike: true }));
     locus.saveGame("tour", { level: 2 });
     refused(() => locus.saveGame("a/b"));
@@ -339,6 +338,7 @@ fn tick(mine: &[Id], dt: f32) {
     refused(value("jmp"));
     refused(use_context("driving", true));
     refused(emit(99, "rang", ()));
+    refused(burst("effects/dust.effect.json", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)));
     refused(animate(2, &[("speed", 1.0), ("strike", 1.0)]));
     save_game("tour", json!({"level": 2})).unwrap();
     refused(save_game("a/b", ()));
@@ -370,7 +370,7 @@ fn both_languages_have_every_function() {
         game.step(2);
         game.call(json!({"do": "hold", "keys": ["KeyS"]}));
         game.step(1);
-        let said = game.said(48);
+        let said = game.said(49);
         assert!(said.iter().all(|(_, from, _)| from == file));
         all.push(
             said.into_iter()
@@ -427,6 +427,7 @@ fn both_languages_have_every_function() {
             r#"Warn {bad} there is no context "driving"; close to it: ["walking"]; the project's are in input.json"#
         ),
         "Warn there is no entity 99",
+        &format!("Warn {bad} the direction can't be zero; [0, 1, 0] is up"),
         "Warn the entity has no AnimationGraph",
         &format!(
             r#"Warn {bad} a saved game has a name of letters, digits, spaces, - and _, such as "slot 1""#
@@ -757,17 +758,7 @@ fn a_playtest_repeats_and_stop_takes_back_what_scripts_did() {
         ends[0][3].components["Transform"]
     );
     assert_eq!(ends[..2], ends[2..], "in another engine, ids too");
-    // An id is never used again, so a second game in the same engine gives new ones. All else is the same.
-    let unnamed = |end: &[Entity]| -> Vec<_> {
-        let entities = end.iter().cloned();
-        (entities.map(|entity| Entity {
-            id: Id(0),
-            ..entity
-        }))
-        .collect()
-    };
-    assert_ne!(ends[0], ends[1]);
-    assert_eq!(unnamed(&ends[0]), unnamed(&ends[1]));
+    assert_eq!(ends[0], ends[1], "and in a second game of the same engine");
 }
 
 /// A Rust script takes a while to build, so the Step surely has to wait.
@@ -929,7 +920,9 @@ fn signals_are_delivered_in_order_within_the_tick() {
         game.engine.refused(refused),
         CommandError::WrongMode(Mode::Edit)
     );
-    for made in [2, 3] {
+    // Each game counts its own from the same id.
+    let made = 1_000_000_000;
+    for _ in 0..2 {
         game.call(json!({"do": "pause"}));
         game.emit(0, "rang", json!({"loud": [1]}));
         game.emit(1, "passed", json!(null));

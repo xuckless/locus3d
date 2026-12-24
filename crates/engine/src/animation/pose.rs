@@ -7,7 +7,7 @@ use bevy::mesh::morph::MorphWeights;
 use bevy::prelude::*;
 use locus_protocol::{CommandError, Id, Mode};
 
-use super::{part, put};
+use super::{put, put_weights};
 use crate::ids::Ids;
 use crate::instance::{self, Templates};
 use crate::mode::Game;
@@ -78,14 +78,19 @@ fn put_on(world: &mut World) {
         return;
     };
     let clip = clip.clone();
-    let nodes = model::nodes_of(world, shown.model, entity);
+    let nodes = model::live_nodes(world, shown.model, entity);
     let moved: BTreeSet<Id> = clip.tracks.iter().map(|track| track.node).collect();
     let before = (moved.iter().filter_map(|node| nodes.get(node)))
         .filter_map(|node| Some((*node, *world.get(*node)?, world.get(*node).cloned())))
         .collect();
     for track in &clip.tracks {
-        let part = part(track.node, track.property);
-        put(world, &nodes, part, &track.at(shown.seconds));
+        if let Some(node) = nodes.get(&track.node) {
+            let value = track.at(shown.seconds);
+            put_weights(world, *node, &value);
+            if let Some(mut place) = world.get_mut::<Transform>(*node) {
+                put(&mut place, track.property, &value);
+            }
+        }
     }
     let mut posed = world.resource_mut::<Posed>();
     posed.shown = Some(shown);

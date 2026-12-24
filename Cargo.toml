@@ -37,6 +37,8 @@ bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
 avian3d = { version = "0.8.0", default-features = false, features = ["3d", "parry-f32", "xpbd_joints", "parallel"] }
 # Avian's interpolation, for its easing states.
 bevy_transform_interpolation = "0.6"
+# Particles on the GPU; MIT or Apache-2.0.
+bevy_hanabi = { version = "0.20", default-features = false, features = ["3d"] }
 # The parser and writer of Bevy's scene notation; Bevy 0.20 itself reads BSN only in the `bsn!` macro.
 jackdaw_bsn = "0.20.2"
 strsim = "0.11"
@@ -60,6 +62,7 @@ blake3 = "1"
 # Both encoders are built from their sources. The others that ctt has are not faster or better, or come prebuilt.
 ctt = { version = "0.7", default-features = false, features = ["encoder-astcenc", "encoder-bc7f", "rayon"] }
 ktx2 = "0.5"
+parry3d = "0.31"
 meshopt = "0.7"
 rayon = "1"
 texture2ddecoder = "0.1"

@@ -23,7 +23,7 @@ use crate::mode::{self, Game, Order};
 use crate::scene::{self, SceneFile, file_error, write_whole};
 use crate::script::{self, Project, own_files};
 use crate::signal::{self, Call};
-use crate::{action, instance, server};
+use crate::{action, effect, instance, server};
 
 /// Of the format. It grows when an older engine can't read what this one writes. That a component got a field, or is gone,
 /// is no reason: each is checked as one from a command is.
@@ -461,6 +461,7 @@ pub fn load(world: &mut World, name: &str) -> Result<(), CommandError> {
         server::say(world, Level::Warn, "saves", text);
     }
 
+    effect::end(world);
     mode::go_on_from(world, &records, cells, save.head.tick);
     script::begin(world);
     let mut ids = world.resource_mut::<Ids>();

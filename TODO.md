@@ -44,7 +44,8 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [ ] Which way a node faces: only the whole model is turned to the engine's forward (-Z); a script on a node goes forward along +Z
 - [x] Live link: an object dragged in Blender moves in the running game, by the command `live`; meshes and bones come with the save
 - [x] Cooker (`crates/cook`): tangents, BC7 and ASTC textures with mips, ordered meshes; in the background, or `locus cook`. Textured models load about five times faster. ASTC seen in an emulator, not on a phone
-- [ ] Cooked collision BVHs: a mesh `Solid` of 2 million triangles stops the main thread for 1.8 s. Zero-copy meshes, meshlets and bone matrices when a measurement asks for them (phase 4)
+- [ ] Cooked collision BVHs: a mesh `Solid` of 2 million triangles stops the main thread for 1.8 s. Zero-copy meshes and meshlets when a measurement asks for them (phase 4)
+- [ ] Many characters: animation is no longer what holds 40 Rains back (`examples/speed.rs`), drawing is. Each of her 23 meshes brings the matrices of all 392 bones: a skin of only those it uses, made by the cooker. And 3 million triangles, drawn again for each shadow: levels of detail (phase 4)
 - [x] Rigs from Blender: a Rigify character arrives as its deform bones, within 0.04 mm of Blender's; every action by name, shape keys, constraints baked
 - [x] Nodes that glTF can't express baked to textures. OpenPBR/MaterialX when a material needs it (`blender/README.md`)
 - [x] Physics from Blender: colliders, masses and joint limits on bones. The limits wait for the ragdoll
@@ -61,6 +62,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Animation graph and blending, root motion, foot IK by raycast; tried on Blender Studio's Rain, on stairs and slopes
 - [x] Active ragdoll (`Ragdoll`): follows the animation by its muscles, staggers, falls, lies still, gets up; bodies by themselves for Rigify and CloudRig, tried on Rain, down stairs
 - [x] Joint limits of our own, as Avian's spherical ones measure wrong
+- [ ] A knee goes up to 24 degrees past its end when the body lies on it
 - [ ] Report those to Avian: swing is measured on the wrong axis, twist is distorted at large swing (`spikes/ragdoll/README.md`)
 - [x] What 12 substeps cost: 0.1 ms a tick without, 1 ms with 20 ragdolls; only while one is awake (`spikes/ragdoll/README.md`)
 - [ ] A `Character` on one box of 5 km loses the ground for single ticks, near the middle too; it rises 1 mm and stands again. The normal that comes back wobbles by up to 1.5 degrees, once by 19. On a box of 400 m it does not; it is the shape cast against a very large form (parry), not the moving zero
@@ -87,7 +89,8 @@ Begun: terrain and sky (branch `world`).
 - [x] Streaming: a world cut into cells by a grid (`Cells`), in files of their own; loaded and let go around whoever looks or plays, read on other threads, made a few milliseconds a frame; ids, references, signals, undo and saves hold across cells
 - [x] Terrain in tiles (`split_terrain`): each in a cell, with its own pictures; no gap or seam at their borders, one brush over all
 - [ ] Streaming, further: putting a full cell of a running game away takes up to 6 ms at once; `Cells` in an `Instance`; the cells drawn in the editor
-- [ ] Far things: levels of detail for every model, made by the cooker; whole cells as one far mesh (HLOD); far trees as pictures
+- [x] Levels of detail for every model, made by the cooker and chosen by the error in pixels; a figure is one mesh with few bones far away
+- [ ] Far things: whole cells as one far mesh (HLOD); far trees as pictures
 - [x] Large coordinates: no shaking 100 km from the middle, in physics and picture. The engine's own zero moves along with the camera (`origin.rs`), unseen from outside; `big_space` would have made every Transform another, and Avian does not know it
 - [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget
 - [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles
@@ -105,7 +108,8 @@ Begun: terrain and sky (branch `world`).
 - [ ] Hair: strands from Blender's hair curves, guides simulated and the rest following; drawn as strands with their own light, as cards or a mesh far away and on Android
 - [ ] Jiggle: chains of bones for ponytails, tails and straps, on the CPU, for any rig
 - [ ] All three: set up in the editor and by commands, asleep when still or unseen, whole after a teleport, and together with the ragdoll
-- [ ] Particles, ribbons, smoke (Hanabi) with collision and lighting
+- [x] Particles as files (`.effect.json`, on Hanabi): sparks, dust, smoke, fire and the trail of a weapon, by the component `Effect` or once by `burst`; on the ground, lit by the sun and the sky; the same in every run, but for the order in which clouds cover each other
+- [ ] Particles that point lights and shadow maps light, that haze covers, and that walls stop as well as the ground
 - [ ] Spatial audio: HRTF, occlusion and reverb raycasts, mixing buses (bevy_seedling)
 
 ## Phase 6: NPCs and AI creation
@@ -124,7 +128,7 @@ Begun: terrain and sky (branch `world`).
 A game made on the engine is not part of this for now. Each feature is proved by a test and an example instead.
 
 - [ ] Game UI and HUD, localisation (Fluent), controller focus
-- [ ] Saves, versioned serialisation, replays
+- [x] Saved games: a game as how it differs from its scene, so an old one goes on in a newer scene; cells that are away are in it; a script keeps its variables by `saving` and `loading`. Replays: what went into each tick, played again and compared entity by entity. The ways of walkers and the steps of behaviours begin anew after a load; particles are not kept
 - [ ] Profiler: CPU flamegraph, GPU pass timers, memory, physics wireframes
 - [ ] Packaging for Linux, Windows and Android; asset bundles, pipeline precompilation; the licence notices of everything built in, made by a tool (V8 brings libraries of its own)
 - [ ] Performance pass; docs and script templates

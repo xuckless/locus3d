@@ -9,7 +9,7 @@ use bevy::prelude::{AppTypeRegistry, World};
 use locus_protocol::Amount;
 use serde_json::Value;
 
-use crate::{action, execute, input, material};
+use crate::{action, effect, execute, input, material};
 
 const TSCONFIG: &str = include_str!("tsconfig.json");
 
@@ -33,11 +33,11 @@ fn text(world: &mut World) -> io::Result<String> {
         let form = typescript(&of.schema, &mut named);
         writeln!(components, "    {:?}: {form};", of.name).expect("a string takes all");
     }
-    // What a material file holds is no component, but whoever writes one is glad of it.
-    typescript(
-        &material::form(&world.resource::<AppTypeRegistry>().read()),
-        &mut named,
-    );
+    // What these files hold is no component, but whoever writes one is glad of it.
+    for form in [material::form, effect::form] {
+        let form = form(&world.resource::<AppTypeRegistry>().read());
+        typescript(&form, &mut named);
+    }
     let mut text = include_str!("locus.d.ts").to_owned();
     text += "\ndeclare module \"locus\" {\n  /** The components scripts and commands know, by name. */\n";
     text += &format!("  export interface Components {{\n{components}  }}\n\n");

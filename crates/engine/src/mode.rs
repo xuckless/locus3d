@@ -16,6 +16,7 @@
 //! | Hold | from the first tick of the game | from the next tick | from the next tick |
 //! | Scripts | builds and starts them, to check | what runs, and what went wrong | the same |
 //! | Connections | checks them | the same | the same |
+//! | Burst | refused | plays the effect | the same |
 //! | Emit | refused | called at the end of the next tick | the same |
 //! | UseContext | refused | until the game ends | the same |
 //! | SaveGame | refused | yes | yes |
@@ -25,6 +26,8 @@
 //!
 //! No tick runs before the scripts in use are built (`script`): Playing stands still until then, and a Step waits while
 //! the commands of other clients are answered.
+
+use std::time::Duration;
 
 use avian3d::prelude::{Physics, Substeps};
 use bevy::app::{FixedMain, FixedMainScheduleOrder};
@@ -39,7 +42,7 @@ use locus_protocol::{Command, CommandError, Mode};
 use crate::cells::{self, Store};
 use crate::edit::{self, Records};
 use crate::ids::Ids;
-use crate::{TICK_HZ, action, behaviour, input, nav, replay, saves, script};
+use crate::{TICK_HZ, action, behaviour, effect, input, nav, replay, saves, script};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
@@ -173,7 +176,11 @@ pub fn plugin(app: &mut App) {
         // Bevy drops old messages only after a tick, so without ticks they would pile up.
         .add_systems(First, signal_message_update_system.run_if(not(ticking)));
     (app.world_mut().resource_mut::<FixedMainScheduleOrder>()).insert_before(FixedFirst, TickStart);
-    app.world_mut().resource_mut::<Time<Virtual>>().pause();
+    // Where ticks take longer than the time they stand for, more of them in a frame would only make the next one later
+    // still. Below 20 frames a second the game slows down.
+    let mut clock = app.world_mut().resource_mut::<Time<Virtual>>();
+    clock.set_max_delta(Duration::from_millis(50));
+    clock.pause();
 }
 
 /// Whether ticks run with the time.
@@ -223,8 +230,14 @@ pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
     }
     world.insert_resource(game);
     match (mode, next) {
-        (Mode::Edit, _) => script::begin(world),
-        (_, Mode::Edit) => script::end(world),
+        (Mode::Edit, _) => {
+            script::begin(world);
+            effect::rehearse(world);
+        }
+        (_, Mode::Edit) => {
+            script::end(world);
+            effect::end(world);
+        }
         _ => {}
     }
     Ok(())

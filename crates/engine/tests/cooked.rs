@@ -3,6 +3,8 @@
 mod common;
 #[path = "common/model.rs"]
 mod model;
+#[path = "common/puppet.rs"]
+mod puppet;
 
 use std::fs;
 use std::io::Cursor;
@@ -12,6 +14,8 @@ use std::sync::{Arc, Mutex};
 use bevy::asset::io::{
     AssetReader, AssetReaderError, AssetSourceBuilder, AssetSourceId, PathStream, Reader, VecReader,
 };
+use bevy::camera::visibility::RenderLayers;
+use bevy::gizmos::transform_gizmo::TransformGizmoCamera;
 use bevy::image::{CompressedImageFormatSupport, CompressedImageFormats};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
@@ -19,8 +23,9 @@ use bevy::tasks::futures_lite::future::yield_now;
 use common::Engine;
 use image::{ImageFormat, RgbImage};
 use locus_cook::{Did, Format, cook};
+use locus_engine::Screen;
 use locus_engine::script::Project;
-use locus_protocol::Entity;
+use locus_protocol::{Entity, Reply};
 use model::{glb, put};
 use serde_json::json;
 
@@ -274,4 +279,87 @@ fn a_new_picture_is_shown_and_cooked() {
             }
         }
     }
+}
+
+/// The triangles of all that a camera can see, the least first.
+fn drawn(engine: &mut Engine) -> Vec<usize> {
+    engine.0.update();
+    let world = engine.0.world_mut();
+    let mut parts = world.query::<(&Mesh3d, &InheritedVisibility, Option<&RenderLayers>)>();
+    let meshes = world.resource::<Assets<Mesh>>();
+    let seen = parts.iter(world).filter(|(_, visible, layers)| {
+        visible.get() && layers.is_none_or(|layers| layers.intersects(&RenderLayers::default()))
+    });
+    let count = |mesh: &Mesh3d| Some(meshes.get(mesh)?.indices()?.len() / 3);
+    let mut all: Vec<usize> = seen.filter_map(|(mesh, ..)| count(mesh)).collect();
+    all.sort_unstable();
+    all
+}
+
+#[test]
+fn a_figure_is_one_mesh_far_away_and_only_for_the_eye() {
+    let dir = tempfile::tempdir().unwrap();
+    let (json, bin) = puppet::puppet();
+    put(dir.path(), "puppet.glb", &model::pack(&json, &bin));
+    let cooked = cook(dir.path(), "assets/puppet.glb", Format::Bc7).did;
+    assert!(matches!(cooked, Did::Cooked { .. }), "{cooked:?}");
+    let mut engine = Engine::with(|app| {
+        app.insert_resource(Project(dir.path().into()))
+            .insert_resource(CompressedImageFormatSupport(CompressedImageFormats::BC))
+            .insert_resource(Screen::Editor);
+    });
+    engine.call(json!({"do": "new_scene"}));
+    let puppet =
+        engine.spawn(json!({"Model": "puppet.glb", "Solid": "AsSeen", "RigidBody": "Static"}));
+    // Waits for the model.
+    let ask = json!({"do": "cast", "from": [0, 9, 0], "direction": [0, -1, 0]});
+    let step_back = |engine: &mut Engine, far: f32| {
+        let world = engine.0.world_mut();
+        let mut eyes = world.query_filtered::<&mut Transform, With<TransformGizmoCamera>>();
+        *eyes.single_mut(world).unwrap() = Transform::from_xyz(0.0, 1.5, far);
+    };
+    engine.call(ask.clone());
+    step_back(&mut engine, 2.0);
+    assert_eq!(drawn(&mut engine), [puppet::TRIANGLES; 2]);
+    let near = [
+        json!(engine.call(ask.clone())),
+        json!(engine.call(json!({"do": "query"}))),
+    ];
+
+    step_back(&mut engine, 20.0);
+    let [below, above] = drawn(&mut engine)[..] else {
+        panic!("still the two");
+    };
+    assert!(above < puppet::TRIANGLES, "{below}, {above}");
+    step_back(&mut engine, 500.0);
+    let one = drawn(&mut engine);
+    assert!(matches!(one[..], [..=3000]), "{one:?}");
+    let far = [
+        json!(engine.call(ask)),
+        json!(engine.call(json!({"do": "query"}))),
+    ];
+    assert_eq!(near, far);
+
+    // Without the upper ball the one for both is wrong.
+    let Reply::Entities(all) = engine.call(json!({"do": "query", "with": ["Name"]})) else {
+        panic!("entities");
+    };
+    let above = all
+        .iter()
+        .find(|entity| entity.name.as_deref() == Some("Above"))
+        .unwrap()
+        .id;
+    engine.call(json!({"do": "insert", "id": above, "components": {"Visibility": "Hidden"}}));
+    engine.0.update();
+    let [below] = drawn(&mut engine)[..] else {
+        panic!("the lower ball alone");
+    };
+    assert!(below < 1000, "{below}");
+    engine.call(json!({"do": "undo"}));
+    engine.0.update();
+    assert_eq!(drawn(&mut engine), one);
+    step_back(&mut engine, 2.0);
+    assert_eq!(drawn(&mut engine), [puppet::TRIANGLES; 2]);
+    engine.call(json!({"do": "despawn", "id": puppet}));
+    assert_eq!(drawn(&mut engine), [0_usize; 0]);
 }

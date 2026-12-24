@@ -105,7 +105,8 @@ fn all_that_the_guide_shows_works() {
         assert_eq!(
             kinds,
             [
-                "sh", "sh", "bsn", "json", "json", "json", "json", extension, "sh", "jsonl", "sh"
+                "sh", "sh", "bsn", "json", "json", "json", "json", "json", extension, "sh",
+                "jsonl", "sh"
             ]
         );
         let behaviour = blocks.iter().find(|(_, code)| code.contains("\"do\": {"));
@@ -127,6 +128,11 @@ fn all_that_the_guide_shows_works() {
                     );
                 }
                 "jsonl" => desk.plays(code),
+                // The scripts play it.
+                "json" if code.contains("parts") => {
+                    fs::create_dir_all(game.join("assets/effects")).unwrap();
+                    fs::write(game.join("assets/effects/dust.effect.json"), code).unwrap();
+                }
                 // The engine's own tests take them, as they need a model and pictures, and a behaviour goes with a script.
                 "json" => {}
                 _ => {

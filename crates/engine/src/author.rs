@@ -280,7 +280,32 @@ pub fn from_text<T: Reflect>(registry: &TypeRegistry, text: &str) -> serde_json:
     let given = TypedReflectDeserializer::new(registration, registry).deserialize(&mut json)?;
     json.end()?;
     let value = whole(registration, given).map_err(serde_json::Error::custom)?;
-    Ok(*value.downcast().expect("its own type"))
+    let value: T = *value.downcast().expect("its own type");
+    match lost(&serde_json::from_str(text)?, &to_json(registry, &value)) {
+        Some(at) => Err(serde_json::Error::custom(format!(
+            "{at} leaves out something that it needs"
+        ))),
+        None => Ok(value),
+    }
+}
+
+/// Where a value that was given is not in what became of it. Bevy takes the default for one that is incomplete further in,
+/// and says nothing.
+fn lost(given: &Value, kept: &Value) -> Option<String> {
+    let below = |name: String, given, kept| Some(name + &lost(given, kept)?);
+    match (given, kept) {
+        (Value::Object(given), Value::Object(kept)) => given.iter().find_map(|(name, given)| {
+            below(
+                format!(".{name}"),
+                given,
+                kept.get(name).unwrap_or(&Value::Null),
+            )
+        }),
+        (Value::Array(given), Value::Array(kept)) => (given.iter().zip(kept).enumerate())
+            .find_map(|(index, (given, kept))| below(format!("[{index}]"), given, kept)),
+        (Value::Object(_), _) => Some(String::new()),
+        _ => None,
+    }
 }
 
 /// What was given, with its defaults for the rest.

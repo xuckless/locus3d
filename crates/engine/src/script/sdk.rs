@@ -12,7 +12,7 @@ pub mod bindings {
     });
 }
 
-use bindings::locus::script::{animation, entities, input, physics, saves, signals};
+use bindings::locus::script::{animation, effects, entities, input, physics, saves, signals};
 use serde::{Serialize, de::DeserializeOwned};
 
 pub use bindings::locus::script::logging::{Level, log};
@@ -84,6 +84,8 @@ pub fn animate(entity: Id, parameters: &[(&str, f32)]) -> Result<()> {
     let owned = |(name, value): &(&str, f32)| ((*name).to_owned(), *value);
     animation::animate(entity, &parameters.iter().map(owned).collect::<Vec<_>>())
 }
+/// Plays an effect file once, such as "effects/sparks.effect.json", at a place and with its Y along a direction.
+pub use effects::burst;
 /// Calls the functions that the entity's Connections name for this signal, at the end of this tick.
 pub fn emit(entity: Id, signal: &str, data: impl Serialize) -> Result<()> {
     signals::emit(entity, signal, &text(data)?)

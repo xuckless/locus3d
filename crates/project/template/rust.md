@@ -47,6 +47,8 @@ fn tick(mine: &[Id], dt: f32) {
     let (right, forward) = value("move").unwrap(); // of an action of input.json; the second is 0 if it has one axis
     if down("jump").unwrap() { info!("held") } // also a key by its place, "KeyW", or "MouseLeft"
     if pressed("jump").unwrap() { rumble(1.0, 0.5, 0.2).unwrap() } // went down since the last tick; motors, seconds
+    let up = (0.0, 1.0, 0.0);
+    if pressed("jump").unwrap() { burst("effects/dust.effect.json", up, up).unwrap() } // particles, once, at a place along a direction
     if released("jump").unwrap() { use_context("walking", true).unwrap() } // turns a context of input.json on or off
     let moved = pointer().unwrap(); // pixels right and down since the last tick
 
