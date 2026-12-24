@@ -73,3 +73,19 @@ Against Parallax at bf147518, after 0.10.1; each is still there. One entry, one 
 - **Reproduce:** write `InsertTarget::Split` with only `parallax` and `parallax-dock-panels` as dependencies.
 - **Fix:** `pub use parallax_kit_base::Placement;` in `plugins/dock-panels/src/lib.rs`.
 - **Workaround:** a dependency on `parallax-kit-base`.
+
+## 10. The docks' tabs and lines cannot be restyled
+
+- **Needed:** round tabs, a plain title for a panel that is alone, cards with a gap between them.
+- **Happens:** the skin's tab bar has no parts in `ThemeStyles`, as the other widgets have. The edge of a dock draws a line in `colors.border` that `set_split_divider_line_visible(false)` does not turn off: that is only for splits.
+- **Reproduce:** a `DockArea` with a dock on each side, and the lines of the splits turned off.
+- **Fix:** parts for the bar, a tab and its close button in `plugins/dock-panels/src/tab_panel.rs`; the same switch in `DockSkin::render_resize_handle` of `src/dock.rs`.
+- **Workaround:** `src/docks.rs` has a renderer of its own around the skin, with the tab bar written anew. The theme's `border` is the frame's colour, so that the line is not seen.
+
+## 11. Round corners do not clip what is inside
+
+- **Needed:** a panel's content cut to its card's corners, whatever it draws.
+- **Happens:** `overflow_hidden` clips to the rectangle; `rounded` rounds only the element's own background and border.
+- **Reproduce:** `div().rounded(px(8.)).overflow_hidden()` around a child with a background.
+- **Fix:** corner radii in GPUI's `ContentMask`, and in the shaders' clip.
+- **Workaround:** `src/docks.rs` lays a ring in the frame's colour over the corners. It needs one colour behind all cards.

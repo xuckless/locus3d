@@ -9,14 +9,13 @@ use parallax::{
     platform::behaviour::device_behaviour,
     prelude::*,
     widgets::{
-        ControlSize, DropdownMenu, MenuItem, Modals, Status, Toast, Toasts, WindowChrome,
+        ControlSize, DropdownMenu, MenuItem, Modals, Status, Toast, Toasts, Tooltip, WindowChrome,
         menu::shortcut_text,
     },
 };
 use parallax_command_palette::{Command as Palette, CommandItem, CommandState};
 use parallax_dock_panels::{
-    DockArea, DockLayout, DockPlacement, DockSkin, InsertTarget, Panel, PanelId, PanelStyle,
-    panel_handle,
+    DockArea, DockLayout, DockPlacement, InsertTarget, Panel, PanelId, panel_handle,
 };
 use parallax_kit_base::Placement;
 
@@ -24,8 +23,10 @@ use crate::{
     actions::{ACTIONS, Act, Do, MENUS, Row, Run},
     assets::{Assets, OpenScene, Renamed},
     console::Console,
+    docks,
     inspector::Inspector,
     known::Known,
+    look::{self, BAR, GAP, ICON, Tone, glyph, mark},
     model::{Model, Refused, ShowText},
     project,
     scene::ScenePanel,
@@ -47,6 +48,13 @@ const MONO: &[&str] = &[
     "Liberation Mono",
     "Consolas",
     "Menlo",
+];
+
+/// The docks around the view, by the action that shows and hides each.
+const SIDES: [(Act, DockPlacement); 3] = [
+    (Act::Left, DockPlacement::Left),
+    (Act::Below, DockPlacement::Bottom),
+    (Act::Right, DockPlacement::Right),
 ];
 
 /// What was asked for that would lose unsaved changes.
@@ -82,21 +90,17 @@ pub fn open(shell: Entity<Shell>, opening: Opening, cx: &mut App) {
         Ok(behaviour) => behaviour,
         Err(error) => return log::error!("no window: {error}"),
     };
-    let mut theme = Theme::neutral(Appearance::Dark, &behaviour);
-    // An editor is dense, and worked with a mouse.
-    theme.size.min_touch_target = px(24.);
     let installed = cx.text_system().all_font_names();
     let is_there = |family: &&str| installed.iter().any(|name| name == family);
-    if let Some(first) = MONO.iter().position(is_there) {
-        theme.text.mono_families = &MONO[first..];
-    }
-    theme.set(cx);
+    let mono = MONO.iter().position(is_there).map(|first| &MONO[first..]);
     let options = WindowChrome::Client.options(WindowOptions {
         app_id: Some("locus3d".into()),
         window_min_size: Some(size(px(800.), px(500.))),
         ..Default::default()
     });
     cx.open_window(options, move |window, cx| {
+        let theme = move |appearance| look::theme(appearance, &behaviour, mono);
+        Theme::sync_system_appearance(window, cx, theme).detach();
         let desk = cx.new(|cx| Desk::new(shell, opening, window, cx));
         cx.new(|cx| Root::new(desk, window, cx))
     })
@@ -106,7 +110,7 @@ pub fn open(shell: Entity<Shell>, opening: Opening, cx: &mut App) {
 /// A menu's row for an action, with its key.
 pub fn action_item(row: &'static Row, known: &Known) -> MenuItem {
     MenuItem::new(row.title)
-        .leading(|_, _| icon(row.icon).size(px(14.)))
+        .leading(|_, _| icon(row.icon).size(ICON))
         .action(Box::new(Do(row.act)))
         .disabled(!row.possible(known))
 }
@@ -115,7 +119,7 @@ pub fn action_item(row: &'static Row, known: &Known) -> MenuItem {
 fn palette_row(row: &'static Row) -> impl Fn(&mut Window, &mut App) -> Div + 'static {
     move |_, cx| {
         let key = row.key.and_then(|key| Keystroke::parse(key).ok());
-        let quiet = cx.theme().colors.muted_foreground;
+        let quiet = Tone::Quiet.of(cx);
         div()
             .flex()
             .w_full()
@@ -123,7 +127,7 @@ fn palette_row(row: &'static Row) -> impl Fn(&mut Window, &mut App) -> Div + 'st
             .gap_2()
             // Clear of the list's scrollbar.
             .pr_5()
-            .child(icon(row.icon).size(px(16.)).color(quiet))
+            .child(icon(row.icon).size(ICON).color(quiet))
             .child(div().flex_1().child(row.title))
             .children(key.map(|key| {
                 let os = cx.platform_info().os;
@@ -194,10 +198,7 @@ impl Editor {
         fn tabs<P: Panel>(panel: Entity<P>, cx: &mut App) -> DockLayout {
             DockLayout::tabs().panel_view(panel_handle(panel), cx)
         }
-        let (docks, skin) = DockSkin::dock_area("editor", Some(1), window, cx);
-        skin.set_close_button_visible(true, cx);
-        // A single text must have its button too, and what is no tab has none.
-        skin.set_panel_style(PanelStyle::TabBar, cx);
+        let docks = docks::area(window, cx);
         docks.update(cx, |docks, cx| {
             docks.set_center(tabs(viewport.clone(), cx), window, cx);
             let below = tabs(assets, cx).panel_view(panel_handle(console), cx);
@@ -284,6 +285,12 @@ impl Editor {
             Act::Duplicate => self.model.update(cx, |model, cx| model.duplicate(cx)),
             Act::Rename => self.scene.update(cx, |scene, cx| scene.rename(window, cx)),
             Act::Palette => self.find_action(window, cx),
+            Act::Left | Act::Below | Act::Right => {
+                for (_, at) in SIDES.iter().filter(|(side, _)| *side == act) {
+                    self.docks
+                        .update(cx, |docks, cx| docks.toggle_dock(*at, window, cx));
+                }
+            }
             Act::Controls => report(Modals::open(window, cx, |dialog, _, _| {
                 (dialog.title("Controls of the View")).content(|_, _, cx| viewport::controls(cx))
             })),
@@ -648,12 +655,32 @@ impl Editor {
                 )
                 .items(items.collect::<Vec<_>>())
         });
+        let sides = SIDES.map(|(act, at)| {
+            let (row, home) = (act.row(), self.home.clone());
+            let tone = match self.docks.read(cx).is_dock_open(at) {
+                true => Tone::Text,
+                false => Tone::Quiet,
+            };
+            let button = Button::new(row.title)
+                .icon(glyph(row.icon, tone, cx))
+                .accessibility_label(row.title)
+                .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .on_click(move |_, window, cx| home.dispatch_action(&Do(act), window, cx));
+            let tip = format!("Show or hide: {}", row.title);
+            Tooltip::new(SharedString::from(format!("{}-tip", row.title)), tip).trigger(button)
+        });
         div()
             .relative()
             .flex()
             .items_center()
             .size_full()
+            .child(div().mx(GAP).child(mark(ICON, cx)))
             .children(menus)
+            .child(div().flex_1())
+            .children(sides)
+            // Apart from the window's own buttons.
+            .child(div().w(GAP * 2.))
             // In the middle, whatever the menus take.
             .child(
                 div()
@@ -663,7 +690,7 @@ impl Editor {
                     .items_center()
                     .justify_center()
                     .text_sm()
-                    .text_color(cx.theme().colors.muted_foreground)
+                    .text_color(Tone::Quiet.of(cx))
                     .child(self.title(cx)),
             )
     }
@@ -709,7 +736,7 @@ pub fn frame(bar: impl IntoElement, content: impl IntoElement, window: &Window) 
                 .size_full()
                 .flex()
                 .flex_col()
-                .child(div().h(px(36.)).flex_none().child(bar))
+                .child(div().h(BAR).flex_none().child(bar))
                 .child(div().flex_1().min_h_0().child(content)),
         ),
     }

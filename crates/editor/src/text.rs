@@ -12,7 +12,6 @@ use std::{
 use locus_protocol::ScriptError;
 use parallax::{
     gpui::{Action, relative},
-    icons::icon,
     prelude::*,
     widgets::{ContextMenu, ControlSize, MenuItem},
 };
@@ -26,6 +25,7 @@ use crate::{
     actions::{Act, Do},
     files,
     kept::Kept,
+    look::{Tone, WORDS, glyph},
     model::{Model, Refused},
     source::Spot,
     typings::Typings,
@@ -347,7 +347,6 @@ impl Text {
                 .size(ControlSize::Small)
                 .on_click(cx.listener(move |text, _, window, cx| answer(text, window, cx)))
         });
-        let danger = cx.theme().colors.danger;
         div()
             .flex()
             .flex_none()
@@ -357,10 +356,10 @@ impl Text {
             .px_2()
             .py_1()
             .text_sm()
-            .bg(danger.opacity(0.12))
-            .child(icon("triangle-alert").size(px(14.)).color(danger))
+            .bg(Tone::Danger.faint(cx))
+            .child(glyph("triangle-alert", Tone::Danger, cx))
             .child(
-                (div().flex_1().min_w(px(160.)))
+                (div().flex_1().min_w(WORDS))
                     .child("Somebody else has changed this file, and you have changed the text."),
             )
             .children(answers)
@@ -409,6 +408,7 @@ impl Render for Text {
             .size_full()
             .flex()
             .flex_col()
+            .bg(Tone::Ground.of(cx))
             .on_action(cx.listener(|text, Do(act), window, cx| match act {
                 Act::Save => {
                     text.save(window, cx);

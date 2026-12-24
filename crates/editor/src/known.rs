@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use locus_protocol::{Entity, Id, Mode, Script, ScriptError, Status, Type};
 
+use crate::look::Tone;
+
 /// Kept only while an engine runs: a new one starts from nothing.
 #[derive(Clone, Debug, Default)]
 pub struct Known {
@@ -24,16 +26,67 @@ pub struct Branch {
     pub children: Vec<Branch>,
 }
 
-/// The first of these types an entity has gives its icon in the tree. A type the engine lacks is skipped.
-pub const ICONS: [(&str, &str); 7] = [
-    ("Instance", "clapperboard"),
-    ("Camera3d", "video"),
-    ("DirectionalLight", "sun"),
-    ("PointLight", "lightbulb"),
-    ("SpotLight", "lamp"),
-    ("Model", "package"),
-    ("Shape", "box"),
+/// The first of these types an entity has tells what it is, with an icon and a colour. A type the engine lacks is skipped.
+pub const ICONS: [(&str, &str, Tone); 9] = [
+    ("Instance", "clapperboard", Tone::Scene),
+    ("Camera3d", "video", Tone::Camera),
+    ("DirectionalLight", "sun", Tone::Light),
+    ("PointLight", "lightbulb", Tone::Light),
+    ("SpotLight", "lamp", Tone::Light),
+    ("Model", "package", Tone::Model),
+    ("RigidBody", "weight", Tone::Body),
+    ("Shape", "shapes", Tone::Mesh),
+    ("Script", "file-code", Tone::Script),
 ];
+
+/// The other types that people meet often, for their sections in the inspector.
+const ASPECTS: [(&str, &str, Tone); 6] = [
+    ("Name", "tag", Tone::Quiet),
+    ("Transform", "move-3d", Tone::Quiet),
+    ("Visibility", "eye", Tone::Quiet),
+    ("Surface", "palette", Tone::Mesh),
+    ("Solid", "shield", Tone::Body),
+    ("Lens", "aperture", Tone::Camera),
+];
+
+/// A shape is seen by its icon.
+const SHAPES: [(&str, &str); 7] = [
+    ("Cuboid", "box"),
+    ("Sphere", "circle"),
+    ("Capsule", "pill"),
+    ("Plane", "square"),
+    ("Cylinder", "cylinder"),
+    ("Cone", "cone"),
+    ("Torus", "torus"),
+];
+
+/// The icon and colour of a component.
+pub fn component_icon(name: &str) -> (&'static str, Tone) {
+    let row = (ICONS.iter().chain(&ASPECTS)).find(|(known, ..)| *known == name);
+    row.map_or(("component", Tone::Quiet), |(_, image, tone)| {
+        (image, *tone)
+    })
+}
+
+/// The icon and colour of an entity, by what it is.
+pub fn entity_icon(entity: &Entity) -> (&'static str, Tone) {
+    let has = |name: &str| {
+        let value = entity.components.get(name);
+        // What never moves is scenery.
+        value.is_some_and(|value| name != "RigidBody" || value != "Static")
+    };
+    let Some((name, image, tone)) = ICONS.iter().find(|(name, ..)| has(name)) else {
+        return ("circle-dashed", Tone::Quiet);
+    };
+    let shape = entity.components.get("Shape").and_then(|shape| {
+        let shape = shape.as_object()?.keys().next()?;
+        SHAPES.iter().find(|(known, _)| known == shape)
+    });
+    match shape {
+        Some((_, shape)) if ["RigidBody", "Shape"].contains(name) => (shape, *tone),
+        _ => (image, *tone),
+    }
+}
 
 impl Known {
     pub fn selected(&self) -> &[Id] {
@@ -42,6 +95,11 @@ impl Known {
 
     pub fn mode(&self) -> Option<Mode> {
         Some(self.status.as_ref()?.mode)
+    }
+
+    /// Whether a game runs or is paused: what is changed then is lost at its end.
+    pub fn runs(&self) -> bool {
+        matches!(self.mode(), Some(Mode::Playing | Mode::Paused))
     }
 
     pub fn unsaved(&self) -> bool {
@@ -140,6 +198,47 @@ pub mod tests {
                 })
                 .collect(),
             ..Known::default()
+        }
+    }
+
+    #[test]
+    fn an_entity_has_the_icon_of_what_it_is() {
+        type Row = (
+            &'static [(&'static str, &'static str)],
+            (&'static str, Tone),
+        );
+        const CAPSULE: &str = r#"{"Capsule": {"radius": 1, "length": 1}}"#;
+        let rows: [Row; 6] = [
+            (&[], ("circle-dashed", Tone::Quiet)),
+            (&[("Shape", CAPSULE)], ("pill", Tone::Mesh)),
+            (
+                &[("Shape", CAPSULE), ("RigidBody", r#""Dynamic""#)],
+                ("pill", Tone::Body),
+            ),
+            (
+                &[("Shape", CAPSULE), ("RigidBody", r#""Static""#)],
+                ("pill", Tone::Mesh),
+            ),
+            (&[("Script", "{}")], ("file-code", Tone::Script)),
+            (
+                &[("Shape", CAPSULE), ("Instance", r#""a.bsn""#)],
+                ("clapperboard", Tone::Scene),
+            ),
+        ];
+        for (components, expected) in rows {
+            let mut entity = known(&[(1, None)], &[]).entities.remove(0);
+            entity.components = (components.iter())
+                .map(|(name, value)| (name.to_string(), serde_json::from_str(value).unwrap()))
+                .collect();
+            assert_eq!(entity_icon(&entity), expected, "{components:?}");
+        }
+    }
+
+    #[test]
+    fn every_icon_is_a_real_one() {
+        let kinds = ICONS.iter().chain(&ASPECTS).map(|(_, image, _)| image);
+        for image in kinds.chain(SHAPES.iter().map(|(_, image)| image)) {
+            assert!(parallax::icons::lookup(image).is_some(), "no icon {image}");
         }
     }
 

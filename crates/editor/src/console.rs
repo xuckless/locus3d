@@ -3,14 +3,14 @@
 use locus_protocol::Level;
 use parallax::{
     gpui::{FollowMode, ListAlignment, ListState, list},
-    icons::icon,
     prelude::*,
     widgets::{ControlSize, Scrollbar},
 };
 
 use crate::{
+    look::{Tone, WORDS, glyph},
     model::{Model, ShowText},
-    panel::{dock_panel, empty},
+    panel::{bar, dock_panel, empty},
     source::Spot,
 };
 
@@ -96,7 +96,6 @@ impl Console {
         let Some(log) = line else {
             return div().into_any_element();
         };
-        let colors = cx.theme().colors;
         let place = Spot::of_log(log);
         div()
             .id(("line", index))
@@ -105,27 +104,22 @@ impl Console {
             .items_start()
             .gap_2()
             .px_2()
-            .py(px(3.))
+            .py_0p5()
             .text_sm()
-            .child(
-                div()
-                    .flex_none()
-                    .pt(px(3.))
-                    .child(level_icon(log.level, cx)),
-            )
+            .child(div().flex_none().pt_1().child(level_icon(log.level, cx)))
             .child(div().flex_1().min_w_0().child(log.text.clone()))
             .child(
                 div()
                     .flex_none()
-                    .max_w(px(220.))
+                    .max_w(WORDS)
                     .truncate()
-                    .text_color(colors.muted_foreground)
+                    .text_color(Tone::Quiet.of(cx))
                     .child(log.from.clone()),
             )
             .when_some(place, |this, place| {
                 let model = self.model.clone();
                 this.cursor_pointer()
-                    .hover(|style| style.bg(colors.accent.opacity(0.6)))
+                    .hover(|style| style.bg(Tone::Raised.of(cx)))
                     .on_click(move |_, _, cx| {
                         model.update(cx, |_, cx| cx.emit(ShowText(place.clone())));
                     })
@@ -135,22 +129,20 @@ impl Console {
 }
 
 fn level_icon(level: Level, cx: &App) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let color = match level {
-        Level::Info => theme.colors.muted_foreground,
-        Level::Warn => hsla(0.11, 0.9, 0.6, 1.),
-        Level::Error => theme.colors.danger,
+    let tone = match level {
+        Level::Info => Tone::Quiet,
+        Level::Warn => Tone::Warning,
+        Level::Error => Tone::Danger,
     };
     let image = LEVELS
         .iter()
         .find(|(found, ..)| *found == level)
         .map_or("info", |(_, image, _)| image);
-    icon(image).size(px(14.)).color(color)
+    glyph(image, tone, cx)
 }
 
 impl Render for Console {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = cx.theme().colors;
         let model = self.model.read(cx);
         let filters = LEVELS.map(|(level, _, name)| {
             let count = model.log.iter().filter(|log| log.level == level).count();
@@ -166,30 +158,20 @@ impl Render for Console {
                 .on_click(cx.listener(move |console, _, _, cx| console.toggle(level, cx)))
         });
         let silent = match model.log.is_empty() {
-            true => "Nothing has been said",
+            true => "What the engine and the scripts say comes here",
             false => "Every line is hidden by the filter",
         };
         let console = cx.entity();
-        let bar = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .p_1()
-            .border_b_1()
-            .border_color(colors.border)
-            .children(filters)
-            .child(div().flex_1())
-            .child(
-                Button::new("clear")
-                    .label("Clear")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Small)
-                    .disabled(model.log.is_empty())
-                    .on_click(cx.listener(|console, _, _, cx| {
-                        console.model.update(cx, |model, cx| model.clear_log(cx));
-                    })),
-            );
+        let bar = bar().children(filters).child(div().flex_1()).child(
+            Button::new("clear")
+                .label("Clear")
+                .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .disabled(model.log.is_empty())
+                .on_click(cx.listener(|console, _, _, cx| {
+                    console.model.update(cx, |model, cx| model.clear_log(cx));
+                })),
+        );
         div()
             .size_full()
             .flex()
@@ -198,7 +180,7 @@ impl Render for Console {
             .child(bar)
             .child(div().relative().flex_1().min_h_0().map(|this| {
                 match self.lines.is_empty() {
-                    true => this.child(empty(silent, cx)),
+                    true => this.child(empty("terminal", silent, cx)),
                     false => this
                         .child(
                             list(self.list.clone(), move |index, _, cx| {

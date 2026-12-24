@@ -3,9 +3,12 @@
 use parallax::{
     ext::text_selection::Selection,
     gpui::{Div, Point},
+    icons::icon,
     prelude::*,
     widgets::text_field::{TextField, TextFieldPart},
 };
+
+use crate::look::{BAR, BOX, FIELD, LARGE_ICON, SMALL_ICON, Tone, WORDS};
 
 /// Makes a view with a `focus: FocusHandle` a dock panel that draws to its edges.
 macro_rules! dock_panel {
@@ -73,43 +76,51 @@ pub fn small_field(
     field
 }
 
-/// A box that holds a value, in a row.
-pub const BOX: Pixels = px(24.);
-/// A row of a list or a field, everywhere the same height.
-pub const ROW: Pixels = px(26.);
-
 /// What the pointer carries while something is dragged. It is laid where that was; `grabbed`, where in it the pointer took
 /// it, brings it to the pointer.
-pub fn carried(label: SharedString, grabbed: Point<Pixels>, cx: &App) -> Div {
-    let colors = cx.theme().colors;
+pub fn carried(label: impl IntoElement, grabbed: Point<Pixels>, cx: &App) -> Div {
     let words = div()
         .px_2()
         .py_1()
-        .rounded(px(6.))
+        .rounded(FIELD)
         .border_1()
-        .border_color(colors.border)
-        .bg(colors.surface)
+        .border_color(Tone::Line.of(cx))
+        .bg(Tone::Float.of(cx))
         .text_sm()
-        .text_color(colors.surface_foreground)
+        .text_color(Tone::Text.of(cx))
         .whitespace_nowrap()
         .child(label);
     div()
         .flex()
-        .pl(grabbed.x + px(12.))
+        .pl(grabbed.x + SMALL_ICON)
         .pt(grabbed.y)
         .child(words)
 }
 
-/// Quiet words in the middle of an empty panel.
-pub fn empty(text: impl Into<SharedString>, cx: &App) -> Div {
+/// The row of buttons above a panel's content.
+pub fn bar() -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .h(BAR)
+        .px_1()
+}
+
+/// Quiet words in the middle of an empty panel, that say what would fill it.
+pub fn empty(image: &'static str, text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .size_full()
         .flex()
+        .flex_col()
         .items_center()
         .justify_center()
+        .gap_2()
         .p_4()
         .text_sm()
         .text_center()
-        .text_color(cx.theme().colors.muted_foreground)
-        .child(text.into())
+        .text_color(Tone::Quiet.of(cx))
+        .child(icon(image).size(LARGE_ICON).color(Tone::Line.of(cx)))
+        .child(div().max_w(WORDS).child(text.into()))
 }

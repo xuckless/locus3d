@@ -29,6 +29,9 @@ pub enum Act {
     Rename,
     Delete,
     Palette,
+    Left,
+    Below,
+    Right,
     Focus,
     Select,
     Move,
@@ -72,7 +75,7 @@ pub struct Row {
 }
 
 /// Keys follow Godot where it has one.
-pub const ACTIONS: [Row; 24] = [
+pub const ACTIONS: [Row; 27] = [
     row(
         Act::New,
         "New Scene",
@@ -203,6 +206,33 @@ pub const ACTIONS: [Row; 24] = [
         Menu::View,
         false,
         Some("ctrl-shift-p"),
+        Run::Editor(|_| true),
+    ),
+    row(
+        Act::Left,
+        "Scene Panel",
+        "panel-left",
+        Menu::View,
+        true,
+        Some("ctrl-b"),
+        Run::Editor(|_| true),
+    ),
+    row(
+        Act::Below,
+        "Assets and Console",
+        "panel-bottom",
+        Menu::View,
+        false,
+        Some("ctrl-j"),
+        Run::Editor(|_| true),
+    ),
+    row(
+        Act::Right,
+        "Inspector Panel",
+        "panel-right",
+        Menu::View,
+        false,
+        Some("ctrl-alt-b"),
         Run::Editor(|_| true),
     ),
     row(

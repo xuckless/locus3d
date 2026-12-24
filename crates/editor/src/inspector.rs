@@ -25,9 +25,10 @@ use parallax_command_palette::{Command as Palette, CommandItem, CommandState};
 use serde_json::{Value, json};
 
 use crate::{
-    known::label,
+    known::{component_icon, entity_icon, label},
+    look::{BAR, BOX, FIELD, ICON, INNER, LABEL, ROW, SCROLLBAR, SMALL_ICON, Tone, WORDS, glyph},
     model::{Model, ShowText},
-    panel::{BOX, dock_panel, empty, small_field},
+    panel::{dock_panel, empty, small_field},
     schema::{self, Kind, Limits, Place},
     source,
 };
@@ -353,13 +354,11 @@ impl Inspector {
             } if at == place && *whole == rest => *now,
             _ => None,
         };
-        let colors = cx.theme().colors;
-        // Godot's and Blender's colours of the axes.
         let tint = match axis {
-            Some("x") => hsla(0.99, 0.8, 0.66, 1.),
-            Some("y") => hsla(0.27, 0.6, 0.55, 1.),
-            Some("z") => hsla(0.59, 0.85, 0.68, 1.),
-            _ => colors.muted_foreground,
+            Some("x") => Tone::X,
+            Some("y") => Tone::Y,
+            Some("z") => Tone::Z,
+            _ => Tone::Quiet,
         };
         let (place, before) = (place.clone(), before.clone());
         div()
@@ -371,19 +370,18 @@ impl Inspector {
             .gap_1()
             .h(BOX)
             .px_1p5()
-            .rounded(px(5.))
-            .bg(if dragged.is_some() {
-                colors.selection
-            } else {
-                colors.secondary
+            .rounded(FIELD)
+            .bg(match dragged {
+                Some(_) => Tone::Accent.faint(cx),
+                None => Tone::Raised.of(cx),
             })
-            .hover(|style| style.bg(colors.secondary_hover))
+            .hover(|style| style.bg(Tone::Lit.of(cx)))
             .cursor(CursorStyle::ResizeLeftRight)
             .children(axis.map(|axis| {
                 div()
                     .flex_none()
                     .text_xs()
-                    .text_color(tint)
+                    .text_color(tint.of(cx))
                     .child(axis.to_uppercase())
             }))
             .child(
@@ -417,7 +415,6 @@ impl Inspector {
         if let Some(field) = self.typing(&name, cx) {
             return field;
         }
-        let colors = cx.theme().colors;
         let (place, text) = (place.clone(), value.to_string());
         div()
             .id(SharedString::from(name.clone()))
@@ -427,9 +424,9 @@ impl Inspector {
             .items_center()
             .h(BOX)
             .px_1p5()
-            .rounded(px(5.))
-            .bg(colors.secondary)
-            .hover(|style| style.bg(colors.secondary_hover))
+            .rounded(FIELD)
+            .bg(Tone::Raised.of(cx))
+            .hover(|style| style.bg(Tone::Lit.of(cx)))
             .cursor(CursorStyle::IBeam)
             .child(div().flex_1().min_w_0().truncate().child(text.clone()))
             .on_click(cx.listener(move |inspector, _, window, cx| {
@@ -454,7 +451,6 @@ impl Inspector {
         make: impl Fn(&str) -> Value + Clone + 'static,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let colors = cx.theme().colors;
         let items: Vec<_> = words
             .map(|word| {
                 let (inspector, place, make) = (cx.entity(), place.clone(), make.clone());
@@ -477,13 +473,15 @@ impl Inspector {
                     )
                     .child(
                         icon("chevrons-up-down")
-                            .size(px(12.))
-                            .color(colors.muted_foreground),
+                            .size(SMALL_ICON)
+                            .color(Tone::Quiet.of(cx)),
                     ),
             )
             .items(items);
         // In a flex row the menu is only as wide as its button.
-        div().flex_1().min_w_0().child(menu).into_any_element()
+        (div().flex_1().min_w_0().mx_neg_0p5())
+            .child(menu)
+            .into_any_element()
     }
 
     fn color(&self, place: &Place, value: &Value, cx: &Context<Self>) -> AnyElement {
@@ -503,7 +501,6 @@ impl Inspector {
             }
         };
         let (inspector, at) = (cx.entity(), place.clone());
-        let colors = cx.theme().colors;
         Popover::new(SharedString::from(place.name()))
             .open(picking.is_some())
             .on_open_change(move |open, _, cx| {
@@ -518,20 +515,21 @@ impl Inspector {
             })
             .trigger(
                 boxed(place, cx)
+                    .mx_neg_0p5()
                     .accessibility_label("Choose a colour")
                     .child(
                         div()
-                            .w(px(28.))
-                            .h(px(14.))
-                            .rounded(px(3.))
+                            .w(ICON * 2.)
+                            .h(ICON)
+                            .rounded(INNER)
                             .border_1()
-                            .border_color(colors.input)
+                            .border_color(Tone::Line.of(cx))
                             .bg(color),
                     )
                     .child(parallax::widgets::color_picker::to_hex(color)),
             )
             .content(move |_, _, _| {
-                div().w(px(240.)).children(
+                div().w(WORDS).children(
                     picking
                         .as_ref()
                         .map(|picker| ColorPicker::new(picker).alpha(true)),
@@ -668,16 +666,12 @@ impl Inspector {
                 let button = |id: String, image, label, new: Vec<Value>| {
                     let at = place.clone();
                     Button::new(SharedString::from(id))
-                        .icon(
-                            icon(image)
-                                .size(px(13.))
-                                .color(cx.theme().colors.muted_foreground),
-                        )
+                        .icon(icon(image).size(SMALL_ICON).color(Tone::Quiet.of(cx)))
                         .accessibility_label(label)
                         .variant(ButtonVariant::Ghost)
                         .size(ControlSize::Small)
                         // No higher than the row.
-                        .my(px(-4.))
+                        .my_neg_1()
                         .on_click(cx.listener(move |inspector, _, _, cx| {
                             inspector.edit(&at, new.clone().into(), cx);
                         }))
@@ -759,7 +753,7 @@ impl Inspector {
         let known = &self.model.read(cx).known;
         let (script, error) = known.script_error(known.shown.as_ref()?.id)?;
         let place = source::Spot::of_error(&script.file, error);
-        let danger = cx.theme().colors.danger;
+        let danger = Tone::Danger.of(cx);
         let line = error.line.map(|line| format!("Line {line}: "));
         let model = self.model.clone();
         let words = div()
@@ -767,17 +761,17 @@ impl Inspector {
             .flex()
             .gap_1p5()
             .p_1p5()
-            .rounded(px(5.))
-            .bg(danger.opacity(0.12))
-            .hover(|style| style.bg(danger.opacity(0.2)))
+            .rounded(FIELD)
+            .bg(Tone::Danger.faint(cx))
+            .hover(|style| style.bg(Tone::Lit.of(cx)))
             .cursor_pointer()
             .text_xs()
             .text_color(danger)
             .child(
                 div()
                     .flex_none()
-                    .pt(px(2.))
-                    .child(icon("circle-x").size(px(13.)).color(danger)),
+                    .pt_0p5()
+                    .child(icon("circle-x").size(SMALL_ICON).color(danger)),
             )
             .child(
                 div()
@@ -795,17 +789,17 @@ impl Inspector {
     }
 
     fn component(&self, name: &str, value: &Value, cx: &Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors;
+        let quiet = Tone::Quiet.of(cx);
+        let (image, tone) = component_icon(name);
         let folded = self.folded.contains(name);
         let (fold, remove) = (name.to_string(), name.to_string());
         let heading = div()
             .id(SharedString::from(format!("{name}-heading")))
             .flex()
             .items_center()
-            .gap_1()
-            .h(px(28.))
-            .pl_1()
-            .bg(colors.muted.opacity(0.6))
+            .gap_1p5()
+            .h(ROW)
+            .pl_1p5()
             .text_sm()
             .child(
                 icon(if folded {
@@ -813,9 +807,10 @@ impl Inspector {
                 } else {
                     "chevron-down"
                 })
-                .size(px(14.))
-                .color(colors.muted_foreground),
+                .size(SMALL_ICON)
+                .color(quiet),
             )
+            .child(glyph(image, tone, cx))
             // A type two crates share comes by its full path: the end tells most.
             .child(
                 div()
@@ -826,7 +821,7 @@ impl Inspector {
             )
             .child(
                 Button::new(SharedString::from(format!("{name}-remove")))
-                    .icon(icon("x").size(px(13.)).color(colors.muted_foreground))
+                    .icon(icon("x").size(SMALL_ICON).color(quiet))
                     .accessibility_label(format!("Remove {name}"))
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Small)
@@ -864,17 +859,11 @@ impl Inspector {
         div()
             .flex()
             .flex_col()
+            .rounded(FIELD)
+            .bg(Tone::Ground.of(cx))
             .child(heading)
             .when(!rows.is_empty(), |this| {
-                this.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .py_1p5()
-                        .px_2()
-                        .children(rows),
-                )
+                this.child(div().flex().flex_col().gap_1().pb_2().px_2().children(rows))
             })
             .into_any_element()
     }
@@ -908,7 +897,7 @@ impl Inspector {
             })
             .trigger(
                 Button::new("add-component-button")
-                    .icon(icon("plus").size(px(14.)))
+                    .icon(icon("plus").size(ICON))
                     .label("Add Component")
                     .variant(ButtonVariant::Secondary)
                     .size(ControlSize::Small),
@@ -917,7 +906,7 @@ impl Inspector {
                 let items = missing
                     .iter()
                     .map(|(name, _)| CommandItem::new().label(name.clone()));
-                div().w(px(260.)).child(
+                div().w(WORDS).child(
                     Palette::new(&palette)
                         .bordered(false)
                         .placeholder("Find a component")
@@ -970,18 +959,18 @@ fn number_name(place: &Place, rest: Rest) -> String {
 
 /// A button that looks like the other values' boxes.
 fn boxed(place: &Place, cx: &App) -> Button {
-    let fill = cx.theme().colors.secondary;
+    let fill = Tone::Raised.of(cx);
     Button::new(SharedString::from(format!("{}-button", place.name())))
         .variant(ButtonVariant::Secondary)
         .size(ControlSize::Small)
         // Its focus ring's width, so the box itself lines up.
-        .my(px(-2.))
+        .my_neg_0p5()
         .part(ButtonPart::Surface, move |style| {
             style
                 .h(BOX)
                 .min_h(BOX)
                 .px_1p5()
-                .rounded(px(5.))
+                .rounded(FIELD)
                 .bg(fill)
                 .text_sm()
                 .font_weight(FontWeight::NORMAL)
@@ -1007,11 +996,11 @@ fn row(name: &str, depth: usize, editor: AnyElement, cx: &App) -> AnyElement {
         .child(
             div()
                 .flex_none()
-                .w(px(104.))
+                .w(LABEL)
                 // A long name takes a second line: cut, "Shadow maps enabled" and "Shadow map bias" look alike.
-                .line_height(px(18.))
-                .pl(px(10.) * depth.saturating_sub(1) as f32)
-                .text_color(cx.theme().colors.muted_foreground)
+                .text_xs()
+                .pl(ICON * depth.saturating_sub(1) as f32)
+                .text_color(Tone::Quiet.of(cx))
                 .child(spoken(name)),
         )
         .child(div().flex().flex_1().min_w_0().items_center().child(editor))
@@ -1035,7 +1024,7 @@ fn raw(value: &Value, cx: &App) -> AnyElement {
         .min_w_0()
         .truncate()
         .text_xs()
-        .text_color(cx.theme().colors.muted_foreground)
+        .text_color(Tone::Quiet.of(cx))
         .child(value.to_string())
         .into_any_element()
 }
@@ -1075,14 +1064,16 @@ impl Render for Inspector {
             }),
         );
         let Some(shown) = &known.shown else {
-            let why = if known.status.is_some() {
-                "Select an entity to see its components"
-            } else {
-                "No engine"
+            let (image, why) = match known.status {
+                Some(_) => (
+                    "mouse-pointer-click",
+                    "Select an entity in the view or the scene to see and change what it is made of.",
+                ),
+                None => ("unplug", "The engine does not run"),
             };
-            return base.child(empty(why, cx));
+            return base.child(empty(image, why, cx));
         };
-        let colors = cx.theme().colors;
+        let (image, tone) = entity_icon(shown);
         let more = known.selected().len().saturating_sub(1);
         let heading = div()
             .flex()
@@ -1090,10 +1081,9 @@ impl Render for Inspector {
             .items_center()
             .gap_2()
             .px_2()
-            .h(px(36.))
-            .border_b_1()
-            .border_color(colors.border)
+            .h(BAR)
             .text_sm()
+            .child(glyph(image, tone, cx))
             .child(div().flex_1().min_w_0().truncate().child(match more {
                 0 => label(shown),
                 more => format!("{} and {more} more", label(shown)),
@@ -1112,9 +1102,10 @@ impl Render for Inspector {
         let list = div()
             .flex()
             .flex_col()
-            .gap_px()
-            // The scrollbar lies over the content.
-            .pr_3()
+            .gap_1()
+            .pb_1()
+            .pl_1()
+            .pr(SCROLLBAR)
             .children(components.collect::<Vec<_>>());
         let (moving, releasing) = (cx.entity(), cx.entity());
         // A number's drag goes on wherever the pointer is, so the window's own listeners follow it.

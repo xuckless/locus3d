@@ -1,14 +1,13 @@
-//! The panel that shows the engine's picture at its own size, with a toolbar of glass over it, and says so when the engine
+//! The panel that shows the engine's picture at its own size, with a toolbar over it, and says so when the engine
 //! is not well. Ported from spikes/viewport/editor/src/viewport.rs.
 
 use locus_protocol::Mode;
 use locus_view::{Button as Side, Input};
 use parallax::{
     gpui::{
-        BackdropMaterial, Bounds, DispatchPhase, FontWeight, KeyUpEvent, Keystroke, LiveImage,
-        Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent,
-        MouseMoveEvent, MouseUpEvent, ObjectFit, Point, ScrollEvent, canvas, live_image,
-        transparent_black,
+        Bounds, DispatchPhase, FontWeight, KeyUpEvent, Keystroke, LiveImage, Modifiers,
+        ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
+        MouseUpEvent, ObjectFit, Point, ScrollEvent, canvas, live_image, transparent_black,
     },
     icons::icon,
     prelude::*,
@@ -20,6 +19,7 @@ use crate::{
     assets::Asset,
     keys::Keys,
     life::{Happening, Life, Stuck},
+    look::{CARD, EDGE, FLOAT, ICON, MARK, Tone, WORDS, mark},
     model::Model,
     panel::dock_panel,
 };
@@ -309,18 +309,22 @@ impl Viewport {
     fn toolbar(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
         let model = self.model.read(cx);
         let rate = (model.frames_per_second).map_or("–".into(), |rate| format!("{rate:.0} fps"));
-        let line = || div().w(px(1.)).h(px(16.)).mx_1().bg(hsla(0., 0., 1., 0.25));
+        let line = || div().w_px().h(ICON).mx_1().bg(Tone::Line.of(cx));
         let button = |act: Act| {
             let row = act.row();
             let home = self.home.clone();
             let on = act.is_on(&model.known);
+            let (tone, ground) = match on {
+                true => (Tone::Accent.of(cx), Tone::Accent.faint(cx)),
+                false => (Tone::Text.of(cx), transparent_black()),
+            };
             let button = Button::new(row.title)
-                .icon(icon(row.icon).size(px(16.)).color(rgb(0xffffff)))
+                .icon(icon(row.icon).size(ICON).color(tone))
                 .accessibility_label(row.title)
-                // The theme's solid states would stand out of the glass; an impossible one should fall back.
-                .part_state(ButtonPart::Surface, State::Selected, |style| {
-                    style.bg(hsla(0., 0., 1., 0.28))
+                .part_state(ButtonPart::Surface, State::Selected, move |style| {
+                    style.bg(ground)
                 })
+                // The theme's grey would stand out; an impossible one should fall back.
                 .part_state(ButtonPart::Surface, State::Disabled, |style| {
                     style
                         .bg(transparent_black())
@@ -340,31 +344,38 @@ impl Viewport {
             };
             Tooltip::new(SharedString::from(format!("{}-tip", row.title)), tip).trigger(button)
         };
-        let glass = || {
+        let slip = || {
             div()
                 .flex()
                 .items_center()
                 .p_1()
-                .rounded(px(10.))
+                .rounded(FLOAT)
+                .bg(Tone::Float.of(cx))
+                .shadow_sm()
                 .text_xs()
-                .text_color(rgb(0xffffff))
-                .backdrop(BackdropMaterial::glass())
                 // A press on it is not one on the scene.
                 .occlude()
         };
-        let running = matches!(model.known.mode(), Some(Mode::Playing | Mode::Paused));
+        let running = model.known.runs();
         let whose_keys =
             (self.listener(cx) == Listener::Game).then(|| match self.focus.is_focused(window) {
                 true => "The game has the keys. Shift+Esc gives them back",
                 false => "Click in the view to give the game the keys",
             });
-        let tools = glass()
+        let tools = slip()
             .gap_0p5()
             .children(TOOLBAR.iter().flat_map(|group| {
                 (group.iter().map(|act| button(*act).into_any_element()))
                     .chain([line().into_any_element()])
             }))
-            .child(div().min_w(px(48.)).px_1().text_center().child(rate));
+            .child(
+                div()
+                    .min_w_12()
+                    .px_1()
+                    .text_center()
+                    .text_color(Tone::Quiet.of(cx))
+                    .child(rate),
+            );
         div()
             .absolute()
             .top_2()
@@ -376,16 +387,16 @@ impl Viewport {
             .gap_2()
             .child(tools)
             .when(running, |this| {
-                this.child(glass().px_2p5().child("Changes made now are lost at Stop"))
+                this.child(slip().px_2p5().child("Changes made now are lost at Stop"))
             })
-            .children(whose_keys.map(|words| glass().px_2p5().child(words)))
+            .children(whose_keys.map(|words| slip().px_2p5().child(words)))
             .when(model.working, |this| {
-                this.child(glass().px_2p5().child("Working…"))
+                this.child(slip().px_2p5().child("Working…"))
             })
             .when(model.life == Life::WaitedFor, |this| {
                 let restart = self.asks(Happening::Restart, "Restart", ButtonVariant::Ghost);
                 this.child(
-                    glass()
+                    slip()
                         .gap_2()
                         .pl_2p5()
                         .child("Still not responding")
@@ -435,7 +446,6 @@ impl Viewport {
         let choices = (choices.into_iter())
             .filter(|(happening, ..)| model.life.next(happening.clone()).is_some())
             .map(|(happening, label, variant)| self.asks(happening, label, variant));
-        let colors = cx.theme().colors;
         Some(
             div()
                 .absolute()
@@ -446,16 +456,17 @@ impl Viewport {
                 .justify_center()
                 .gap_3()
                 .p_6()
-                .bg(colors.background.opacity(0.75))
+                .bg(Tone::Ground.of(cx).opacity(0.85))
                 // The toolbar's and the picture's clicks mean nothing now.
                 .occlude()
+                .child(mark(MARK, cx))
                 .child(div().text_lg().child(title))
                 .children(about.map(|about: String| {
                     div()
-                        .max_w(px(420.))
+                        .max_w(WORDS * 1.6)
                         .text_sm()
                         .text_center()
-                        .text_color(colors.muted_foreground)
+                        .text_color(Tone::Quiet.of(cx))
                         .child(about)
                 }))
                 .child(div().flex().gap_2().children(choices)),
@@ -465,12 +476,13 @@ impl Viewport {
 
 impl Render for Viewport {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let runs = self.model.read(cx).known.runs();
         div()
             .id("viewport")
             .size_full()
             .relative()
             .overflow_hidden()
-            .bg(rgb(0x101012))
+            .bg(Tone::Ground.of(cx))
             .track_focus(&self.focus)
             .on_key_up(cx.listener(|view, event: &KeyUpEvent, _, cx| {
                 view.key_up(&event.keystroke, cx);
@@ -507,6 +519,17 @@ impl Render for Viewport {
                 view.model
                     .update(cx, |model, cx| model.put_at(path, kind, at, cx));
             }))
+            // So that nobody takes the running game for the scene.
+            .when(runs, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded_b(CARD)
+                        .border(EDGE)
+                        .border_color(Tone::Accent.of(cx)),
+                )
+            })
             .child(self.toolbar(window, cx))
             .children(self.unwell(cx))
     }
@@ -514,13 +537,13 @@ impl Render for Viewport {
 
 /// The table of `CONTROLS`, for a dialog.
 pub fn controls(cx: &App) -> impl IntoElement + use<> {
-    let quiet = cx.theme().colors.muted_foreground;
+    let quiet = Tone::Quiet.of(cx);
     let groups = CONTROLS.map(|(when, rows)| {
         let rows = rows.iter().map(|(hand, what)| {
             div()
                 .flex()
                 .gap_4()
-                .child(div().w(px(210.)).flex_none().child(*hand))
+                .child(div().w(WORDS * 0.8).flex_none().child(*hand))
                 .child(div().flex_1().text_color(quiet).child(*what))
         });
         div()
