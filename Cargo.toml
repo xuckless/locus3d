@@ -24,8 +24,12 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 rmcp = { version = "3.15", default-features = false, features = ["server", "transport-io"] }
 tokio = { version = "1", features = ["macros", "rt", "signal"] }
 parallax = { version = "0.10.1", path = "../parallax-locus3d/crates/parallax" }
+# The plugin's own files, by way of a crate that leaves out a fault (its lib.rs).
+parallax-code-editor = { path = "crates/editor/code-editor" }
 parallax-command-palette = { version = "0.10.1", path = "../parallax-locus3d/plugins/command-palette" }
 parallax-dock-panels = { version = "0.10.1", path = "../parallax-locus3d/plugins/dock-panels" }
+# Only for the name of a side of a pane, which the dock panels take and do not give (crates/editor/PARALLAX.md).
+parallax-kit-base = { version = "0.10.1", path = "../parallax-locus3d/plugins/kit-base" }
 # No Bevy audio: bevy_seedling brings the sound engine (TODO.md, phase 5), and one app has one.
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
 avian3d = { version = "0.8.0", default-features = false, features = ["3d", "parry-f32", "xpbd_joints", "parallel"] }

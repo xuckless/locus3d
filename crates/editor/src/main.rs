@@ -8,6 +8,7 @@ mod editor;
 mod engine;
 mod files;
 mod inspector;
+mod kept;
 mod keys;
 mod known;
 mod life;
@@ -19,6 +20,8 @@ mod schema;
 mod shell;
 mod source;
 mod start;
+mod text;
+mod typings;
 mod viewport;
 
 use std::{env, path::PathBuf, process::ExitCode};
@@ -75,6 +78,7 @@ fn main() -> ExitCode {
     };
     let ran = parallax::run(move |cx| {
         parallax::widgets::init(cx);
+        parallax_code_editor::init(cx);
         parallax_dock_panels::init(cx);
         parallax_command_palette::init(cx);
         actions::bind_keys(cx);

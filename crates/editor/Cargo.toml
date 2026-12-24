@@ -12,11 +12,16 @@ locus-view.workspace = true
 env_logger = "0.11"
 futures-channel = "0.3"
 futures-util = "0.3"
+# What a completion provider answers with.
+anyhow = "1"
+lsp-types = "0.97"
 image = { workspace = true, features = ["jpeg", "webp"] }
 log = "0.4"
 parallax.workspace = true
+parallax-code-editor.workspace = true
 parallax-command-palette.workspace = true
 parallax-dock-panels.workspace = true
+parallax-kit-base.workspace = true
 serde_json.workspace = true
 # The freedesktop.org trash; MIT.
 trash = "5"

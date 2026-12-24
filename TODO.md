@@ -24,7 +24,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Viewport: four-buffer ring, engine off by itself when the editor goes, a heartbeat for a frozen engine, drags that leave the panel, the editor's GPU chosen by name (never tried on a machine with two). Memory does not grow with resizing
 - [x] Viewport: orbit, pan, fly and zoom to the pointer; models dropped where the pointer is; the game gets the keys, Shift+Esc gives them back
 - [x] Dmabuf handover between the processes, with Parallax at commit bf147518 until its next release (`tools/parallax.sh`). AMD and Intel not tried
-- [ ] Script editor in the docks, on Parallax's code editor: errors at their place, completion from the project's typings; a language server later
+- [x] Script editor in the docks, on Parallax's code editor: errors at their place, completion from the project's typings. A language server later
 - [x] Scenes in BSN: save and load
 - [x] Scenes in scenes (Godot's workflow): an instance keeps only what differs from its file
 - [x] Signals: an entity's signal calls a function of another entity's script; connections are data in the scene. The engine emits touched, parted and removed

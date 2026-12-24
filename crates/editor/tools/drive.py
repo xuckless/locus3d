@@ -30,7 +30,7 @@ from pathlib import Path
 
 DISPLAY = "locus-editor-drive"
 SIZE = os.environ.get("DRIVE_SCREEN", "1600x1000")
-BUILD = Path(os.environ.get("BUILD", Path(__file__).parents[3] / "target/editor/debug"))
+BUILD = Path(os.environ.get("BUILD", Path(__file__).parents[3] / "target/debug"))
 ENGINE = os.environ.get("ENGINE", BUILD / "examples/stand-in")
 OPEN = [os.environ["OPEN"]] if "OPEN" in os.environ else []
 # Without these a window opens on the desktop of whoever runs this.
@@ -38,7 +38,9 @@ SCREEN = {"WAYLAND_DISPLAY": DISPLAY, "DISPLAY": ""}
 LEFT, RIGHT, MIDDLE = 0x110, 0x111, 0x112
 BUTTONS = {"left": LEFT, "right": RIGHT, "middle": MIDDLE}
 # Linux's key codes (input-event-codes.h) by the names the editor's action table uses.
-ROWS = {16: "qwertyuiop", 30: "asdfghjkl", 44: "zxcvbnm,./", 2: "1234567890-="}
+ROWS = {16: "qwertyuiop[]", 30: "asdfghjkl;'`", 43: "\\zxcvbnm,./", 2: "1234567890-="}
+# What Shift makes of a key of a US keyboard.
+SHIFTED = dict(zip('{}:"~|<>?!@#$%^&*()_+', "[];'`\\,./1234567890-="))
 CODES = {letter: first + index for first, row in ROWS.items() for index, letter in enumerate(row)}
 CODES |= {f"f{n}": 58 + n for n in range(1, 11)}
 CODES |= {"ctrl": 29, "shift": 42, "alt": 56, "enter": 28, "escape": 1, "delete": 111, "backspace": 14, "tab": 15,
@@ -159,7 +161,8 @@ try:
 
     def write(text):
         for letter in text:
-            press(["shift", letter.lower()] if letter.isupper() else [letter])
+            plain = SHIFTED.get(letter, letter.lower())
+            press([plain] if plain == letter else ["shift", plain])
 
     def button(which, down):
         pointer("NotifyPointerButton", "(ib)", which, down)

@@ -50,6 +50,13 @@ const EDITORS: [(&str, Tells); 14] = [
 ];
 
 impl Spot {
+    pub fn of_file(file: &Path) -> Self {
+        Self {
+            file: file.into(),
+            ..Self::default()
+        }
+    }
+
     pub fn of_error(file: &str, error: &ScriptError) -> Self {
         Self {
             file: file.into(),

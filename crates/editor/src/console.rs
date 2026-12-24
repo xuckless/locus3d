@@ -9,7 +9,7 @@ use parallax::{
 };
 
 use crate::{
-    model::Model,
+    model::{Model, ShowText},
     panel::{dock_panel, empty},
     source::Spot,
 };
@@ -127,7 +127,7 @@ impl Console {
                 this.cursor_pointer()
                     .hover(|style| style.bg(colors.accent.opacity(0.6)))
                     .on_click(move |_, _, cx| {
-                        model.update(cx, |model, cx| model.open_text(&place, cx));
+                        model.update(cx, |_, cx| cx.emit(ShowText(place.clone())));
                     })
             })
             .into_any_element()
