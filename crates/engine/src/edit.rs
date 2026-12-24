@@ -12,8 +12,9 @@ use locus_protocol::{Command, CommandError, Components, Entity as Shown, Id, Mod
 use serde_json::{Value, json};
 
 use crate::animation;
-use crate::author::{Authored, component_of};
+use crate::author::{Authored, Kind, component_of};
 use crate::behaviour;
+use crate::bones::{self, Bones, Found};
 use crate::cells::{self, Cell};
 use crate::effect;
 use crate::ids::{Ids, SceneId};
@@ -203,13 +204,13 @@ struct Draft<'w> {
 impl Draft<'_> {
     /// What the file of an instance says of the entity, if one brought it.
     fn inner(&self, id: Id) -> Option<&Inner> {
-        self.world.get(self.world.resource::<Ids>().get(id)?)
+        self.world.resource::<Ids>().get(id)?.inner(self.world)
     }
 
     /// Refuses what the difference to a file can't hold.
     fn part_of_scene(&self, inner: &Inner) -> CommandError {
         let ids = self.world.resource::<Ids>();
-        let file = (ids.get(inner.instance)).and_then(|of| instance::file_at(self.world, of));
+        let file = (ids.whole(inner.instance)).and_then(|of| instance::file_at(self.world, of));
         CommandError::PartOfScene {
             instance: inner.instance,
             scene: file.unwrap_or_default(),
@@ -419,7 +420,7 @@ impl Draft<'_> {
     }
 
     fn children(&self, parent: Id) -> Vec<Id> {
-        let entity = self.world.resource::<Ids>().get(parent);
+        let entity = self.world.resource::<Ids>().whole(parent);
         let in_world = entity.and_then(|entity| self.world.get::<Children>(entity));
         let in_world = (in_world.into_iter().flatten())
             .filter_map(|child| self.world.get::<SceneId>(*child))
@@ -603,6 +604,7 @@ pub fn change(
     world: &mut World,
     command: &Command,
 ) -> Result<(Reply, Records, Records), CommandError> {
+    hold(world, command);
     let (reply, changed, next) = loop {
         // Out of the world while the draft reads files into it.
         let mut templates = std::mem::take(&mut *world.resource_mut::<Templates>());
@@ -616,7 +618,7 @@ pub fn change(
     let before = changed.keys().map(|id| (*id, save(world, *id))).collect();
     let mut after = Records::new();
     for (id, record) in changed {
-        let entity = world.resource::<Ids>().get(id);
+        let entity = world.resource::<Ids>().whole(id);
         let inner = entity.and_then(|entity| world.get::<Inner>(entity));
         let saved = record.map(|record| match inner {
             Some(inner) if record.parent == Some(inner.parent) => inner.change(record),
@@ -639,6 +641,30 @@ pub fn change(
     }
     apply(world, &after);
     Ok((reply, before, after))
+}
+
+/// An edit is made on entities: the bones that this one is about are to be some.
+fn hold(world: &mut World, command: &Command) {
+    let (tree, one) = match command {
+        Command::Batch { edits } => return edits.iter().for_each(|edit| hold(world, edit)),
+        Command::Despawn { id } => (Some(*id), None),
+        Command::Reparent { id, parent } => (Some(*id), *parent),
+        Command::Spawn { parent, .. } => (None, *parent),
+        Command::Insert { id, .. }
+        | Command::Remove { id, .. }
+        | Command::Set { id, .. }
+        | Command::Revert { id, .. } => (None, Some(*id)),
+        _ => return,
+    };
+    if let Some(one) = one {
+        bones::wake(world, one);
+    }
+    // A whole figure takes its bones along as they are.
+    let tree = tree.and_then(|tree| world.resource::<Ids>().get(tree));
+    let is_figure = |found: &Found| world.get::<Bones>(found.stands_for()).is_some();
+    if let Some(tree) = tree.filter(|tree| tree.whole().is_none() || !is_figure(tree)) {
+        bones::hold_tree(world, tree);
+    }
 }
 
 type Drafted = (Reply, BTreeMap<Id, Option<Record>>, u64);
@@ -761,8 +787,16 @@ fn travel(
 
 /// An entity as it is in the world now.
 pub fn read(world: &World, id: Id) -> Option<Record> {
-    let entity = world.resource::<Ids>().get(id)?;
+    let found = world.resource::<Ids>().get(id)?;
     let registry = world.resource::<AppTypeRegistry>().read();
+    let Some(entity) = found.whole() else {
+        let kinds = world.resource::<Authored>().kinds().iter();
+        let value = |kind: &Kind| Some((kind.name.into(), found.value(world, kind, &registry)?));
+        return Some(Record {
+            parent: Some(found.inner(world)?.parent),
+            components: kinds.filter_map(value).collect(),
+        });
+    };
     let parent = world
         .get::<ChildOf>(entity)
         .and_then(|child| world.get::<SceneId>(child.parent()));
@@ -785,9 +819,12 @@ pub fn find(world: &World, with: &[String], without: &[String]) -> Result<Vec<Id
     let (with, without) = (types(with)?, types(without)?);
     let ids = world.resource::<Ids>();
     let fits = |id: &Id| {
-        let entity = world.entity(ids.get(*id).expect("listed"));
-        with.iter().all(|with| entity.contains_type_id(*with))
-            && !(without.iter()).any(|without| entity.contains_type_id(*without))
+        let entity = ids.get(*id).expect("listed").whole();
+        let has = |kind: &TypeId| match entity {
+            Some(entity) => world.entity(entity).contains_type_id(*kind),
+            None => Found::HAS.contains(kind),
+        };
+        with.iter().all(has) && !without.iter().any(has)
     };
     Ok(ids.all().into_iter().filter(fits).collect())
 }
@@ -796,7 +833,7 @@ pub fn find(world: &World, with: &[String], without: &[String]) -> Result<Vec<Id
 pub fn save(world: &World, id: Id) -> Option<Saved> {
     let record = read(world, id)?;
     let entity = world.resource::<Ids>().get(id)?;
-    Some(match world.get::<Inner>(entity) {
+    Some(match entity.inner(world) {
         Some(inner) => inner.change(record),
         None => Saved::Own(record),
     })
@@ -806,7 +843,10 @@ pub fn save(world: &World, id: Id) -> Option<Saved> {
 pub fn read_all(world: &World) -> Records {
     let known = world.resource::<Ids>();
     let mut ids = known.all();
-    ids.retain(|id| !cells::is_in_cell(world, known.get(*id).expect("listed")));
+    ids.retain(|id| {
+        let entity = known.get(*id).expect("listed").stands_for();
+        !cells::is_in_cell(world, entity)
+    });
     read_some(world, ids)
 }
 
@@ -833,12 +873,12 @@ pub fn read_some(world: &World, ids: Vec<Id>) -> Records {
 
 /// Makes the entities in the world what the records say.
 pub fn apply(world: &mut World, records: &Records) {
-    let live = |id: Id| world.resource::<Ids>().get(id);
+    let ids = world.resource::<Ids>();
     let made = world.resource::<Templates>().place(
         records,
-        |id| world.get::<Inner>(live(id)?).cloned(),
+        |id| ids.get(id)?.inner(world).cloned(),
         |id, file| {
-            let now = live(id).and_then(|entity| instance::file_at(world, entity));
+            let now = (ids.whole(id)).and_then(|entity| instance::file_at(world, entity));
             now.is_some_and(|now| now == file)
         },
     );
@@ -857,7 +897,7 @@ pub fn realise(
     let registry = registry.read();
     world.resource_scope(|world, kinds: Mut<Authored>| {
         for (id, Placed { inner, .. }) in made {
-            let entity = match world.resource::<Ids>().get(*id) {
+            let entity = match bones::wake(world, *id) {
                 Some(entity) => entity,
                 None => world.spawn(SceneId(*id)).id(),
             };
@@ -868,9 +908,9 @@ pub fn realise(
         // Now that every parent exists.
         for (id, Placed { record, .. }) in made {
             let ids = world.resource::<Ids>();
-            let entity = ids.get(*id).expect("made above");
+            let entity = ids.whole(*id).expect("made above");
             // An undone edit may be of one below an entity that is gone from its instance's file since.
-            let parent = record.parent.and_then(|parent| ids.get(parent));
+            let parent = record.parent.and_then(|parent| ids.whole(parent));
             if world.get::<ChildOf>(entity).map(ChildOf::parent) != parent {
                 match parent {
                     Some(parent) => world.entity_mut(entity).insert(ChildOf(parent)),
@@ -884,7 +924,7 @@ pub fn realise(
             made.iter()
                 .map(move |(id, made)| (id, &made.record, places))
         }) {
-            let entity = world.resource::<Ids>().get(*id).expect("made above");
+            let entity = world.resource::<Ids>().whole(*id).expect("made above");
             let values = record.components.iter();
             for (name, value) in values.filter(|(name, _)| (*name == place) == places) {
                 let kind = kinds.find(name).expect("records hold authored types");
@@ -917,8 +957,9 @@ pub fn realise(
     // Last, so that a child that moved away from a deleted parent lives. An instance's new file may have an entity of the
     // same id as one that goes with the old.
     let gone = (records.iter()).filter(|(id, saved)| saved.is_none() && !made.contains_key(id));
+    // A bone that is folded goes with its figure.
     let gone: Vec<Entity> = gone
-        .filter_map(|(id, _)| world.resource::<Ids>().get(*id))
+        .filter_map(|(id, _)| world.resource::<Ids>().whole(*id))
         .collect();
     for entity in gone.into_iter().chain(outgrown) {
         if let Ok(entity) = world.get_entity_mut(entity) {
@@ -991,7 +1032,7 @@ pub fn make(world: &mut World, ready: Ready, registry: &TypeRegistry) {
         inner,
         values,
     } = ready;
-    let parent = parent.and_then(|parent| world.resource::<Ids>().get(parent));
+    let parent = parent.and_then(|parent| bones::wake(world, parent));
     let given: Vec<TypeId> = values.iter().map(|value| (**value).type_id()).collect();
     let mut entity = world.spawn(SceneId(id));
     if let Some(inner) = inner {
@@ -1032,7 +1073,7 @@ pub fn replace_all(world: &mut World, records: &Records) {
 
 /// An entity as a reply shows it, with the values of the components that `wanted` lets through.
 pub fn show(world: &World, id: Id, record: Record, wanted: impl Fn(&str) -> bool) -> Shown {
-    let inner = (world.resource::<Ids>().get(id)).and_then(|entity| world.get::<Inner>(entity));
+    let inner = (world.resource::<Ids>().get(id)).and_then(|entity| entity.inner(world));
     let mut components = record.components;
     let changed = inner.map_or(Vec::new(), |inner| inner.changed(&components));
     let name = components

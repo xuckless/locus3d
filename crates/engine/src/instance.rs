@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::animation::Clip;
 use crate::author::Authored;
-use crate::bones::Skeleton;
+use crate::bones::{self, Bones, Skeleton};
 use crate::cells;
 use crate::edit::{self, History, Record, Records, Saved};
 use crate::ids::{Ids, SceneId};
@@ -562,8 +562,9 @@ pub fn refresh(world: &mut World) {
 /// stays away.
 fn renew(world: &mut World, old: &Templates, renewed: &[String]) {
     mode::finish_easing(world);
+    bones::open_all(world);
     for id in world.resource::<Ids>().all() {
-        let live = |id: Id| world.resource::<Ids>().get(id);
+        let live = |id: Id| world.resource::<Ids>().whole(id);
         let inner = |id: Id| world.get::<Inner>(live(id)?);
         let Some(entity) = live(id).filter(|_| inner(id).is_none()) else {
             continue;
@@ -607,6 +608,7 @@ pub fn show_live(
     let wanted = (nodes.iter().map(normal)).collect::<Result<_, CommandError>>()?;
     if world.resource::<Game>().mode() != Mode::Edit {
         mode::finish_easing(world);
+        bones::open_all(world);
     }
     let file = model::name_of(model);
     let moves = world.resource_mut::<Templates>().move_nodes(&file, &wanted);
@@ -626,7 +628,7 @@ pub fn show_live(
         else {
             continue;
         };
-        let file = (models.entry(of)).or_insert_with(|| file_at(world, ids.get(of)?));
+        let file = (models.entry(of)).or_insert_with(|| file_at(world, ids.whole(of)?));
         let Some(Move { from, to }) = (file.as_ref()).and_then(|file| moves.get(file)?.get(&key))
         else {
             continue;
@@ -753,7 +755,8 @@ impl Templates {
 /// The names of the animations that an entity's model has.
 pub fn animations(world: &World, id: Id) -> Result<Vec<Animation>, CommandError> {
     let entity = (world.resource::<Ids>().get(id)).ok_or(CommandError::NoEntity(id))?;
-    let path = world.get(entity).map(|Model(path)| path.as_str());
+    let path = (entity.whole()).and_then(|entity| world.get(entity));
+    let path = path.map(|Model(path)| path.as_str());
     let path = path.ok_or_else(|| CommandError::NoComponent("Model".into()))?;
     Ok(match path {
         "" => Vec::new(),
@@ -771,7 +774,7 @@ pub fn animations(world: &World, id: Id) -> Result<Vec<Animation>, CommandError>
 pub fn outgrown(world: &mut World, records: &Records) -> Vec<Entity> {
     let mut old = Vec::new();
     for (id, saved) in records {
-        let Some(entity) = world.resource::<Ids>().get(*id) else {
+        let Some(entity) = world.resource::<Ids>().whole(*id) else {
             continue;
         };
         if let Some(Saved::Own(record)) = saved
@@ -781,6 +784,8 @@ pub fn outgrown(world: &mut World, records: &Records) -> Vec<Entity> {
         {
             let children = world.get::<Children>(entity).into_iter().flatten();
             old.extend(children.filter(|child| world.get::<Inner>(**child).is_some()));
+            // With those that are folded.
+            world.entity_mut(entity).remove::<Bones>();
         }
     }
     let mut below = old.clone();

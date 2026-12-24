@@ -371,7 +371,7 @@ fn matrices(
     match skin {
         Some((skin, bones, binds)) => (skin.bones.iter().zip(binds.iter()))
             .map(|(bone, bind)| {
-                let bone = bone.and_then(|bone| bones.entity(bone));
+                let bone = bone.and_then(|bone| bones.found(skin.figure, bone));
                 let place = bone.map_or(Affine3A::IDENTITY, |bone| place(world, bone).affine());
                 place * Affine3A::from_mat4(*bind)
             })
@@ -401,7 +401,7 @@ fn begin(
     let of = world
         .get::<Inner>(entity)
         .and_then(|inner| inner.node?.model);
-    let figure = of.and_then(|of| Some((of, world.resource::<Ids>().get(of)?)));
+    let figure = of.and_then(|of| Some((of, world.resource::<Ids>().whole(of)?)));
     let goals = cut.goals(&matrices);
     let body = figure.map(|(id, figure)| pieces::body(world, id, figure, 1.0).pieces);
     let forms = body.into_iter().flatten().flat_map(|piece| {

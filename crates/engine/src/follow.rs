@@ -130,7 +130,7 @@ fn next(
     );
 
     let ball = Collider::sphere(settings.room);
-    let filter = character::others(world, target);
+    let filter = character::others(world, target.stands_for());
     // What is light or walks about would make it jump to and fro.
     let blocks = |collider: Entity| {
         let body = (world.get::<ColliderOf>(collider)).map_or(collider, |of| of.body);

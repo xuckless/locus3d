@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use locus_protocol::{CommandError, Framed, Id, Mode, Shot, Through};
 use serde_json::json;
 
+use crate::bones::Found;
 use crate::cameras::{self, Eye, HELP, place};
 use crate::edit::{self, Gesture};
 use crate::ids::{Ids, SceneId};
@@ -273,7 +274,7 @@ pub fn frame(world: &mut World, id: Id, framing: Framing) -> Result<Framed, Comm
     }
     let (min, max) = look::bounds(world, on)?;
     let known = world.resource::<Ids>();
-    let seen: Vec<Entity> = on.iter().filter_map(|id| known.get(*id)).collect();
+    let seen: Vec<Found> = on.iter().filter_map(|id| known.get(*id)).collect();
     let front = place(world, seen[0]).rotation() * Vec3::NEG_Z;
     // One that lies has its front above or below.
     let front = front.with_y(0.0).try_normalize().unwrap_or(Vec3::NEG_Z);
@@ -322,7 +323,10 @@ pub fn frame(world: &mut World, id: Id, framing: Framing) -> Result<Framed, Comm
     let to = Transform::from_translation(eye).looking_at(at, Vec3::Y);
     edit::by_hand(world, &[id], None, |world| cameras::put(world, camera, to));
     let line = Ray3d::new(eye, Dir3::new(at - eye).unwrap_or(Dir3::NEG_Z));
-    let hit = look::first_hit_beside(world, line, &[&seen[..], &[camera]].concat());
+    let beside: Vec<Entity> = (seen.into_iter().map(Found::stands_for))
+        .chain([camera])
+        .collect();
+    let hit = look::first_hit_beside(world, line, &beside);
     let distance = eye.distance(at);
     Ok(Framed {
         distance,

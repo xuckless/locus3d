@@ -376,7 +376,7 @@ pub fn differing(world: &mut World) -> Result<[Records; 2], String> {
 pub fn velocities(world: &World) -> BTreeMap<Id, [Vec3; 2]> {
     let ids = world.resource::<Ids>();
     let velocity = |id: Id| {
-        let entity = ids.get(id)?;
+        let entity = ids.whole(id)?;
         let linear = world.get::<LinearVelocity>(entity)?.0;
         let velocity = [linear, world.get::<AngularVelocity>(entity)?.0];
         (velocity != [Vec3::ZERO; 2]).then_some((id, velocity))
@@ -474,7 +474,7 @@ pub fn load(world: &mut World, name: &str) -> Result<(), CommandError> {
     ids.next = ids.next.max(save.next);
     edit::apply(world, &save.lost.into_iter().map(|id| (id, None)).collect());
     for (id, [linear, angular]) in save.velocities {
-        let entity = world.resource::<Ids>().get(id);
+        let entity = world.resource::<Ids>().whole(id);
         if let Some(entity) = entity
             && world.get::<LinearVelocity>(entity).is_some()
         {

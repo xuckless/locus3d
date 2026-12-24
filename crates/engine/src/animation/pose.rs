@@ -68,7 +68,7 @@ fn put_on(world: &mut World) {
         return;
     };
     // The entity, its model or the animation may be gone since.
-    let Some(entity) = world.resource::<Ids>().get(shown.model) else {
+    let Some(entity) = world.resource::<Ids>().whole(shown.model) else {
         return;
     };
     let file = instance::file_at(world, entity).unwrap_or_default();
@@ -80,14 +80,14 @@ fn put_on(world: &mut World) {
     let clip = clip.clone();
     let nodes = model::live_nodes(world, shown.model, entity);
     let moved: BTreeSet<Id> = clip.tracks.iter().map(|track| track.node).collect();
-    let before = (moved.iter().filter_map(|node| nodes.get(node)))
-        .filter_map(|node| Some((*node, *world.get(*node)?, world.get(*node).cloned())))
+    let before = (moved.iter().filter_map(|node| nodes.get(node)?.whole()))
+        .filter_map(|node| Some((node, *world.get(node)?, world.get(node).cloned())))
         .collect();
     for track in &clip.tracks {
-        if let Some(node) = nodes.get(&track.node) {
+        if let Some(node) = nodes.get(&track.node).and_then(|node| node.whole()) {
             let value = track.at(shown.seconds);
-            put_weights(world, *node, &value);
-            if let Some(mut place) = world.get_mut::<Transform>(*node) {
+            put_weights(world, node, &value);
+            if let Some(mut place) = world.get_mut::<Transform>(node) {
                 put(&mut place, track.property, &value);
             }
         }

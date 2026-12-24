@@ -456,7 +456,7 @@ fn outlines(world: &mut World) -> Vec<Outline> {
         return Vec::new();
     }
     let ids = world.resource::<Ids>();
-    let chosen = (world.resource::<Selection>().0.iter()).filter_map(|id| ids.get(*id));
+    let chosen = (world.resource::<Selection>().0.iter()).filter_map(|id| ids.whole(*id));
     let mut all = Vec::new();
     for entity in chosen {
         let Some(senses) = world.get::<Senses>(entity) else {

@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use locus_protocol::{CommandError, Hit, Id, Picked, Seen, Viewpoint};
 
 use crate::afar::Painted;
+use crate::bones;
 use crate::cameras;
 use crate::ids::{Ids, SceneId, owner};
 use crate::levels::Far;
@@ -20,10 +21,9 @@ use crate::terrain::{self, Tile, patches};
 pub struct Selection(pub Vec<Id>);
 
 pub fn select(world: &mut World, ids: Vec<Id>) -> Result<(), CommandError> {
-    let known = world.resource::<Ids>();
     let mut chosen = Vec::new();
     for id in ids {
-        known.get(id).ok_or(CommandError::NoEntity(id))?;
+        bones::wake(world, id).ok_or(CommandError::NoEntity(id))?;
         if !chosen.contains(&id) {
             chosen.push(id);
         }
@@ -162,12 +162,10 @@ pub fn bounds(world: &World, ids: &[Id]) -> Result<(Vec3, Vec3), CommandError> {
     const SMALL: f32 = 0.25;
     let mut points = Vec::new();
     for id in ids {
-        let entity = world
-            .resource::<Ids>()
-            .get(*id)
-            .ok_or(CommandError::NoEntity(*id))?;
+        let found = world.resource::<Ids>().get(*id);
+        let found = found.ok_or(CommandError::NoEntity(*id))?;
         let count = points.len();
-        let mut parts = vec![entity];
+        let mut parts: Vec<Entity> = found.whole().into_iter().collect();
         while let Some(part) = parts.pop() {
             if world.get::<Far>(part).is_some() || world.get::<Copied>(part).is_some() {
                 continue;
@@ -184,9 +182,7 @@ pub fn bounds(world: &World, ids: &[Id]) -> Result<(Vec3, Vec3), CommandError> {
             points.extend(copies.flat_map(|(aabb, at)| corners(aabb, &(place * at))));
         }
         if points.len() == count {
-            let place = world
-                .get::<GlobalTransform>(entity)
-                .map_or(Vec3::ZERO, GlobalTransform::translation);
+            let place = Vec3::from(found.seen(world).unwrap_or_default().translation);
             points.extend([place - SMALL, place + SMALL]);
         }
     }
@@ -255,7 +251,7 @@ pub fn look(
 }
 
 fn name(world: &World, id: Id) -> Option<String> {
-    let entity = world.resource::<Ids>().get(id)?;
+    let entity = world.resource::<Ids>().whole(id)?;
     world.get::<Name>(entity).map(ToString::to_string)
 }
 

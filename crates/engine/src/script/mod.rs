@@ -426,7 +426,7 @@ pub fn connections(world: &mut World) -> Vec<Connection> {
 }
 
 fn script_of(world: &World, id: Id) -> Option<&str> {
-    let script = world.get::<Script>(world.resource::<Ids>().get(id)?)?;
+    let script = world.get::<Script>(world.resource::<Ids>().whole(id)?)?;
     (!script.file.is_empty()).then_some(&script.file)
 }
 

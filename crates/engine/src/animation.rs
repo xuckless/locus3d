@@ -26,6 +26,7 @@ use rig::Rig;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::bones::Found;
 use crate::cameras::{place, place_below};
 use crate::character::{self, Drive, Steer};
 use crate::data_file::{self, Files};
@@ -399,7 +400,7 @@ fn end(mut entity: EntityWorldMut) {
     if let (Some(mut rig), Some(id)) = (rig, id) {
         entity.world_scope(|world| {
             rig.follow(model::live_nodes(world, id, model));
-            rig.end(world);
+            rig.end(world, model);
         });
     }
 }
@@ -418,13 +419,16 @@ fn part(node: Id, property: Property) -> Part {
 }
 
 /// What a node has of a property.
-fn take(node: EntityRef, property: Property) -> Option<Vec<f32>> {
-    let place = node.get::<Transform>();
+fn take(world: &World, node: Found, property: Property) -> Option<Vec<f32>> {
+    let place = node.transform(world);
     Some(match property {
         Property::Translation => place?.translation.to_array().to_vec(),
         Property::Rotation => place?.rotation.to_array().to_vec(),
         Property::Scale => place?.scale.to_array().to_vec(),
-        Property::MorphTargetWeights => node.get::<MorphWeights>()?.weights().to_vec(),
+        Property::MorphTargetWeights => {
+            let weights = world.get::<MorphWeights>(node.whole()?)?;
+            weights.weights().to_vec()
+        }
     })
 }
 
@@ -686,7 +690,7 @@ impl Job {
         {
             given.parameters.retain(|name, _| !once.contains(name));
         }
-        rig.show(world, places);
+        rig.show(world, entity, places);
         world.entity_mut(entity).insert((done.state, rig));
     }
 }
@@ -715,7 +719,7 @@ fn clips(
 fn advance(
     world: &World,
     entity: Entity,
-    nodes: &BTreeMap<Id, Entity>,
+    nodes: &BTreeMap<Id, Found>,
     file: &str,
     values: &BTreeMap<String, f32>,
     done: &mut Done,
@@ -922,13 +926,13 @@ fn go(world: &mut World, entity: Entity, now: &AnimationState, way: Vec3, turn: 
 fn root<'a>(
     world: &World,
     entity: Entity,
-    nodes: &BTreeMap<Id, Entity>,
+    nodes: &BTreeMap<Id, Found>,
     clip: &'a Clip,
 ) -> Option<Root<'a>> {
     let node = clip.root?;
     let live = *nodes.get(&node)?;
-    let above = world.get::<ChildOf>(live)?.parent();
-    let above = match above == entity {
+    let above = live.above(world)?;
+    let above = match above == Found::There(entity) {
         true => Affine3A::IDENTITY,
         false => place_below(world, above, Some(entity)).affine(),
     };
@@ -936,6 +940,6 @@ fn root<'a>(
         clip,
         node,
         above,
-        rest: *world.get(live)?,
+        rest: live.transform(world)?,
     })
 }

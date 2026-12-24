@@ -41,6 +41,7 @@ use bevy_transform_interpolation::{
 };
 use locus_protocol::{Command, CommandError, Mode};
 
+use crate::bones::{self, Bones};
 use crate::cells::{self, Store};
 use crate::edit::{self, Records};
 use crate::ids::Ids;
@@ -190,6 +191,7 @@ pub fn plugin(app: &mut App) {
             (
                 interface::begin,
                 cells::tick,
+                bones::fold,
                 count.run_if(not(interface::stops)),
                 saves::give_back,
                 mind::hear,
@@ -223,7 +225,11 @@ pub fn plugin(app: &mut App) {
 
 /// Whether ticks run with the time.
 pub fn ticking(world: &World) -> bool {
-    world.resource::<Game>().mode() == Mode::Playing && !world.resource::<script::Waiting>().0
+    ticks(world.resource(), world.resource())
+}
+
+pub fn ticks(game: &Game, waiting: &script::Waiting) -> bool {
+    game.mode() == Mode::Playing && !waiting.0
 }
 
 fn count(mut game: ResMut<Game>) {
@@ -351,6 +357,9 @@ pub fn finish_easing(world: &mut World) {
         transform.rotation = rotation.end.unwrap_or(transform.rotation);
         *translation = default();
         *rotation = default();
+    }
+    for mut bones in world.query::<&mut Bones>().iter_mut(world) {
+        bones.rest();
     }
 }
 

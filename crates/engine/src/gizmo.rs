@@ -109,7 +109,9 @@ fn outermost(world: &World) -> Vec<Id> {
     let chosen = &world.resource::<Selection>().0;
     let ids = world.resource::<Ids>();
     let carried = |id: &Id| {
-        let mut above = ids.get(*id).and_then(|entity| world.get::<ChildOf>(entity));
+        let mut above = ids
+            .whole(*id)
+            .and_then(|entity| world.get::<ChildOf>(entity));
         while let Some(parent) = above.map(ChildOf::parent) {
             if owner(world, parent).is_some_and(|id| chosen.contains(&id)) {
                 return true;
@@ -124,7 +126,7 @@ fn outermost(world: &World) -> Vec<Id> {
 /// Whether a node of a model is chosen.
 fn is_node(world: &World) -> bool {
     let first = world.resource::<Selection>().0.first();
-    let entity = first.and_then(|id| world.resource::<Ids>().get(*id));
+    let entity = first.and_then(|id| world.resource::<Ids>().whole(*id));
     let inner = entity.and_then(|entity| world.get::<Inner>(entity));
     inner.is_some_and(|inner| inner.node.is_some())
 }
@@ -141,7 +143,7 @@ fn place(world: &mut World, grip: Entity) {
     let in_view = cameras::eye_in_use(world).is_some();
     let ids = world.resource::<Ids>();
     let places: Vec<Transform> = (outermost(world).into_iter())
-        .filter_map(|id| world.get::<GlobalTransform>(ids.get(id)?))
+        .filter_map(|id| world.get::<GlobalTransform>(ids.whole(id)?))
         .map(GlobalTransform::compute_transform)
         .collect();
     let (Some(mode), Some(first), true) = (mode, places.first(), in_view) else {
@@ -163,7 +165,7 @@ fn place(world: &mut World, grip: Entity) {
 fn begin(world: &mut World, grip: Entity) -> Drag {
     let ids = world.resource::<Ids>();
     let hold = |id: Id| {
-        let entity = world.entity(ids.get(id)?);
+        let entity = world.entity(ids.whole(id)?);
         let parent = entity
             .get::<ChildOf>()
             .and_then(|child| world.get::<GlobalTransform>(child.parent()));
@@ -205,7 +207,7 @@ fn carry(world: &mut World, grip: Entity, drag: &Drag) {
             rotation: (turn * local.rotation).normalize(),
             scale: local.scale * now.scale / start.scale,
         };
-        let entity = world.resource::<Ids>().get(*id);
+        let entity = world.resource::<Ids>().whole(*id);
         let transform = entity.and_then(|entity| world.get_mut::<Transform>(entity));
         if let Some(mut transform) = transform
             && now != *start

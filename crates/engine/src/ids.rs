@@ -6,6 +6,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use locus_protocol::Id;
 
+use crate::bones::Found;
 use crate::ragdoll::Limb;
 
 /// Marks an entity of the scene. Entities without one (a glTF's parts, the editor's camera) are derived or the engine's
@@ -16,14 +17,31 @@ pub struct SceneId(pub Id);
 
 #[derive(Resource, Default)]
 pub struct Ids {
-    entities: HashMap<Id, Entity>,
+    entities: HashMap<Id, Found>,
     /// Only grows while the engine runs, so an id never comes back for another entity.
     pub next: u64,
 }
 
 impl Ids {
-    pub fn get(&self, id: Id) -> Option<Entity> {
+    pub fn get(&self, id: Id) -> Option<Found> {
         self.entities.get(&id).copied()
+    }
+
+    /// For all that a folded bone (`bones`) can't have or be.
+    pub fn whole(&self, id: Id) -> Option<Entity> {
+        self.get(id)?.whole()
+    }
+
+    /// For a bone whose entity has just gone.
+    pub fn fold(&mut self, id: Id, bone: Found) {
+        self.entities.insert(id, bone);
+    }
+
+    /// For bones that go while they are folded.
+    pub fn unfold(&mut self, ids: &[Id]) {
+        for id in ids {
+            self.entities.remove(id);
+        }
     }
 
     /// Every id of the scene, lowest first.
@@ -40,7 +58,7 @@ fn enter(mut world: DeferredWorld, context: HookContext) {
         .expect("just inserted")
         .0;
     let mut ids = world.resource_mut::<Ids>();
-    ids.entities.insert(id, context.entity);
+    ids.entities.insert(id, context.entity.into());
     if !id.is_inner() {
         ids.next = ids.next.max(id.0 + 1);
     }

@@ -126,6 +126,7 @@ fn walker() -> Vec<u8> {
             {"name": "Chest", "children": [2]},
             {"name": "Hand"},
         ],
+        "skins": [{"joints": [0, 1, 2]}],
         "animations": animations,
         "accessors": accessors,
         "bufferViews": views,

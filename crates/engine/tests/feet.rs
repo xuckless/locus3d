@@ -28,7 +28,8 @@ fn legs() -> Vec<u8> {
             {"name": "DEF-toe.L", "translation": [0.0, -0.03, 0.1]},
             {"name": "DEF-toe.R", "translation": [0.0, -0.03, 0.1]},
         ]),
-        json!({}),
+        // So that they are bones, which are no entities until the feet ask for them.
+        json!({"skins": [{"joints": [0, 1, 2, 3, 4, 5, 6, 7, 8]}]}),
     )
 }
 

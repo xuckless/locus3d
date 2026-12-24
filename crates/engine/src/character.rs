@@ -457,7 +457,7 @@ impl Walker<'_, '_, '_> {
         // One that leaves the ground takes the ground's motion along.
         let stood_on = ground.as_ref().and_then(|ground| {
             let ids = self.world.resource::<Ids>();
-            ids.get(locus_protocol::Id(ground.entity))
+            ids.whole(locus_protocol::Id(ground.entity))
         });
         let along = stood_on.map_or(Vec3::ZERO, |body| self.ride(body, self.under(at)).0 / TICK);
         let drive = steer.drive.as_ref().filter(|_| stood);

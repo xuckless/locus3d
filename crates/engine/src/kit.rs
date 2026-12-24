@@ -15,7 +15,7 @@ use crate::cameras::{self, place};
 use crate::cells::{Cell, Cells};
 use crate::edit::{self, Gesture, Records, Saved};
 use crate::ids::{Ids, SceneId, owner};
-use crate::instance::{Inner, inner_id};
+use crate::instance::inner_id;
 use crate::script::{Project, inside};
 use crate::{look, scene, signal};
 
@@ -62,18 +62,15 @@ struct Port {
 fn piece(world: &World, id: Id) -> Result<Id, CommandError> {
     let entity = world.resource::<Ids>().get(id);
     let entity = entity.ok_or(CommandError::NoEntity(id))?;
-    let is_socket = world.get::<Socket>(entity).is_some();
-    if let Some(inner) = world.get::<Inner>(entity) {
+    if let Some(inner) = entity.inner(world) {
         return Ok(inner.instance);
     }
-    let above = world.get::<ChildOf>(entity).filter(|_| is_socket);
+    let socket = (entity.whole()).filter(|entity| world.get::<Socket>(*entity).is_some());
+    let above = socket.and_then(|socket| world.get::<ChildOf>(socket));
     let above = above.and_then(|above| owner(world, above.parent()));
-    above.map_or(Ok(id), |above| match world.resource::<Ids>().get(above) {
-        Some(entity) => Ok(world
-            .get::<Inner>(entity)
-            .map_or(above, |inner| inner.instance)),
-        None => Ok(above),
-    })
+    let Some(above) = above else { return Ok(id) };
+    let inner = (world.resource::<Ids>().get(above)).and_then(|above| above.inner(world));
+    Ok(inner.map_or(above, |inner| inner.instance))
 }
 
 /// All sockets of the scene.
@@ -126,7 +123,7 @@ fn is_free(ports: &[Port], port: &Port, moves: Id) -> bool {
 
 /// Puts the piece of one socket where it meets the other.
 fn meet(world: &mut World, one: &Port, other: &Port) {
-    let Some(piece) = world.resource::<Ids>().get(one.piece) else {
+    let Some(piece) = world.resource::<Ids>().whole(one.piece) else {
         return;
     };
     let now = place(world, piece).compute_transform();
@@ -206,7 +203,7 @@ pub fn put_down(world: &mut World, ids: &[Id]) -> Result<(), CommandError> {
     const LINES: u8 = 5;
     let (min, max) = look::bounds(world, ids)?;
     let known = world.resource::<Ids>();
-    let own: Vec<Entity> = ids.iter().filter_map(|id| known.get(*id)).collect();
+    let own: Vec<Entity> = ids.iter().filter_map(|id| known.whole(*id)).collect();
     // From its middle, so that what is a bit sunk in comes up.
     let from = min.midpoint(max).y;
     let mut highest: Option<f32> = None;
@@ -265,6 +262,7 @@ pub fn pack(world: &mut World, ids: &[Id], file: &str) -> Result<Reply, CommandE
     let mut parents = BTreeSet::new();
     for id in &tops {
         let entity = world.resource::<Ids>().get(*id).expect("bounds found it");
+        let entity = entity.stands_for();
         match all.get(id) {
             Some(Some(Saved::Own(record))) => parents.insert(record.parent),
             _ => {
@@ -287,7 +285,7 @@ pub fn pack(world: &mut World, ids: &[Id], file: &str) -> Result<Reply, CommandE
         .collect();
     let brought = |id: Id| {
         let entity = world.resource::<Ids>().get(id)?;
-        Some(world.get::<Inner>(entity)?.instance)
+        Some(entity.inner(world)?.instance)
     };
     let is_packed = |id: Id| {
         packed.contains_key(&id)
@@ -354,7 +352,7 @@ pub fn pack(world: &mut World, ids: &[Id], file: &str) -> Result<Reply, CommandE
         1 => parents.pop_first().flatten(),
         _ => None,
     };
-    let above = parent.and_then(|parent| world.resource::<Ids>().get(parent));
+    let above = parent.and_then(|parent| world.resource::<Ids>().whole(parent));
     // A place in the world is one from the engine's own zero there, and in it as commands have it.
     let at = match above {
         Some(above) => GlobalTransform::from_translation(pivot).reparented_to(&place(world, above)),

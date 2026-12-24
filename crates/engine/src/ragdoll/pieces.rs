@@ -5,8 +5,9 @@ use avian3d::prelude::Collider;
 use bevy::prelude::*;
 use locus_protocol::Id;
 
+use crate::bones::{self, Found};
 use crate::cameras::place;
-use crate::instance::{self, Inner, Templates};
+use crate::instance::{self, Templates};
 use crate::model;
 use crate::shape::{self, Joint, Mass, Solid};
 
@@ -129,19 +130,14 @@ fn human(rig: usize) -> impl Iterator<Item = (usize, String)> {
 }
 
 /// Where a bone is, seen from its model as Blender has it at rest, in metres.
-fn rest(world: &World, model: Entity, file: &str, bone: Entity) -> Isometry3d {
+fn rest(world: &World, model: Entity, file: &str, bone: Found) -> Isometry3d {
     let templates = world.resource::<Templates>();
-    let line = std::iter::successors(Some(bone), |entity| {
-        world.get::<ChildOf>(*entity).map(ChildOf::parent)
-    });
+    let line = std::iter::successors(Some(bone), |bone| bone.above(world));
     let mut whole = GlobalTransform::IDENTITY;
-    for entity in line.take_while(|entity| *entity != model) {
-        let node = world.get::<Inner>(entity).and_then(|inner| inner.node);
+    for bone in line.take_while(|bone| *bone != Found::There(model)) {
+        let node = bone.inner(world).and_then(|inner| inner.node);
         let made = node.and_then(|node| templates.transform(file, node.key));
-        whole = made
-            .or_else(|| world.get(entity).copied())
-            .unwrap_or_default()
-            * whole;
+        whole = made.or_else(|| bone.transform(world)).unwrap_or_default() * whole;
     }
     let large = place(world, model).scale();
     Isometry3d::new(whole.translation() * large, whole.rotation())
@@ -157,14 +153,20 @@ fn capsule(from: Vec3, to: Vec3, radius: f32) -> Collider {
 }
 
 /// The pieces of a model as it is in the world, or none.
-pub fn body(world: &World, id: Id, model: Entity, mass: f32) -> Body {
+pub fn body(world: &mut World, id: Id, model: Entity, mass: f32) -> Body {
+    let nodes = model::nodes_of(world, id, model);
+    let rig = rig(|name| nodes.contains_key(&model::key(name)));
+    for (_, name) in rig.into_iter().flat_map(human) {
+        bones::hold(world, nodes[&model::key(&name)]);
+    }
+    let world = &*world;
     let nodes = model::nodes_of(world, id, model);
     let node = |name: &str| nodes.get(&model::key(name)).copied();
     let Some(file) = instance::file_at(world, model) else {
         return Body::default();
     };
-    let rest = |bone: Entity| rest(world, model, &file, bone);
-    let mut body = match rig(|name| node(name).is_some()) {
+    let rest = |bone: Found| rest(world, model, &file, bone);
+    let mut body = match rig {
         Some(rig) => table(rig, node, rest, mass),
         None => said(world, model, &nodes, rest),
     };
@@ -174,10 +176,10 @@ pub fn body(world: &World, id: Id, model: Entity, mass: f32) -> Body {
         let form = world
             .get::<Solid>(bone)
             .and_then(|_| shape::form(world, bone));
-        let turn = rest(bone).rotation;
+        let turn = rest(bone.into()).rotation;
         let above = piece
             .above
-            .map(|above| rest(body.pieces[above].bone).rotation);
+            .map(|above| rest(body.pieces[above].bone.into()).rotation);
         let piece = &mut body.pieces[index];
         if let Some(form) = form {
             piece.form = form;
@@ -198,8 +200,8 @@ pub fn body(world: &World, id: Id, model: Entity, mass: f32) -> Body {
 
 fn table(
     rig: usize,
-    node: impl Fn(&str) -> Option<Entity>,
-    rest: impl Fn(Entity) -> Isometry3d,
+    node: impl Fn(&str) -> Option<Found>,
+    rest: impl Fn(Found) -> Isometry3d,
     mass: f32,
 ) -> Body {
     let found: Vec<(usize, String)> = human(rig).collect();
@@ -277,10 +279,10 @@ fn table(
                 .position(is_above)
                 .expect("rows above come first")
         });
-        let turned = above.map_or(here, |above: usize| rest(body.pieces[above].bone));
+        let turned = above.map_or(here, |above: usize| rest(body.pieces[above].bone.into()));
         let inner = here.inverse();
         body.pieces.push(Piece {
-            bone,
+            bone: bone.whole().expect("held by `body`"),
             above,
             form: capsule(inner * from, inner * to, radius),
             mass: row.mass * mass,
@@ -306,8 +308,8 @@ fn table(
 fn said(
     world: &World,
     model: Entity,
-    nodes: &std::collections::BTreeMap<Id, Entity>,
-    rest: impl Fn(Entity) -> Isometry3d,
+    nodes: &std::collections::BTreeMap<Id, Found>,
+    rest: impl Fn(Found) -> Isometry3d,
 ) -> Body {
     /// Of a body, in kilograms a cubic metre.
     const DENSITY: f32 = 1000.0;
@@ -318,8 +320,9 @@ fn said(
         line.skip(1).take_while(move |entity| *entity != model)
     };
     let mut solid: Vec<(usize, Id, Entity)> = (nodes.iter())
-        .filter(|(_, bone)| world.get::<Solid>(**bone).is_some())
-        .map(|(id, bone)| (above(*bone).count(), *id, *bone))
+        .filter_map(|(id, bone)| Some((*id, bone.whole()?)))
+        .filter(|(_, bone)| world.get::<Solid>(*bone).is_some())
+        .map(|(id, bone)| (above(bone).count(), id, bone))
         .collect();
     solid.sort_unstable();
     let mut pieces: Vec<Piece> = Vec::new();
@@ -331,8 +334,8 @@ fn said(
             above(bone).find_map(|entity| pieces.iter().position(|piece| piece.bone == entity));
         // Only one can be the first; what hangs on nothing hangs on it.
         let on = on.or((!pieces.is_empty()).then_some(0));
-        let turn = rest(bone).rotation;
-        let turned = on.map_or(turn, |on| rest(pieces[on].bone).rotation);
+        let turn = rest(bone.into()).rotation;
+        let turned = on.map_or(turn, |on| rest(pieces[on].bone.into()).rotation);
         pieces.push(Piece {
             bone,
             above: on,

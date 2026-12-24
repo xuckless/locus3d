@@ -55,7 +55,7 @@ pub fn plugin(app: &mut App) {
 /// Whether one of the chosen entities has to do with navmeshes, and the person looks around.
 fn is_wanted(world: &mut World) -> bool {
     let ids = world.resource::<Ids>();
-    let mut chosen = (world.resource::<Selection>().0.iter()).filter_map(|id| ids.get(*id));
+    let mut chosen = (world.resource::<Selection>().0.iter()).filter_map(|id| ids.whole(*id));
     let has = chosen.any(|entity| {
         let entity = world.entity(entity);
         entity.contains::<Navmesh>() || entity.contains::<NavArea>() || entity.contains::<NavLink>()

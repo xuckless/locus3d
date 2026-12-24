@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::author::{self, close};
+use crate::bones;
 use crate::ids::{Ids, SceneId, owner};
 use crate::mode::{self, Game};
 use crate::model::ASSETS;
@@ -622,12 +623,7 @@ pub fn play(
     let by = with.as_object_mut().and_then(|with| with.remove("by"));
     let by = by.map(serde_json::from_value::<Id>).transpose();
     let by = by.map_err(|error| CommandError::BadValue(format!("by: {error}")))?;
-    let find = |id: Id| {
-        world
-            .resource::<Ids>()
-            .get(id)
-            .ok_or(CommandError::NoEntity(id))
-    };
+    let find = |id: Id| bones::wake(world, id).ok_or(CommandError::NoEntity(id));
     let by = by.map(find).transpose()?;
     let registry = world.resource::<AppTypeRegistry>().clone();
     let given = match with {
@@ -784,12 +780,15 @@ pub fn go_on(world: &mut World, kept: Kept) {
     {
         mixer.silence();
     }
+    for id in (kept.sounds.iter()).flat_map(|one| [one.id, one.by].into_iter().flatten()) {
+        bones::wake(world, id);
+    }
     let origin = world.resource::<Origin>().0;
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
     let ids = world.resource::<Ids>();
     let playing = kept.sounds.into_iter().filter_map(|one| {
-        let owner = one.id.map(|id| ids.get(id));
+        let owner = one.id.map(|id| ids.whole(id));
         if owner == Some(None) {
             return None;
         }
@@ -810,7 +809,7 @@ pub fn go_on(world: &mut World, kept: Kept) {
             loudness: one.loudness,
             from: one.from,
             owner: owner.flatten(),
-            by: one.by.and_then(|by| ids.get(by)),
+            by: one.by.and_then(|by| ids.whole(by)),
             sound,
         })
     });

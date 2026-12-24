@@ -26,7 +26,7 @@ use locus_protocol::{Components, Id};
 use serde_json::{Value, json};
 
 use crate::animation::{self, Clip};
-use crate::bones::{self, Bones, Skeleton, Skin};
+use crate::bones::{self, Bones, Found, Skeleton, Skin};
 use crate::edit::{Record, Records, Saved, complete};
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Source, Templates};
@@ -189,7 +189,7 @@ pub fn read(name: &str, source: Source) -> Result<Read, String> {
         .collect();
     let skeleton = Skeleton::read(
         &gltf,
-        nodes.iter().map(|node| (node.node.index(), node.key)),
+        (nodes.iter()).map(|node| (node.node.index(), node.key, node.parent)),
     );
     for Node { node, key, parent } in nodes {
         let (translation, rotation, scale) = node.transform().decomposed();
@@ -349,9 +349,12 @@ pub fn plugin(app: &mut App) {
 }
 
 fn load(assets: &AssetServer, project: &Path, file: &str) -> Handle<Gltf> {
-    // The game has cameras of its own.
+    // The game has cameras of its own, and plays the animations itself.
     (assets.load_builder())
-        .with_settings(|settings: &mut GltfLoaderSettings| settings.load_cameras = false)
+        .with_settings(|settings: &mut GltfLoaderSettings| {
+            settings.load_cameras = false;
+            settings.load_animations = false;
+        })
         // The project may be another directory than the one Bevy takes assets from.
         .load(AssetPath::from_path_buf(project.join(file)))
 }
@@ -529,7 +532,7 @@ pub fn settle(world: &mut World) -> bool {
 
 /// What `nodes_of` found for a model, until something is hung elsewhere below it.
 #[derive(Component)]
-struct Nodes(Option<Arc<BTreeMap<Id, Entity>>>);
+struct Nodes(Option<Arc<BTreeMap<Id, Found>>>);
 
 /// Something is hung below another, or no longer is: whoever is above has to look again.
 fn forget(world: &mut DeferredWorld, entity: Entity) {
@@ -543,7 +546,7 @@ fn forget(world: &mut DeferredWorld, entity: Entity) {
 }
 
 /// The nodes of a model as `nodes_of` has them, looked up once.
-pub fn live_nodes(world: &mut World, model: Id, entity: Entity) -> Arc<BTreeMap<Id, Entity>> {
+pub fn live_nodes(world: &mut World, model: Id, entity: Entity) -> Arc<BTreeMap<Id, Found>> {
     let known = world.get::<Nodes>(entity).and_then(|nodes| nodes.0.clone());
     known.unwrap_or_else(|| {
         let nodes = Arc::new(nodes_of(world, model, entity));
@@ -552,9 +555,11 @@ pub fn live_nodes(world: &mut World, model: Id, entity: Entity) -> Arc<BTreeMap<
     })
 }
 
-/// The entities that a model's nodes are, by their ids in its file. Those that the game put elsewhere are not among them.
-pub fn nodes_of(world: &World, model: Id, entity: Entity) -> BTreeMap<Id, Entity> {
-    let mut nodes = BTreeMap::new();
+/// What a model's nodes are, by their ids in its file. Those that the game put elsewhere are not among them.
+pub fn nodes_of(world: &World, model: Id, entity: Entity) -> BTreeMap<Id, Found> {
+    let bones = world.get::<Bones>(entity).into_iter();
+    let folded = bones.flat_map(|bones| bones.all_folded(entity));
+    let mut nodes: BTreeMap<Id, Found> = folded.map(|(_, key, bone)| (key, bone)).collect();
     let mut below = vec![entity];
     while let Some(entity) = below.pop() {
         for child in world.get::<Children>(entity).into_iter().flatten() {
@@ -565,7 +570,7 @@ pub fn nodes_of(world: &World, model: Id, entity: Entity) -> BTreeMap<Id, Entity
             if let Some(node) = world.get::<Inner>(*child).and_then(|inner| inner.node)
                 && node.model == Some(model)
             {
-                nodes.insert(node.key, *child);
+                nodes.insert(node.key, Found::There(*child));
             }
         }
     }
@@ -583,8 +588,11 @@ fn dress(world: &mut World, model: Id, entity: Entity, look: &Handle<Gltf>) {
     else {
         return;
     };
-    let nodes = nodes_of(world, model, entity);
     let file = name_of(path);
+    bones::open(world, entity);
+    let nodes: BTreeMap<Id, Entity> = (nodes_of(world, model, entity).into_iter())
+        .filter_map(|(key, node)| Some((key, node.whole()?)))
+        .collect();
     let skeleton = world.resource::<Templates>().skeleton(&file);
     if let Some(skeleton) = &skeleton {
         let bones = Bones::new(skeleton.clone(), |key| nodes.get(&key).copied());
@@ -843,7 +851,7 @@ pub fn is_loading(world: &World, entity: Entity) -> bool {
     let of = (world.get::<Inner>(entity)).and_then(|inner| inner.node?.model);
     let model = match of {
         // Nodes may be put into the world before their model.
-        Some(model) => world.resource::<Ids>().get(model),
+        Some(model) => world.resource::<Ids>().whole(model),
         None => Some(entity),
     };
     model.is_none_or(|model| {

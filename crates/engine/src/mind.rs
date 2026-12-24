@@ -16,6 +16,7 @@ use locus_protocol::{
 };
 use serde_json::json;
 
+use crate::bones;
 use crate::ids::{Ids, SceneId};
 use crate::look::Sight;
 use crate::mode::Game;
@@ -259,7 +260,7 @@ pub fn open(world: &World) -> BTreeMap<Id, Question> {
 pub fn ask_again(world: &mut World, questions: BTreeMap<Id, Question>) {
     stop_all(world);
     for (id, question) in questions {
-        let Some(entity) = world.resource::<Ids>().get(id) else {
+        let Some(entity) = world.resource::<Ids>().whole(id) else {
             continue;
         };
         let Some(mut dialogue) = world.get_mut::<Dialogue>(entity) else {
@@ -294,8 +295,7 @@ pub fn use_answers(world: &mut World, from: Answers) -> Result<(), CommandError>
 
 /// Asks the model for an entity, whose earlier question is given up. Gives the number of the question, for `outcome`.
 pub fn ask(world: &mut World, id: Id, ask: Ask) -> Result<u64, CommandError> {
-    let entity = world.resource::<Ids>().get(id);
-    let entity = entity.ok_or(CommandError::NoEntity(id))?;
+    let entity = bones::wake(world, id).ok_or(CommandError::NoEntity(id))?;
     let persona = world.get::<Persona>(entity).cloned();
     let persona = persona.ok_or(CommandError::NoComponent("Persona".into()))?;
     let name = world.get::<Name>(entity).map(Name::to_string);
@@ -735,13 +735,13 @@ fn take_in(world: &mut World, number: u64, part: Heard) {
 }
 
 fn dialogue_of(world: &mut World, id: Id) -> Option<Mut<'_, Dialogue>> {
-    let entity = world.resource::<Ids>().get(id)?;
+    let entity = world.resource::<Ids>().whole(id)?;
     world.get_mut::<Dialogue>(entity)
 }
 
 /// The line that it speaks is the last one.
 fn speak(world: &mut World, id: Id, text: String, is_first: bool) {
-    let Some(entity) = world.resource::<Ids>().get(id) else {
+    let Some(entity) = world.resource::<Ids>().whole(id) else {
         return;
     };
     let by = world.get::<Name>(entity).map(Name::to_string);
