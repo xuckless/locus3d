@@ -14,8 +14,9 @@ use half::f16;
 use image::{DynamicImage, RgbaImage, imageops::FilterType};
 use rayon::prelude::*;
 
+use super::LAYERS;
 use super::field::Field;
-use super::{LAYERS, Layer};
+use crate::material::{MaterialFile, Slot};
 
 /// Pixels to a side that a surface's pictures have at most; larger ones are made smaller.
 const LARGEST: u32 = 2048;
@@ -87,44 +88,57 @@ pub fn open(path: &Path) -> Result<DynamicImage, String> {
     image::open(path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// The pictures of all surfaces in one, a layer each: the colours with the roughness as their alpha, and the normals.
-pub fn of_layers(layers: &[Layer], assets: &Path) -> Result<[Image; 2], String> {
+/// The pictures of all surfaces in one, a layer each: the colours with the roughness as their alpha, and the normals with
+/// the occlusion.
+pub fn of_layers(layers: &[MaterialFile], assets: &Path) -> Result<[Image; 2], String> {
     let read = |file: &str| match file {
         "" => Ok(None),
-        file => open(&assets.join(file)).map(Some),
+        file => open(&assets.join(file)).map(|picture| Some(picture.into_rgba8())),
     };
     let mut read_layers = Vec::new();
     for layer in layers {
-        read_layers.push([
-            read(&layer.color)?,
-            read(&layer.normal)?,
-            read(&layer.roughness)?,
-        ]);
+        let drawn = |slot: Slot| {
+            if !slot.is_in(&layer.pictures) {
+                return Ok(None);
+            }
+            let sources = slot.sources(&layer.pictures).into_iter().map(read);
+            let sources = sources.collect::<Result<_, String>>()?;
+            Ok::<_, String>(Some(slot.draw(slot.number(layer), sources)))
+        };
+        let mut normal = drawn(Slot::Normal)?;
+        if layer.directx {
+            let texels = normal.iter_mut().flat_map(RgbaImage::pixels_mut);
+            texels.for_each(|texel| texel.0[1] = 255 - texel.0[1]);
+        }
+        read_layers.push([drawn(Slot::Color)?, normal, drawn(Slot::Packed)?]);
     }
     // All layers of one array have one size.
     let widest = |kinds: &[usize]| {
         let all = read_layers
             .iter()
             .flat_map(|layer| kinds.iter().map(|kind| &layer[*kind]));
-        let widest = all.flatten().map(DynamicImage::width).max().unwrap_or(1);
+        let widest = all.flatten().map(RgbaImage::width).max().unwrap_or(1);
         widest.next_power_of_two().min(LARGEST)
     };
-    let fitted = |picture: &Option<DynamicImage>, side: u32, without: [u8; 4]| match picture {
-        Some(picture) if (picture.width(), picture.height()) == (side, side) => picture.to_rgba8(),
-        Some(picture) => (picture.resize_exact(side, side, FilterType::Triangle)).to_rgba8(),
+    let fitted = |picture: &Option<RgbaImage>, side: u32, without: [u8; 4]| match picture {
+        Some(picture) if picture.dimensions() == (side, side) => picture.clone(),
+        Some(picture) => image::imageops::resize(picture, side, side, FilterType::Triangle),
         None => RgbaImage::from_pixel(side, side, image::Rgba(without)),
     };
-    let (side, side_of_normals) = (widest(&[0, 2]), widest(&[1]));
+    let (side, side_of_normals) = (widest(&[0, 2]), widest(&[1, 2]));
     let mut colors = Vec::new();
     let mut normals = Vec::new();
-    for [color, normal, roughness] in &read_layers {
+    for [color, normal, packed] in &read_layers {
         let mut color = fitted(color, side, [255; 4]);
-        let roughness = fitted(roughness, side, [255; 4]);
-        for (color, roughness) in color.pixels_mut().zip(roughness.pixels()) {
-            color.0[3] = roughness.0[0];
+        let mut normal = fitted(normal, side_of_normals, [128, 128, 255, 255]);
+        // Of what is packed, green is the roughness and red the occlusion.
+        for (picture, part) in [(&mut color, 1), (&mut normal, 0)] {
+            let packed = fitted(packed, picture.width(), [255; 4]);
+            for (texel, packed) in picture.pixels_mut().zip(packed.pixels()) {
+                texel.0[3] = packed.0[part];
+            }
         }
         colors.extend(with_smaller(color, Meaning::Color));
-        let normal = fitted(normal, side_of_normals, [128, 128, 255, 255]);
         normals.extend(with_smaller(normal, Meaning::Direction));
     }
     let array = |side: u32, texels: Vec<u8>, format: TextureFormat| {

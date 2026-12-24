@@ -264,7 +264,7 @@ impl Draft<'_> {
                 .map_err(CommandError::BadValue)?;
         }
         let looks = |record: &Record| {
-            ["Material", "Model"].map(|name| record.components.get(name).cloned())
+            ["Material", "Model", "Terrain"].map(|name| record.components.get(name).cloned())
         };
         if was.as_ref().map(looks) != Some(looks(&record)) {
             let Project(project) = self.world.resource();

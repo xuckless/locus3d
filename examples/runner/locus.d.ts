@@ -157,7 +157,7 @@ declare module "locus" {
   export type Hwba = { hue: number; whiteness: number; blackness: number; alpha: number };
   export type Joint = { min: Vec3; max: Vec3 };
   export type Laba = { lightness: number; a: number; b: number; alpha: number };
-  export type Layer = { color: string; normal: string; roughness: string; tint: Color; rough: number; tile: number };
+  export type Layer = { material: string; color: string; normal: string; roughness: string; tint: Color; rough: number; tile: number };
   export type LayerState = { name: string; playing: Array<Playing> };
   export type Lcha = { lightness: number; chroma: number; hue: number; alpha: number };
   export type Leg = { thigh: string; shin: string; foot: string };
@@ -182,7 +182,7 @@ declare module "locus" {
   export type RagdollState = "Animated" | "Driven" | "Limp" | "GettingUp";
   export type RigidBody = "Dynamic" | "Static" | "Kinematic";
   export type RootMotion = "Mesh" | "Entity" | "Told";
-  export type Scatter = { density: number; seed: number; height: Vec2; slope: Vec2; scale: Vec2; lean: number; sight: number };
+  export type Scatter = { density: number; seed: number; height: Vec2; slope: Vec2; scale: Vec2; lean: number; surface: null | number; sight: number };
   export type Script = { file: string };
   export type Shape = { Cuboid: { size: Vec3 } } | { Sphere: { radius: number } } | { Capsule: { radius: number; length: number } } | { Cylinder: { radius: number; height: number } } | { Plane: { size: Vec2 } };
   export type Sky = { Gradient: { top: Color; horizon: Color; ground: Color } } | { Picture: string } | "Atmosphere";

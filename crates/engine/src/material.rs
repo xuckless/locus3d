@@ -40,7 +40,7 @@ use crate::model::{self, ASSETS, Looks, Model, Part};
 use crate::scene::{file_error, write_whole};
 use crate::schema::schema;
 use crate::script::{Project, inside};
-use crate::terrain::scatter;
+use crate::terrain::{Terrain, scatter};
 use crate::{execute, server, shape};
 
 /// What the files are called, so that they are told from other JSON.
@@ -156,7 +156,7 @@ type Work = Task<Result<Vec<Made>, String>>;
 
 /// The pictures that the renderer takes.
 #[derive(Clone, Copy, Debug)]
-enum Slot {
+pub enum Slot {
     Color,
     Normal,
     /// Occlusion, roughness and metallic.
@@ -175,7 +175,7 @@ const SLOTS: [Slot; 5] = [
 
 impl Slot {
     /// The files it is made from; those of `Packed` with the colour that each is there for.
-    fn sources(self, pictures: &Pictures) -> Vec<&str> {
+    pub fn sources(self, pictures: &Pictures) -> Vec<&str> {
         let Pictures {
             color,
             normal,
@@ -195,7 +195,7 @@ impl Slot {
         }
     }
 
-    fn is_in(self, pictures: &Pictures) -> bool {
+    pub fn is_in(self, pictures: &Pictures) -> bool {
         self.sources(pictures).iter().any(|file| !file.is_empty())
     }
 
@@ -217,7 +217,7 @@ impl Slot {
     }
 
     /// The number that is worked into it.
-    fn number(self, of: &MaterialFile) -> f32 {
+    pub fn number(self, of: &MaterialFile) -> f32 {
         match self {
             Self::Normal => of.bumps,
             Self::Packed => of.occlusion,
@@ -226,7 +226,7 @@ impl Slot {
     }
 
     /// `read` are the pictures of its `sources`.
-    fn draw(self, number: f32, mut read: Vec<Option<RgbaImage>>) -> RgbaImage {
+    pub fn draw(self, number: f32, mut read: Vec<Option<RgbaImage>>) -> RgbaImage {
         if let Self::Packed = self {
             return pack(number, read);
         }
@@ -335,13 +335,13 @@ impl MaterialFile {
     }
 
     /// The pictures it names.
-    fn files(&self) -> impl Iterator<Item = &str> {
+    pub fn files(&self) -> impl Iterator<Item = &str> {
         let sources = (SLOTS.into_iter()).flat_map(|slot| slot.sources(&self.pictures));
         sources.filter(|file| !file.is_empty())
     }
 
     /// Without its pictures.
-    fn plain(&self) -> StandardMaterial {
+    pub fn plain(&self) -> StandardMaterial {
         let Pictures {
             packed,
             roughness,
@@ -437,7 +437,7 @@ impl Lie {
     }
 }
 
-fn is_file(file: &str) -> bool {
+pub fn is_file(file: &str) -> bool {
     inside(Path::new(file)) && file.ends_with(ENDING)
 }
 
@@ -468,12 +468,12 @@ pub fn check(
     project: &Path,
     components: &Components,
 ) -> Result<(), String> {
-    let Some(material) = components.get("Material") else {
-        return Ok(());
-    };
-    let named = material["named"].as_object().into_iter().flatten();
-    let files = [&material["file"]].into_iter();
+    let of = |name: &str| components.get(name).unwrap_or(&Value::Null);
+    let named = of("Material")["named"].as_object().into_iter().flatten();
+    let surfaces = of("Terrain")["surfaces"].as_array().into_iter().flatten();
+    let files = [&of("Material")["file"]].into_iter();
     let files = files.chain(named.clone().map(|(_, file)| file));
+    let files = files.chain(surfaces.map(|surface| &surface["material"]));
     for file in files
         .filter_map(|file| file.as_str())
         .filter(|file| !file.is_empty())
@@ -508,7 +508,11 @@ fn text_of(project: &Path, file: &str) -> Result<String, ScriptError> {
     })
 }
 
-fn read(registry: &TypeRegistry, project: &Path, file: &str) -> Result<MaterialFile, ScriptError> {
+pub fn read(
+    registry: &TypeRegistry,
+    project: &Path,
+    file: &str,
+) -> Result<MaterialFile, ScriptError> {
     parse(registry, project, &text_of(project, file)?)
 }
 
@@ -1073,6 +1077,16 @@ pub fn list(
             users.entry(file.clone()).or_default().push(id.0);
         }
     }
+    let mut terrains = world.query::<(&SceneId, &Terrain)>();
+    for (id, terrain) in terrains.iter(world) {
+        let named = terrain.surfaces.iter().map(|surface| &surface.material);
+        for file in named
+            .filter(|file| !file.is_empty())
+            .collect::<BTreeSet<_>>()
+        {
+            users.entry(file.clone()).or_default().push(id.0);
+        }
+    }
     let registry = world.resource::<AppTypeRegistry>().read();
     // Also when a picture is not there: the others can be seen and changed.
     let value = asked.and_then(|file| {
@@ -1183,6 +1197,6 @@ pub fn put(world: &World, now: &Texts, then: &Texts) {
 }
 
 /// The schema of a material file.
-pub fn form(registry: &TypeRegistry) -> serde_json::Value {
+pub fn form(registry: &TypeRegistry) -> Value {
     schema(registry, TypeId::of::<MaterialFile>())
 }
