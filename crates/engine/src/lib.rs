@@ -255,7 +255,9 @@ impl Plugin for EnginePlugin {
                 server::plugin,
             ));
         #[cfg(not(target_os = "android"))]
-        app.add_plugins(rays::RaysPlugin);
+        if self.screen != Screen::NoGpu {
+            app.add_plugins(rays::RaysPlugin);
+        }
         app.author::<Name>()
             .author_checked::<Transform>(shape::check_transform)
             .author::<Visibility>()

@@ -79,10 +79,20 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(next_mirrored, id.xy, vec4(new_mirror, 1.0));
     textureStore(next_moments, id.xy, moments);
 
-    // Of the mean of so many frames. With few frames nobody can tell yet, and all counts as noise.
-    let spread = sqrt(max(moments.yw - moments.xz * moments.xz, vec2(0.0)));
-    let guess = max(spread, moments.xz) * vec2(1.0);
-    let noise = select(spread, guess, count < 6.0) / sqrt(vec2(min(count, MOST), min(count, MOST_MIRRORED)));
+    // Of the mean of so many frames. With few of them nobody can tell yet: a ray that found nothing looks the same as a dark
+    // corner, so all that is found around counts as noise.
+    var spread = sqrt(max(moments.yw - moments.xz * moments.xz, vec2(0.0)));
+    if count < 8.0 {
+        var around = vec2(0.0);
+        for (var y = -2; y <= 2; y++) {
+            for (var x = -2; x <= 2; x++) {
+                let at = clamp(vec2<i32>(id.xy) + vec2(x, y), vec2(0), vec2<i32>(size) - 1);
+                around += vec2(bright(textureLoad(sides, at, 0).rgb), bright(textureLoad(mirrored, at, 0).rgb));
+            }
+        }
+        spread = max(spread, around / 25.0 * 1.5);
+    }
+    let noise = spread / sqrt(vec2(min(count, MOST), min(count, MOST_MIRRORED)));
     textureStore(out_sides, id.xy, vec4(new_side, noise.x));
     // A mirror stays sharp: the smoother, the less it takes from beside.
     let clear = smoothstep(0.02, 0.35, mirror.a);

@@ -471,6 +471,9 @@ impl MaterialExtension for GroundLook {
     fn fragment_shader() -> ShaderRef {
         SHADER.into()
     }
+    fn deferred_vertex_shader() -> ShaderRef {
+        SHADER.into()
+    }
     fn deferred_fragment_shader() -> ShaderRef {
         SHADER.into()
     }

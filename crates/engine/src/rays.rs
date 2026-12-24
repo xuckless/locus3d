@@ -226,3 +226,48 @@ pub fn cast(mesh: &Mesh) -> Option<Mesh> {
             .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Solari reads the corners as 48 bytes each, whatever a mesh is made of.
+    #[test]
+    fn every_mesh_is_laid_out_as_solari_reads_it() {
+        let whole = Mesh::from(Cuboid::default());
+        let bare = Mesh::new(PrimitiveTopology::TriangleList, default()).with_inserted_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            vec![[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
+        );
+        let colored = (whole.clone())
+            .with_inserted_attribute(
+                Mesh::ATTRIBUTE_COLOR,
+                vec![[1.0; 4]; whole.count_vertices()],
+            )
+            .with_inserted_indices(Indices::U16((0..24).collect()));
+        for mesh in [whole, bare, colored] {
+            let cast = cast(&mesh).expect("it has triangles");
+            let layout: Vec<_> = (cast.attributes())
+                .map(|(attribute, values)| (attribute.id, values.len()))
+                .collect();
+            let count = mesh.count_vertices();
+            let right = [
+                Mesh::ATTRIBUTE_POSITION,
+                Mesh::ATTRIBUTE_NORMAL,
+                Mesh::ATTRIBUTE_UV_0,
+                Mesh::ATTRIBUTE_TANGENT,
+            ];
+            assert_eq!(layout, right.map(|attribute| (attribute.id, count)));
+            assert!(matches!(cast.indices(), Some(Indices::U32(_))));
+            let normals = cast.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap();
+            let normals = normals.as_float3().unwrap();
+            assert!(
+                normals
+                    .iter()
+                    .all(|normal| Vec3::from(*normal).is_normalized())
+            );
+        }
+        let lines = Mesh::new(PrimitiveTopology::LineList, default());
+        assert!(cast(&lines).is_none());
+    }
+}

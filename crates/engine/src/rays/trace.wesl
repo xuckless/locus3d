@@ -47,8 +47,8 @@ struct Met {
 }
 
 // What a ray meets. The meshes that it meets can be simpler than those that are seen: what is met from behind right at the
-// start is the surface that it came from.
-fn meet(origin: vec3<f32>, towards: vec3<f32>) -> Met {
+// start, and faces the same way, is the surface that it came from.
+fn meet(origin: vec3<f32>, facing: vec3<f32>, towards: vec3<f32>) -> Met {
     const THICK = 1.0;
     var met: Met;
     var start = RAY_T_MIN;
@@ -59,7 +59,8 @@ fn meet(origin: vec3<f32>, towards: vec3<f32>) -> Met {
         }
         met.hit = resolve_ray_hit_full(ray);
         met.is_met = true;
-        if ray.t > THICK || dot(met.hit.geometric_world_normal, towards) < 0.0 {
+        let normal = met.hit.geometric_world_normal;
+        if ray.t > THICK || dot(normal, towards) < 0.0 || dot(normal, facing) < 0.5 {
             break;
         }
         met.is_met = false;
@@ -126,13 +127,14 @@ fn lit(origin: vec3<f32>, normal: vec3<f32>, rng: ptr<function, u32>) -> vec3<f3
 }
 
 // The light that comes from one side.
-fn follow(start: vec3<f32>, side: vec3<f32>, rng: ptr<function, u32>) -> vec3<f32> {
+fn follow(start: vec3<f32>, facing: vec3<f32>, side: vec3<f32>, rng: ptr<function, u32>) -> vec3<f32> {
     var origin = start;
     var towards = side;
+    var surface = facing;
     var share = vec3(1.0);
     var sum = vec3(0.0);
     for (var i = 0u; i < BOUNCES; i++) {
-        let met = meet(origin, towards);
+        let met = meet(origin, surface, towards);
         if !met.is_met {
             sum += share * sample_environment_map_light(towards);
             break;
@@ -144,6 +146,7 @@ fn follow(start: vec3<f32>, side: vec3<f32>, rng: ptr<function, u32>) -> vec3<f3
         sum += share * met.hit.material.emissive;
         share *= met.hit.material.base_color;
         sum += share * lit(origin, normal, rng) / PI;
+        surface = normal;
         towards = sample_cosine_hemisphere(normal, rng);
     }
     return sum;
@@ -184,14 +187,14 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let origin = place + normal * (0.005 + 0.002 * away);
     var rng = (pixel.y * size.x + pixel.x) * 1973u + numbers.frame * 5782582u;
 
-    let from_sides = bounded(follow(origin, sample_cosine_hemisphere(normal, &rng), &rng));
+    let from_sides = bounded(follow(origin, normal, sample_cosine_hemisphere(normal, &rng), &rng));
     var mirror = from_sides;
     if rough < ROUGH {
         let around = orthonormalize(normal);
         let eye = vec3(dot(to_eye, around[0]), dot(to_eye, around[1]), dot(to_eye, around[2]));
         let side = around * sample_ggx_vndf(eye, max(rough * rough, 0.0001), &rng);
         if dot(side, normal) > 0.0 {
-            mirror = bounded(follow(origin, side, &rng));
+            mirror = bounded(follow(origin, normal, side, &rng));
         }
     }
     textureStore(sides, id.xy, vec4(from_sides, 1.0));
