@@ -717,9 +717,7 @@ fn cook(
         let mut hash = blake3::Hasher::new();
         hash.update(how.as_bytes());
         for bytes in &read {
-            let bytes = bytes.as_deref().unwrap_or_default();
-            hash.update(&bytes.len().to_le_bytes());
-            hash.update(bytes);
+            hash.update(locus_cook::content(bytes.as_deref().unwrap_or_default()).as_bytes());
         }
         let hash = hash.finalize();
         let name = &hash.to_hex()[..32];
@@ -806,7 +804,19 @@ pub fn open_cooked(
     })
 }
 
+/// The pictures that the materials of a project are made of, by their paths in `assets/`.
+#[cfg(feature = "tools")]
+pub fn sources(project: &Path) -> BTreeSet<String> {
+    let mut registry = TypeRegistry::new();
+    registry.register::<MaterialFile>();
+    let read = |file: String| read(&registry, project, &file).ok();
+    let all = all(project).into_iter().filter_map(read);
+    all.flat_map(|of| of.files().map(str::to_owned).collect::<Vec<_>>())
+        .collect()
+}
+
 /// Cooks the pictures of all material files of a project, and tells of each.
+#[cfg(feature = "tools")]
 pub fn cook_all(project: &Path, format: Format, mut tell: impl FnMut(Report)) {
     let mut registry = TypeRegistry::new();
     registry.register::<MaterialFile>();

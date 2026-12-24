@@ -10,16 +10,8 @@ use ctt::{
 use image::RgbaImage;
 use serde_json::Value;
 
+use crate::format::{Format, Role};
 use crate::glb::{list, number};
-
-/// How textures are compressed. All GPUs of a kind have one of these.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Format {
-    /// Desktops.
-    Bc7,
-    /// Phones.
-    Astc,
-}
 
 #[derive(Debug)]
 pub struct Recipe {
@@ -38,7 +30,7 @@ impl Format {
     pub fn recipe(self) -> Recipe {
         match self {
             Self::Bc7 => Recipe {
-                name: "bc7",
+                name: self.name(),
                 colour: ctt::Format::BC7_SRGB_BLOCK,
                 data: ctt::Format::BC7_UNORM_BLOCK,
                 encoder: Encoder::Bc7f(Bc7fSettings::default()),
@@ -46,7 +38,7 @@ impl Format {
                 quality: Quality::Slow,
             },
             Self::Astc => Recipe {
-                name: "astc",
+                name: self.name(),
                 colour: ctt::Format::ASTC_4x4_SRGB_BLOCK,
                 data: ctt::Format::ASTC_4x4_UNORM_BLOCK,
                 encoder: Encoder::Astcenc(AstcencSettings::default()),
@@ -55,21 +47,6 @@ impl Format {
             },
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Role {
-    /// Seen, and stored in sRGB.
-    Colour {
-        /// Where a cutout's edge is: from which alpha on it is there.
-        cutoff: Option<f32>,
-    },
-    /// Numbers.
-    Data,
-    /// Of which red says how much of the light from all sides gets there, to be taken so strongly.
-    Occlusion { strength: f32 },
-    /// Directions, of length 1, to be leant so many times as far.
-    Normal { scale: f32 },
 }
 
 /// Where in a material a texture stands that is not a colour. Bevy's loader has the same list. The numbers are glTF's own if

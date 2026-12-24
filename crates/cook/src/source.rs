@@ -10,8 +10,8 @@ use base64::engine::general_purpose::STANDARD;
 use gltf::Glb;
 use serde_json::Value;
 
-use crate::texture::Format;
-use crate::{VERSION, kitchen};
+#[cfg(feature = "cook")]
+use crate::{Format, VERSION, kitchen};
 
 pub struct Source<'a> {
     file: String,
@@ -95,6 +95,7 @@ impl<'a> Source<'a> {
     }
 
     /// Where what is cooked from exactly this is, or will be.
+    #[cfg(feature = "cook")]
     pub fn cooked(&self, project: &Path, format: Format) -> PathBuf {
         let mut hash = blake3::Hasher::new();
         let settings = format!("{VERSION} {:?}", format.recipe());

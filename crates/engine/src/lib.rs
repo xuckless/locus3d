@@ -32,7 +32,10 @@ mod mode;
 pub mod model;
 pub mod nav;
 pub mod origin;
+#[cfg(feature = "tools")]
+pub mod pack;
 mod picture;
+pub mod player;
 mod pointer;
 pub mod preview;
 pub mod ragdoll;

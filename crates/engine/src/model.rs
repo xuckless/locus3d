@@ -30,7 +30,7 @@ use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Source, Templates};
 use crate::levels::{self, Far, Levels, Said};
 use crate::script::{Project, inside};
-use crate::{cooked, execute, material, shape};
+use crate::{execute, material, shape};
 
 /// A glTF file shown below this entity, by its path in the project's `assets` directory, such as "models/tree.glb". Its
 /// first scene, unless the path names another: "models/tree.glb#Scene1".
@@ -325,7 +325,6 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             PreUpdate,
             (
-                cooked::serve.run_if(resource_exists::<cooked::Done>),
                 instance::refresh,
                 |world: &mut World| {
                     settle(world);

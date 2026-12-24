@@ -5,6 +5,8 @@
 //! file in use has been built for the first time; later versions replace the running one when they are ready.
 
 mod build;
+#[cfg(feature = "tools")]
+mod compile;
 mod host;
 #[cfg_attr(target_os = "android", path = "no_js.rs")]
 mod js;
@@ -33,8 +35,10 @@ use crate::ids::{Ids, SceneId};
 use crate::mode::Game;
 use crate::signal::{self, Call, Connections, Signals};
 use crate::{cells, execute, model, nav, replay, server, terrain};
-pub use build::compile_all;
-use build::{Artifact, LANGUAGES, unplaced};
+#[cfg(feature = "tools")]
+pub use compile::pack;
+pub use build::LANGUAGES;
+use build::{Artifact, unplaced};
 use wasm::Wasm;
 
 /// A script that runs once every tick, for all entities that name its file. By its path in the project, such as
@@ -86,10 +90,10 @@ enum Run {
 
 struct File {
     /// What it held when the last build began, or why it can't be read.
-    source: Result<String, String>,
+    source: Result<Vec<u8>, String>,
     /// The file at the last look, and the frame that first found it so. A change counts when it is still there in a later
     /// frame: some editors empty a file and then write it.
-    seen: (Result<String, String>, u32),
+    seen: (Result<Vec<u8>, String>, u32),
     build: Build,
     run: Run,
 }
@@ -168,8 +172,8 @@ fn with<T>(world: &mut World, run: impl FnOnce(&mut World, &mut Scripts) -> T) -
 impl File {
     fn new(project: &Path, file: &str, engine: &wasmtime::Engine) -> Self {
         let mut new = Self {
-            source: Ok(String::new()),
-            seen: (Ok(String::new()), 0),
+            source: Ok(Vec::new()),
+            seen: (Ok(Vec::new()), 0),
             build: Build::Done(Err(unplaced("not built yet"))),
             run: Run::Never,
         };
@@ -181,7 +185,7 @@ impl File {
         &mut self,
         project: &Path,
         file: &str,
-        source: Result<String, String>,
+        source: Result<Vec<u8>, String>,
         engine: &wasmtime::Engine,
     ) {
         self.source = source.clone();
@@ -299,14 +303,14 @@ impl File {
 }
 
 /// The way compilers write it, which terminals and editors make a link of.
-fn placed(file: &str, error: &ScriptError) -> String {
+pub fn placed(file: &str, error: &ScriptError) -> String {
     let numbers = [error.line, error.column].into_iter().flatten();
     let place: String = numbers.map(|number| format!(":{number}")).collect();
     format!("{file}{place}: {}", error.text)
 }
 
-fn read(project: &Path, file: &str) -> Result<String, String> {
-    fs::read_to_string(project.join(file)).map_err(|error| format!("can't be read: {error}"))
+fn read(project: &Path, file: &str) -> Result<Vec<u8>, String> {
+    fs::read(project.join(file)).map_err(|error| format!("can't be read: {error}"))
 }
 
 fn say(world: &World, file: &str, said: Vec<(Level, String)>) {

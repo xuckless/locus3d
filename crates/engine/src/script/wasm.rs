@@ -20,13 +20,36 @@ pub struct Wasm {
     watchdog: Rc<Watchdog>,
 }
 
+/// What was compiled beforehand must have been so with the same.
+fn config() -> Config {
+    let mut config = Config::new();
+    config
+        .wasm_backtrace_details(WasmBacktraceDetails::Enable)
+        .epoch_interruption(true);
+    config
+}
+
+/// Compiles a component beforehand for another system, a target of Rust.
+#[cfg(feature = "tools")]
+pub fn compile_for(system: &str, component: &[u8]) -> wasmtime::Result<Vec<u8>> {
+    let mut config = config();
+    config.target(system)?;
+    Engine::new(&config)?.precompile_component(component)
+}
+
+/// Whether that was done with it.
+pub fn is_compiled(bytes: &[u8]) -> bool {
+    Engine::detect_precompiled(bytes).is_some()
+}
+
+pub fn open(engine: &Engine, compiled: &[u8]) -> wasmtime::Result<Component> {
+    // SAFETY: it comes from `compile_for`, as the files of a game are its own; Wasmtime checks that system and version fit.
+    unsafe { Component::deserialize(engine, compiled) }
+}
+
 impl Default for Wasm {
     fn default() -> Self {
-        let mut config = Config::new();
-        config
-            .wasm_backtrace_details(WasmBacktraceDetails::Enable)
-            .epoch_interruption(true);
-        let engine = Engine::new(&config).expect("this machine supports Wasmtime");
+        let engine = Engine::new(&config()).expect("this machine supports Wasmtime");
         let stopper = engine.clone();
         let watchdog = Rc::new(Watchdog::new(move || stopper.increment_epoch()));
         Self { engine, watchdog }

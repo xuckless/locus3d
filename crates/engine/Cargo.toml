@@ -5,6 +5,22 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = ["tools"]
+# Compilers and cookers, for work on a project. A finished game has what they made.
+tools = ["dep:swc_common", "dep:swc_ts_fast_strip", "dep:wit-component", "locus-cook/cook", "wasmtime/all-arch", "wasmtime/cranelift", "wasmtime/parallel-compilation"]
+# Only so that the program of a finished game is not built with everything else.
+player = []
+
+[[bin]]
+name = "locus-engine"
+path = "src/main.rs"
+required-features = ["tools"]
+
+[[bin]]
+name = "locus-player"
+required-features = ["player"]
+
 [dependencies]
 ash.workspace = true
 avian3d.workspace = true
@@ -26,11 +42,11 @@ rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 strsim.workspace = true
-swc_common.workspace = true
-swc_ts_fast_strip.workspace = true
+swc_common = { workspace = true, optional = true }
+swc_ts_fast_strip = { workspace = true, optional = true }
 ureq.workspace = true
 wasmtime.workspace = true
-wit-component.workspace = true
+wit-component = { workspace = true, optional = true }
 wgpu.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]

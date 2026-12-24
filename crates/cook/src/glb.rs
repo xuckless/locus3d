@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::far;
 use crate::mesh::{self, Level, Stream};
 use crate::source::Source;
-use crate::texture::{self, Format, Role};
+use crate::{Format, Role, texture};
 
 pub struct Made {
     pub bytes: Vec<u8>,

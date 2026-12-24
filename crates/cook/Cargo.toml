@@ -6,17 +6,22 @@ license.workspace = true
 repository.workspace = true
 
 # No Bevy here: what is cooked is glTF still, which its loader reads.
+[features]
+default = ["cook"]
+# Without it nothing is cooked, only found.
+cook = ["dep:bevy_mikktspace", "dep:ctt", "dep:meshopt", "dep:parry3d", "dep:rayon"]
+
 [dependencies]
 base64.workspace = true
-bevy_mikktspace.workspace = true
+bevy_mikktspace = { workspace = true, optional = true }
 blake3.workspace = true
 bytemuck.workspace = true
-ctt.workspace = true
+ctt = { workspace = true, optional = true }
 gltf.workspace = true
 image = { workspace = true, features = ["jpeg"] }
-meshopt.workspace = true
-parry3d.workspace = true
-rayon.workspace = true
+meshopt = { workspace = true, optional = true }
+parry3d = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

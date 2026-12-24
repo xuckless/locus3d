@@ -6,18 +6,20 @@ use std::path::PathBuf;
 use std::process;
 
 use bevy::prelude::*;
-use locus_cook::{Did, Report, TARGETS};
+use locus_cook::{Report, TARGETS};
 use locus_engine::execute::Inbox;
 use locus_engine::mind::worker;
+use locus_engine::player::Game;
 use locus_engine::script::{Project, typings};
 use locus_engine::server::{self, Server};
 use locus_engine::view::Editor;
-use locus_engine::{EnginePlugin, Screen, material, preview, scene, script, terrain};
+use locus_engine::{EnginePlugin, Screen, pack, preview, scene};
 use locus_protocol::{Command, engine_socket, find_engines};
 
 const USAGE: &str = "usage: locus-engine [--headless | --view | --screenshot <file.png>] [scene.bsn]
        locus-engine --types
        locus-engine --cook [target]
+       locus-engine --pack <target> <system> <directory> <game>
 
   (nothing)      open a window
   --headless     no window and no display server: pictures and all else by command
@@ -25,8 +27,8 @@ const USAGE: &str = "usage: locus-engine [--headless | --view | --screenshot <fi
   --screenshot   save one picture of the scene and exit
   --types        write locus.d.ts into the project, and a tsconfig.json if it has none: what TypeScript editors and tsc
                  need to know about scripts; again after an engine update
-  --cook         cook the models that changed, for this system or for linux, windows or android, and say what was done; for
-                 android it also compiles the scripts in Rust
+  --cook         cook the models that changed, for this system or for linux, windows or android, and say what was done
+  --pack         cook, and write the files of the finished game into a directory; what `locus package` does first
 
 Commands are taken on $XDG_RUNTIME_DIR/locus3d/<process id>.sock. The project's directory, with its assets/ and scripts/,
 is the one the engine is started in.";
@@ -43,8 +45,18 @@ enum Run {
     Types,
     /// For a target by its name.
     Cook(Option<OsString>),
+    Pack(Pack),
     /// Where the picture goes, and of what: for the engine that has the Preview command.
     Preview(PathBuf, String),
+}
+
+struct Pack {
+    /// A target by its name, and the one of Rust that the game's program was built for.
+    target: OsString,
+    system: String,
+    place: PathBuf,
+    /// As in its `game.json`.
+    game: Game,
 }
 
 fn parse(args: impl Iterator<Item = OsString>) -> Option<(Run, Option<PathBuf>)> {
@@ -60,6 +72,16 @@ fn parse(args: impl Iterator<Item = OsString>) -> Option<(Run, Option<PathBuf>)>
             args.next();
             let target = args.next();
             return args.next().is_none().then_some((Run::Cook(target), None));
+        }
+        Some("--pack") => {
+            args.next();
+            let pack = Pack {
+                target: args.next()?,
+                system: args.next()?.into_string().ok()?,
+                place: args.next()?.into(),
+                game: serde_json::from_str(args.next()?.to_str()?).ok()?,
+            };
+            return args.next().is_none().then_some((Run::Pack(pack), None));
         }
         Some(preview::ARGUMENT) => {
             args.next();
@@ -101,7 +123,8 @@ fn main() -> AppExit {
     };
     match run {
         Run::Types => return write_types(),
-        Run::Cook(target) => return cook(target),
+        Run::Cook(target) => return cook(target, None),
+        Run::Pack(pack) => return cook(Some(pack.target.clone()), Some(pack)),
         _ => {}
     }
     match start(run, scene) {
@@ -137,7 +160,8 @@ fn write_types() -> AppExit {
 }
 
 /// One line of JSON for each model and each material, and for each scene whose terrain can't be cooked; an error if any can't.
-fn cook(target: Option<OsString>) -> AppExit {
+/// Then packs the game, if it is to be one.
+fn cook(target: Option<OsString>, game: Option<Pack>) -> AppExit {
     let name = target.as_deref().unwrap_or(OS.as_ref());
     let Some(target) = TARGETS.iter().find(|target| name == target.name) else {
         let known = TARGETS.map(|target| target.name).join(", ");
@@ -146,33 +170,26 @@ fn cook(target: Option<OsString>) -> AppExit {
     };
     let mut failed = 0;
     let mut tell = |report: Report| {
-        failed += usize::from(matches!(report.did, Did::Failed { .. }));
+        failed += usize::from(pack::is_failure(&report));
         println!("{}", serde_json::to_string(&report).expect("plain data"));
     };
-    let done = std::env::current_dir().and_then(|project| {
-        material::cook_all(&project, target.format, &mut tell);
-        locus_cook::cook_all(&project, target.format, &mut tell)?;
-        // Scenes are read by the components that an engine knows.
-        let engine = without_gpu();
-        terrain::cook_all(engine.world(), &project, target.format, &mut tell)?;
-        if target.name == "android" {
-            // No cargo there.
-            for (file, error) in script::compile_all(&project)? {
-                let error = error.text;
-                tell(Report {
-                    file,
-                    did: Did::Failed { error },
-                });
-            }
+    let engine = without_gpu();
+    let Project(project) = engine.world().resource();
+    let done = pack::cook(engine.world(), project, target, &mut tell);
+    let done = done.and_then(|()| match (failed, game) {
+        (0, None) => Ok(()),
+        (0, Some(Pack { system, place, game, .. })) => {
+            pack::pack(project, &game, target, &system, &place)
         }
-        Ok(())
+        _ => Err(format!("could not be cooked: {failed}")),
     });
     match done {
-        Ok(()) if failed == 0 => return AppExit::Success,
-        Ok(()) => eprintln!("could not be cooked: {failed}"),
-        Err(error) => eprintln!("the models can't be cooked: {error}"),
+        Ok(()) => AppExit::Success,
+        Err(error) => {
+            eprintln!("{error}");
+            AppExit::from_code(1)
+        }
     }
-    AppExit::from_code(1)
 }
 
 fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
@@ -186,7 +203,7 @@ fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
         screen: match run {
             Run::Window => Screen::Window,
             Run::View => Screen::Editor,
-            Run::Headless | Run::Picture(_) | Run::Types | Run::Cook(_) | Run::Preview(..) => {
+            Run::Headless | Run::Picture(_) | Run::Types | Run::Cook(_) | Run::Pack(_) | Run::Preview(..) => {
                 Screen::Headless
             }
         },

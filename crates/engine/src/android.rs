@@ -3,7 +3,7 @@
 
 use std::ffi::{CString, c_int, c_void};
 use std::path::Path;
-use std::{env, fs, io, process};
+use std::{fs, io, process};
 
 use bevy::android::ANDROID_APP;
 use bevy::android::android_activity::AndroidApp;
@@ -12,15 +12,9 @@ use bevy::asset::io::file::FileAssetReader;
 use bevy::asset::io::{AssetSourceBuilder, AssetSourceId};
 use bevy::prelude::*;
 use bevy::render::settings::{InstanceFlags, WgpuFeatures, WgpuLimits, WgpuSettings};
-use locus_protocol::Command;
 
-use crate::execute::Inbox;
-use crate::server::Server;
+use crate::player;
 use crate::unpack::unpack;
-use crate::{EnginePlugin, Screen};
-
-/// The number of the engine itself among those that send commands.
-const ENGINE: u64 = 0;
 
 unsafe extern "C" {
     /// Of `android_activity`: starts the thread of `android_main`.
@@ -71,35 +65,14 @@ fn run(android: &AndroidApp) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("Android gives it no directory"))?;
     let project = files.join("project");
     let assets = android.asset_manager();
-    let scene = unpack(&project, |name| {
+    unpack(&project, |name| {
         let asset = CString::new(name).ok().and_then(|name| assets.open(&name));
         asset.ok_or_else(|| io::Error::other(format!("the APK has no {name}")))
     })?;
-    // Elsewhere the engine is started in the project's directory.
-    env::set_current_dir(&project)?;
-
-    let mut app = App::new();
-    app.add_plugins(EnginePlugin {
-        screen: Screen::Window,
-    });
-    let inbox = app.world().resource::<Inbox>().clone();
-    for command in [Command::Open { path: scene.into() }, Command::Play {}] {
-        inbox.push(
-            ENGINE,
-            command,
-            None,
-            Box::new(|answer| {
-                if let Err(error) = answer {
-                    error!("the game was not started: {error}");
-                }
-            }),
-        );
-    }
-    // Only the app itself can get there, and `adb shell run-as` if it may be debugged.
+    // Only the app itself can get to the socket, and `adb shell run-as` if it may be debugged.
     let socket = files.join("engine.sock");
     let _ = fs::remove_file(&socket);
-    app.insert_resource(Server::open(&socket, inbox)?);
-    app.run();
+    player::open(&project, files.join("own"), &socket)?.run();
     Ok(())
 }
 
