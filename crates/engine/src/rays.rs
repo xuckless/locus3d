@@ -18,7 +18,7 @@ use bevy::solari::scene::{RaytracingMesh3d, RaytracingScenePlugin};
 
 use crate::Screen;
 use crate::afar::Painted;
-use crate::environment::{Rays, Traces};
+use crate::environment::{Can, Rays};
 use crate::levels::{Far, Levels};
 use crate::terrain::{self, GroundMaterial};
 
@@ -57,7 +57,7 @@ impl Plugin for RaysPlugin {
             gpu.features()
                 .contains(SolariPlugins::required_wgpu_features())
         });
-        app.insert_resource(Traces(can));
+        app.world_mut().resource_mut::<Can>().rays = can;
         if can {
             draw::finish(app);
         }

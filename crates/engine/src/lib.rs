@@ -58,6 +58,7 @@ pub mod terrain;
 mod touch;
 #[cfg(any(test, target_os = "android"))]
 mod unpack;
+mod upscale;
 pub mod view;
 
 use std::time::{Duration, Instant};
@@ -186,6 +187,15 @@ impl Plugin for EnginePlugin {
         if self.screen == Screen::Editor {
             app.insert_resource(view::vulkan_settings());
         }
+        #[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
+        let plugins = {
+            app.insert_resource(upscale::project());
+            match self.screen {
+                // It looks for the renderer, which is not there.
+                Screen::NoGpu => plugins.disable::<bevy::anti_alias::AntiAliasPlugin>(),
+                _ => plugins,
+            }
+        };
         app.insert_resource(self.screen)
             .add_plugins(plugins)
             .add_plugins(
@@ -227,6 +237,7 @@ impl Plugin for EnginePlugin {
                     cameras::plugin,
                     shots::plugin,
                     environment::plugin,
+                    upscale::UpscalePlugin,
                     terrain::plugin,
                 ),
                 picture::plugin,
