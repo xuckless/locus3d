@@ -121,6 +121,22 @@ pub enum Command {
         id: Id,
         parameters: BTreeMap<String, f32>,
     },
+    /// Shape or paint the ground of a Terrain with a round brush, strongest in its middle and nothing at its rim. The brush
+    /// goes once along the line through `along`, or is put down once if that is one place. The ground stays between
+    /// the Terrain's `depth` below it and what its `height` leaves above. A Terrain that names no picture yet gets one, such
+    /// as "terrain/heights.png", and with it a `depth` of a quarter of its `height` if it had none. The pictures are
+    /// written when the scene is saved, and not before. One undo step. Not in a batch, and only while the scene is being
+    /// edited. `cast` from above tells the height and the slope of a place.
+    Sculpt {
+        id: Id,
+        brush: Brush,
+        /// Places in the world, as `pick` and `cast` answer them. How high they are does not matter.
+        along: Vec<[f32; 3]>,
+        /// In metres.
+        radius: f32,
+        /// In the middle of the brush: metres for raise and lower; for the others how much of the way they go, up to 1.
+        strength: f32,
+    },
     /// Take back what this scene changed on an entity that an instance or a model brings: it is again as its own file has
     /// it. `get` says which components that are, in `changed`. Can be undone.
     Revert {
@@ -208,8 +224,16 @@ pub enum Command {
     /// Turn the editor's view to these entities, near enough to fill it. The scene's own cameras stay where they are.
     /// Fails in a headless engine, which has no such view: `look` and `screenshot` take a viewpoint instead.
     Focus { ids: Vec<Id> },
-    /// Choose what dragging the gizmo in the view does.
+    /// Choose what dragging in the view does.
     UseTool { tool: Tool },
+    /// Choose what the person's brush does, and with it the tool `sculpt`. To shape the ground yourself, `sculpt`.
+    UseBrush {
+        brush: Brush,
+        /// In metres.
+        radius: f32,
+        /// In a second under the pointer: metres for raise and lower; for the others how fast, up to 1.
+        strength: f32,
+    },
     /// What is seen at a point of the view, in pixels from its top left: the entity, and where in the world its surface is
     /// hit, to put something there. Where no entity is, the ground: the plane at height 0. Nothing for the sky.
     Pick { x: f32, y: f32 },
@@ -260,6 +284,27 @@ pub enum PointerButton {
     Left,
     Middle,
     Right,
+}
+
+/// What `sculpt` does to the ground.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Brush {
+    Raise,
+    Lower,
+    /// Evens out what is small beside the brush.
+    Smooth,
+    /// Towards one height.
+    Flatten {
+        /// In the world. None: that of the ground at the first place.
+        #[serde(default)]
+        height: Option<f32>,
+    },
+    /// Puts one of the Terrain's surfaces in the place of the others.
+    Paint {
+        /// 0 is the first.
+        surface: u8,
+    },
 }
 
 /// A place to look from, without moving any camera of the scene.
@@ -317,6 +362,26 @@ pub enum Tool {
     Move,
     Rotate,
     Scale,
+    /// No gizmo: a drag on a Terrain moves the brush of `use_brush` over it.
+    Sculpt,
+}
+
+/// The person's brush, as `use_brush` takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Stroke {
+    pub brush: Brush,
+    pub radius: f32,
+    pub strength: f32,
+}
+
+impl Default for Stroke {
+    fn default() -> Self {
+        Self {
+            brush: Brush::Raise,
+            radius: 10.0,
+            strength: 5.0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -333,6 +398,7 @@ pub struct Status {
     pub can_redo: bool,
     pub selected: Vec<Id>,
     pub tool: Tool,
+    pub brush: Stroke,
 }
 
 /// How much of an action there is: one number for a button (1 is down) or an axis, right and up for a 2D axis.

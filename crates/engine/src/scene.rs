@@ -28,6 +28,7 @@ use crate::ids::Ids;
 use crate::instance::{self, Source, Templates};
 use crate::mode::Game;
 use crate::script::Project;
+use crate::terrain;
 
 /// The entity's lasting id in a file.
 const ID: &str = "locus::Id";
@@ -39,10 +40,10 @@ const WITHOUT: &str = "locus::Without";
 pub struct SceneFile(pub Option<PathBuf>);
 
 /// Beside it first, so that a crash or a full disk leaves the old file whole.
-pub fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+pub fn write_whole(path: &Path, content: impl AsRef<[u8]>) -> io::Result<()> {
     let mut beside = OsString::from(path);
     beside.push(".new");
-    fs::write(&beside, text)?;
+    fs::write(&beside, content)?;
     fs::rename(&beside, path)
 }
 
@@ -64,6 +65,7 @@ pub fn demo(world: &mut World) {
 
 /// Puts a scene in place of the current one.
 pub fn show(world: &mut World, records: &Records, file: Option<PathBuf>) {
+    terrain::forget(world);
     edit::replace_all(world, records);
     world.resource_mut::<History>().restart();
     world.insert_resource(SceneFile(file));
@@ -127,6 +129,7 @@ pub fn save(world: &mut World, path: Option<&Path>) -> Result<(), CommandError> 
     let text = to_text(&records, world.resource(), &registry);
     drop(registry);
     let text = text.map_err(|error| file_error(&path, error))?;
+    terrain::save(world)?;
     write_whole(&path, &text).map_err(|error| file_error(&path, error))?;
     world.resource_mut::<History>().mark_saved();
     world.insert_resource(SceneFile(Some(path)));

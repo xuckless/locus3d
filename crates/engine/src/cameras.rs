@@ -1,6 +1,7 @@
 //! Which camera is seen where. The scene's cameras are the game's; the `Eye` is the engine's own, for looking around while
 //! editing. One of them at a time draws the view.
 
+use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{RenderTarget, ShadowLodOrigin};
 use bevy::gizmos::transform_gizmo::TransformGizmoCamera;
 use bevy::prelude::*;
@@ -15,6 +16,9 @@ use crate::shape::Lens;
 /// The editing person's camera. It is in no scene and no command sees it.
 #[derive(Component)]
 pub struct Eye;
+
+/// What only the Eye sees, over everything: help for the person's hand, which is in no picture.
+pub const HELP: RenderLayers = RenderLayers::layer(14);
 
 /// A camera that takes a picture for a command, into an image of its own.
 #[derive(Component)]
@@ -33,6 +37,7 @@ pub fn plugin(app: &mut App) {
             let lens = Lens::default();
             commands.spawn((
                 Eye,
+                RenderLayers::default().union(&HELP),
                 Camera3d::default(),
                 Projection::from(&lens),
                 START,

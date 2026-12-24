@@ -32,7 +32,7 @@ const KINDS: [Row; 8] = [
         Kind::Image,
         "image",
         Tone::Picture,
-        &["png", "jpg", "jpeg", "webp"],
+        &["png", "jpg", "jpeg", "webp", "hdr", "exr"],
     ),
     (
         Kind::Sound,

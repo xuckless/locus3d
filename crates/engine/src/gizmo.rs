@@ -122,7 +122,7 @@ fn outermost(world: &World) -> Vec<Id> {
 /// Puts the grip on what is selected, or away.
 fn place(world: &mut World, grip: Entity) {
     let mode = match world.resource::<Using>().0 {
-        Tool::Select => None,
+        Tool::Select | Tool::Sculpt => None,
         Tool::Move => Some(TransformGizmoMode::Translate),
         Tool::Rotate => Some(TransformGizmoMode::Rotate),
         Tool::Scale => Some(TransformGizmoMode::Scale),

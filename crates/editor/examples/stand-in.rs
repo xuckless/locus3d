@@ -19,7 +19,7 @@ use std::{
 
 use locus_protocol::{
     Command, CommandError, Components, Entity, Event, FromEngine, Id, Level, Log, Mode, Reply,
-    Request, Status, Tool, Type, engine_socket, read_message, write_message,
+    Request, Status, Stroke, Tool, Type, engine_socket, read_message, write_message,
 };
 use locus_view::{Button, Input, Layout, RING, Socket, ToEditor, ToEngine};
 use serde_json::{Value, json};
@@ -136,6 +136,7 @@ impl World {
                 can_redo: false,
                 selected: Vec::new(),
                 tool: Tool::Select,
+                brush: Default::default(),
             },
             types: types(),
         };
@@ -379,6 +380,18 @@ impl World {
             Command::Select { ids } => self.status.selected = ids,
             Command::Focus { ids } => self.focus = ids,
             Command::UseTool { tool } => self.status.tool = tool,
+            Command::UseBrush {
+                brush,
+                radius,
+                strength,
+            } => {
+                self.status.tool = Tool::Sculpt;
+                self.status.brush = Stroke {
+                    brush,
+                    radius,
+                    strength,
+                };
+            }
             Command::Quit {} => process::exit(0),
             edit => {
                 let before = self.scene.clone();

@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
-use locus_protocol::{Command, CommandError, Id, Mode, Reply, Status, Tool, Type};
+use locus_protocol::{Command, CommandError, Id, Mode, Reply, Status, Stroke, Tool, Type};
 
 use crate::animation::pose::{self, Posed};
 use crate::author::Authored;
@@ -16,9 +16,10 @@ use crate::mode::{self, Game, Order};
 use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
+use crate::terrain::Along;
 use crate::{
-    TICK_HZ, action, environment, gizmo, graph, input, instance, model, pointer, preview, script,
-    signal, terrain,
+    TICK_HZ, action, brush, environment, gizmo, graph, input, instance, model, pointer, preview,
+    script, signal, terrain,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -173,6 +174,7 @@ fn waits(world: &mut World, command: &Command) -> bool {
         }
         Command::Scripts {} | Command::Connections {} => !script::checked(world),
         Command::Preview { file } => !preview::ready(world, file),
+        Command::Sculpt { id, .. } => terrain::waits(world, *id),
         _ => false,
     }
 }
@@ -289,6 +291,21 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         | Command::Revert { .. }
         | Command::Reparent { .. }
         | Command::Batch { .. } => edit::perform(world, &command, gesture),
+        Command::Sculpt {
+            id,
+            brush,
+            along,
+            radius,
+            strength,
+        } => terrain::sculpt(
+            world,
+            id,
+            brush,
+            Along::Line(&along),
+            radius,
+            strength,
+            gesture,
+        ),
         Command::Undo {} => edit::undo(world),
         Command::Redo {} => edit::redo(world),
         Command::Play {} => go(world, Order::Play),
@@ -318,6 +335,18 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             world.insert_resource(Using(tool));
             Ok(Reply::Done)
         }
+        Command::UseBrush {
+            brush,
+            radius,
+            strength,
+        } => done(brush::take(
+            world,
+            Stroke {
+                brush,
+                radius,
+                strength,
+            },
+        )),
         Command::Focus { .. }
         | Command::Pick { .. }
         | Command::Look { .. }
@@ -370,7 +399,7 @@ fn step_limit(ticks: u32) -> Result<(), CommandError> {
     }
 }
 
-/// What dragging the gizmo does.
+/// What dragging in the view does.
 #[derive(Resource)]
 pub struct Using(pub Tool);
 
@@ -394,6 +423,7 @@ pub fn status(world: &World) -> Status {
         can_redo: editing && history.can_redo(),
         selected: world.resource::<Selection>().0.clone(),
         tool: world.resource::<Using>().0,
+        brush: world.resource::<brush::Held>().0,
     }
 }
 

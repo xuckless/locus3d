@@ -8,6 +8,7 @@ use crate::ids::owner;
 use crate::instance::Inner;
 use crate::model::{self, Model, Part};
 use crate::terrain;
+use crate::terrain::scatter::{self, Scatter};
 
 /// The form of an entity, seen and, with a `Solid`, felt. Sizes are in metres.
 #[derive(Component, Reflect, Clone, Debug)]
@@ -326,6 +327,12 @@ pub fn form(world: &World, entity: Entity) -> Option<Collider> {
 pub fn harden(mut entity: EntityWorldMut) {
     let id = entity.id();
     let world = entity.world();
+    if let Some(of) = scatter::above(world, id) {
+        // Its copies are what is solid.
+        entity.remove::<Collider>();
+        entity.world_scope(|world| scatter::renew(world, of));
+        return;
+    }
     if felt(world, id).is_none() {
         return;
     }
@@ -368,6 +375,10 @@ fn harden_meshes(entity: EntityWorldMut) {
 }
 
 pub fn harden_below(world: &mut World, entity: Entity) {
+    if world.get::<Scatter>(entity).is_some() {
+        scatter::renew(world, entity);
+        return;
+    }
     let mut below = vec![entity];
     while let Some(entity) = below.pop() {
         below.extend(world.get::<Children>(entity).into_iter().flatten());

@@ -5,7 +5,7 @@ use locus_protocol::Mode;
 use locus_view::{Button as Side, Input};
 use parallax::{
     gpui::{
-        Bounds, DispatchPhase, FontWeight, KeyUpEvent, Keystroke, LiveImage, Modifiers,
+        Bounds, DispatchPhase, Div, FontWeight, KeyUpEvent, Keystroke, LiveImage, Modifiers,
         ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
         MouseUpEvent, ObjectFit, Point, ScrollEvent, canvas, live_image, transparent_black,
     },
@@ -17,6 +17,7 @@ use parallax::{
 use crate::{
     actions::{Act, Do, steers_game},
     assets::Asset,
+    brushes::Brushes,
     keys::Keys,
     life::{Happening, Life, Stuck},
     look::{CARD, EDGE, FLOAT, ICON, MARK, Tone, WORDS, mark},
@@ -26,7 +27,7 @@ use crate::{
 
 /// The toolbar's buttons, a list for each group between two lines.
 const TOOLBAR: [&[Act]; 2] = [
-    &[Act::Select, Act::Move, Act::Rotate, Act::Scale],
+    &[Act::Select, Act::Move, Act::Rotate, Act::Scale, Act::Sculpt],
     &[Act::Play, Act::Pause, Act::Step, Act::Stop],
 ];
 
@@ -47,12 +48,17 @@ const CONTROLS: [(&str, &[(&str, &str)]); 2] = [
         &[
             ("Click", "Select"),
             ("Drag a handle", "Move, turn or scale, by the tool in use"),
-            ("Drag", "Orbit"),
+            (
+                "Drag, or Alt and drag",
+                "Orbit; with Alt also over ground that the brush would shape",
+            ),
             ("Shift and drag, or middle drag", "Pan"),
             ("Right drag", "Look around"),
             ("Right button and W A S D", "Fly; Q goes down, E up"),
             ("Wheel", "Zoom towards the pointer"),
             ("F", "Look at the selection"),
+            ("T, then drag", "Shape and paint the ground of a terrain"),
+            ("[ and ]", "Make the brush narrower and wider"),
         ],
     ),
     (
@@ -88,6 +94,7 @@ pub struct Viewport {
     keys: Keys,
     /// Where the engine last heard the pointer, in the window.
     pointer: Point<Pixels>,
+    brushes: Entity<Brushes>,
     focus: FocusHandle,
     /// Where the editor's actions are heard.
     home: FocusHandle,
@@ -135,6 +142,7 @@ impl Viewport {
                 .ok();
         });
         Self {
+            brushes: cx.new(|cx| Brushes::new(model.clone(), cx)),
             picture: model.read(cx).picture.clone(),
             model,
             bounds: Bounds::default(),
@@ -309,52 +317,22 @@ impl Viewport {
     fn toolbar(&self, window: &Window, cx: &App) -> impl IntoElement + use<> {
         let model = self.model.read(cx);
         let rate = (model.frames_per_second).map_or("–".into(), |rate| format!("{rate:.0} fps"));
-        let line = || div().w_px().h(ICON).mx_1().bg(Tone::Line.of(cx));
         let button = |act: Act| {
             let row = act.row();
             let home = self.home.clone();
             let on = act.is_on(&model.known);
-            let (tone, ground) = match on {
-                true => (Tone::Accent.of(cx), Tone::Accent.faint(cx)),
-                false => (Tone::Text.of(cx), transparent_black()),
-            };
-            let button = Button::new(row.title)
-                .icon(icon(row.icon).size(ICON).color(tone))
-                .accessibility_label(row.title)
-                .part_state(ButtonPart::Surface, State::Selected, move |style| {
-                    style.bg(ground)
-                })
-                // The theme's grey would stand out; an impossible one should fall back.
-                .part_state(ButtonPart::Surface, State::Disabled, |style| {
-                    style
-                        .bg(transparent_black())
-                        .border_color(transparent_black())
-                })
-                .part_state(ButtonPart::Icon, State::Disabled, |style| {
-                    style.opacity(0.35)
-                })
-                .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Small)
-                .selected(on)
+            let button = switch(row.title, Some(row.icon), on, cx)
                 .disabled(!row.possible(&model.known) && !on)
                 .on_click(move |_, window, cx| home.dispatch_action(&Do(act), window, cx));
             let tip = match row.key {
                 Some(key) => format!("{} ({})", row.title, key.to_uppercase()),
                 None => row.title.into(),
             };
+            let tip = match row.act {
+                Act::Sculpt => format!("{tip}. Alt and drag orbits"),
+                _ => tip,
+            };
             Tooltip::new(SharedString::from(format!("{}-tip", row.title)), tip).trigger(button)
-        };
-        let slip = || {
-            div()
-                .flex()
-                .items_center()
-                .p_1()
-                .rounded(FLOAT)
-                .bg(Tone::Float.of(cx))
-                .shadow_sm()
-                .text_xs()
-                // A press on it is not one on the scene.
-                .occlude()
         };
         let running = model.known.runs();
         let whose_keys =
@@ -362,11 +340,11 @@ impl Viewport {
                 true => "The game has the keys. Shift+Esc gives them back",
                 false => "Click in the view to give the game the keys",
             });
-        let tools = slip()
+        let tools = slip(cx)
             .gap_0p5()
             .children(TOOLBAR.iter().flat_map(|group| {
                 (group.iter().map(|act| button(*act).into_any_element()))
-                    .chain([line().into_any_element()])
+                    .chain([line(cx).into_any_element()])
             }))
             .child(
                 div()
@@ -386,17 +364,21 @@ impl Viewport {
             .items_center()
             .gap_2()
             .child(tools)
-            .when(running, |this| {
-                this.child(slip().px_2p5().child("Changes made now are lost at Stop"))
+            .when(Act::Sculpt.is_on(&model.known) && !running, |this| {
+                // A row of its own, as only some of the brushes would fit beside the tools.
+                this.child(div().w_full().flex().child(self.brushes.clone()))
             })
-            .children(whose_keys.map(|words| slip().px_2p5().child(words)))
+            .when(running, |this| {
+                this.child(slip(cx).px_2p5().child("Changes made now are lost at Stop"))
+            })
+            .children(whose_keys.map(|words| slip(cx).px_2p5().child(words)))
             .when(model.working, |this| {
-                this.child(slip().px_2p5().child("Working…"))
+                this.child(slip(cx).px_2p5().child("Working…"))
             })
             .when(model.life == Life::WaitedFor, |this| {
                 let restart = self.asks(Happening::Restart, "Restart", ButtonVariant::Ghost);
                 this.child(
-                    slip()
+                    slip(cx)
                         .gap_2()
                         .pl_2p5()
                         .child("Still not responding")
@@ -508,6 +490,12 @@ impl Render for Viewport {
                     view.moved(event.position, window, cx);
                 }
             }))
+            // Else what follows the pointer, as the ring of a brush, would stay behind. A game would see a jump.
+            .on_hover(cx.listener(|view, over: &bool, _, cx| {
+                if !over && view.held.is_empty() && view.listener(cx) == Listener::Editor {
+                    view.send(Input::PointerMove { x: -1., y: -1. }, cx);
+                }
+            }))
             .on_scroll(cx.listener(|view, event: &ScrollEvent, window, cx| {
                 let line = window.line_height();
                 let lines = event.delta.pixel_delta(line).y / line;
@@ -533,6 +521,53 @@ impl Render for Viewport {
             .child(self.toolbar(window, cx))
             .children(self.unwell(cx))
     }
+}
+
+/// What floats over the view.
+pub fn slip(cx: &App) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .p_1()
+        .rounded(FLOAT)
+        .bg(Tone::Float.of(cx))
+        .shadow_sm()
+        .text_xs()
+        // A press on it is not one on the scene.
+        .occlude()
+}
+
+/// Between two groups of buttons.
+pub fn line(cx: &App) -> Div {
+    div().w_px().h(ICON).mx_1().bg(Tone::Line.of(cx))
+}
+
+/// A button on such a slip for one of several things, of which one is on.
+pub fn switch(title: &str, image: Option<&'static str>, on: bool, cx: &App) -> Button {
+    let (tone, ground) = match on {
+        true => (Tone::Accent.of(cx), Tone::Accent.faint(cx)),
+        false => (Tone::Text.of(cx), transparent_black()),
+    };
+    Button::new(SharedString::from(title.to_string()))
+        .when_some(image, |button, image| {
+            button.icon(icon(image).size(ICON).color(tone))
+        })
+        .accessibility_label(title.to_string())
+        .part_state(ButtonPart::Surface, State::Selected, move |style| {
+            style.bg(ground)
+        })
+        // The theme's grey would stand out; an impossible one should fall back.
+        .part_state(ButtonPart::Surface, State::Disabled, |style| {
+            style
+                .bg(transparent_black())
+                .border_color(transparent_black())
+        })
+        .part_state(ButtonPart::Icon, State::Disabled, |style| {
+            style.opacity(0.35)
+        })
+        .variant(ButtonVariant::Ghost)
+        .size(ControlSize::Small)
+        .selected(on)
 }
 
 /// The table of `CONTROLS`, for a dialog.

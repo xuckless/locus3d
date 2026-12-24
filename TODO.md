@@ -57,7 +57,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Kinematic controller (`Character`, steered by `Steer`, its state in `Stance`): slopes, steps, platforms, pushing, crouching; `Trigger` volumes
 - [x] Playing an action by its name, the same pose at the same tick in every run
 - [x] Third-person camera (`Follow`, `Orbit`): turned by mouse and stick, stays out of walls
-- [ ] The pointer caught in the engine's own window while a camera turns by it
+- [x] The pointer caught in the engine's own window while a camera turns by it. Not in the editor's view: Parallax can't yet
 - [x] Animation graph and blending, root motion, foot IK by raycast; tried on Blender Studio's Rain, on stairs and slopes
 - [x] Active ragdoll (`Ragdoll`): follows the animation by its muscles, staggers, falls, lies still, gets up; bodies by themselves for Rigify and CloudRig, tried on Rain, down stairs
 - [x] Joint limits of our own, as Avian's spherical ones measure wrong
@@ -73,7 +73,10 @@ Begun: terrain and sky (branch `world`).
 - [x] Skies: a picture (HDR, EXR) or an atmosphere with the time of day by the sun; bloom; haze by distance
 - [ ] Soft sun shadows, as wide as the sun is: Bevy has them only behind an experimental feature; skin that light goes into
 - [x] Terrain: a heightmap with up to four surfaces mixed by a weightmap, finer near each camera, and Avian's heightfield as its `Solid`
-- [ ] Terrain, further: sculpting and painting as commands, a stroke being one edit; `Model`s scattered by density, slope, height and seed, also from Geometry Nodes; brushes/CSG ported from Jackdaw
+- [x] Sculpting and painting a terrain as commands, a stroke being one edit; its files show their changes by themselves
+- [x] Brushes in the editor's view for sculpting and painting, with a ring on the ground
+- [x] `Scatter`: copies of a `Model` by density, slope, height and seed, which follow the ground
+- [ ] Terrain, further: scatter only where a surface is painted, and from Geometry Nodes; brushes/CSG ported from Jackdaw
 - [ ] Streaming: spatial grid, async I/O, HLOD, virtual textures
 - [ ] Desktop: meshlets, Solari ray tracing. Android: plain raster. One material source for both
 
