@@ -2,7 +2,8 @@
 name = "locus-project"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+# The files of new projects are MIT-0.
+license = "Apache-2.0 AND MIT-0"
 repository.workspace = true
 
 # No Bevy here: the command line and the editor use it.

@@ -11,4 +11,18 @@ cargo run -p locus-editor          # the editor; it needs the engine built
 cargo run -p locus-mcp --bin locus -- new mygame
 ```
 
-MIT, see [LICENSE](LICENSE). Until 2026-12 this repository was a Three.js replacement; that code is at the tag `threejs-odin-final`.
+## Licences
+
+Unless something says otherwise, everything here is under the [Apache License 2.0](LICENSE). A `LICENSE` file in a directory is that exception: it holds for the directory and all below it, and the nearest one counts.
+
+| What | Licence |
+| --- | --- |
+| The engine, the editor, the tools and all the rest | [Apache-2.0](LICENSE), with [NOTICE](NOTICE) |
+| [`examples/`](examples), demos, and code snippets in any documentation | [MIT-0](examples/LICENSE): use them as you like, without naming us |
+| [`crates/project/template/`](crates/project/template), and every file `locus new` or the engine writes into your project, such as the starter scenes and scripts, `locus.d.ts` and the script SDK | [MIT-0](crates/project/template/LICENSE) |
+| [`blender/`](blender), the Blender add-on | [MIT](blender/LICENSE) |
+| Code from other projects | its own, in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
+
+A game you make is yours, under whatever licence you choose. Art, sound and fonts say their licence where they are. The name locus3d and its logos are not licensed for use as your own.
+
+Until 2026-12 this repository was a Three.js replacement; that code is at the tag `threejs-odin-final`, under the MIT licence it had.
