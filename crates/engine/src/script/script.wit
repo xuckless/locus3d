@@ -95,6 +95,16 @@ interface effects {
     burst: func(file: string, at: vec3, direction: vec3) -> result<_, string>;
 }
 
+interface sounds {
+    type vec3 = tuple<f32, f32, f32>;
+
+    /// Plays a sound file once, by its path in `assets/`: at a place, or without one everywhere alike. `sound` is the JSON
+    /// of fields of a Sound.
+    play: func(file: string, at: option<vec3>, sound: string) -> result<_, string>;
+    /// How loud a bus is from now on, from 0 to 1: "All", "Music", "Effects" or "Voices".
+    set-volume: func(bus: string, volume: f32) -> result<_, string>;
+}
+
 interface signals {
     use entities.{entity};
 
@@ -118,6 +128,7 @@ world script {
     import physics;
     import animation;
     import effects;
+    import sounds;
     import signals;
     import logging;
 

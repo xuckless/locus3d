@@ -14,7 +14,9 @@ use crate::character::Stance;
 use crate::ids::{Ids, owner};
 use crate::origin::{self, Origin};
 use crate::script::Project;
-use crate::{action, animation, behaviour, cameras, edit, effect, graph, input, shape, signal};
+use crate::{
+    action, animation, behaviour, cameras, edit, effect, graph, input, shape, signal, sound,
+};
 
 wasmtime::component::bindgen!({
     path: "src/script/script.wit",
@@ -405,6 +407,21 @@ impl wit::effects::Host for Host {
         let world = self.world()?;
         let at = at - world.resource::<Origin>().0;
         effect::burst(world, &file, at, direction).map_err(told)
+    }
+}
+
+impl wit::sounds::Host for Host {
+    fn play(&mut self, file: String, at: Option<wit::sounds::Vec3>, sound: String) -> Outcome<()> {
+        let at = at.map(vec3).transpose()?;
+        let given: Value = serde_json::from_str(&sound).map_err(|error| error.to_string())?;
+        let world = self.world()?;
+        let origin = world.resource::<Origin>().0;
+        sound::play(world, file, at.map(|at| at - origin), &given).map_err(told)
+    }
+
+    fn set_volume(&mut self, bus: String, volume: f32) -> Outcome<()> {
+        let bus = serde_json::from_value(Value::String(bus)).map_err(|error| error.to_string())?;
+        sound::set_volume(self.world()?, bus, volume).map_err(told)
     }
 }
 

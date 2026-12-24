@@ -7,6 +7,7 @@ repository.workspace = true
 
 [dependencies]
 ash.workspace = true
+audioadapter-buffers.workspace = true
 avian3d.workspace = true
 bevy = { workspace = true, features = ["jpeg", "raw_vulkan_init"] }
 bevy_enhanced_input.workspace = true
@@ -14,9 +15,14 @@ bevy_hanabi.workspace = true
 bevy_transform_interpolation.workspace = true
 blake3.workspace = true
 bytemuck.workspace = true
+claxon.workspace = true
+firewheel.workspace = true
+firewheel-ircam-hrtf.workspace = true
 half.workspace = true
+hound.workspace = true
 image = { workspace = true, features = ["exr", "hdr", "jpeg"] }
 jackdaw_bsn.workspace = true
+lewton.workspace = true
 locus-cook.workspace = true
 locus-protocol.workspace = true
 locus-view.workspace = true
@@ -31,6 +37,9 @@ v8.workspace = true
 wasmtime.workspace = true
 wit-component.workspace = true
 wgpu.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+pulseaudio.workspace = true
 
 [dev-dependencies]
 schemars.workspace = true

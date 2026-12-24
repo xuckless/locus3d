@@ -37,6 +37,15 @@ bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
 avian3d = { version = "0.8.0", default-features = false, features = ["3d", "parry-f32", "xpbd_joints", "parallel"] }
 # Avian's interpolation, for its easing states.
 bevy_transform_interpolation = "0.6"
+# Sounds. Not by bevy_seedling: what plays is the game's state and goes by its ticks, and only the mixing is left to
+# Firewheel, by the same authors. Its readers of files are MPL, so these are others. All MIT, Apache-2.0 or BSD-3-Clause.
+audioadapter-buffers = "5.2"
+claxon = "0.4"
+firewheel = { version = "0.15", default-features = false, features = ["std", "sampler_node"] }
+firewheel-ircam-hrtf = "0.6"
+hound = "3.5"
+lewton = "0.10"
+pulseaudio = "0.3"
 # Particles on the GPU; MIT or Apache-2.0.
 bevy_hanabi = { version = "0.20", default-features = false, features = ["3d"] }
 # The parser and writer of Bevy's scene notation; Bevy 0.20 itself reads BSN only in the `bsn!` macro.

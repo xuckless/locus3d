@@ -126,6 +126,29 @@ pub enum Command {
         #[serde(default = "up")]
         direction: [f32; 3],
     },
+    /// List the project's sound files, with who uses each and what is wrong with it; what plays now, how loud each is at the
+    /// ear of the scene's camera and whether a wall is between; and the volumes that were set. This is how to hear without
+    /// ears: an engine without a window never plays aloud.
+    Sounds {},
+    /// Play a sound file once, as for a hit: at a place, or without one everywhere alike. Only while the game runs or is
+    /// paused. What stays is a `Sound` of an entity.
+    PlaySound {
+        /// Its path in `assets/`, such as "sounds/hit.wav": WAV, OGG (Vorbis) or FLAC.
+        file: String,
+        #[serde(default)]
+        at: Option<[f32; 3]>,
+        /// Fields of a `Sound`, such as {"volume": 0.5, "chance": 0.1}. What is left out has its default.
+        #[serde(default)]
+        with: Value,
+    },
+    /// Make a bus louder or quieter, as a player does in a menu, from 0 for silence to 1. It stays until the game ends.
+    SetVolume { bus: Bus, volume: f32 },
+    /// Write what is to be heard from now on into a WAV file, tick by tick, in place of the one written before. Without a
+    /// path that ends, and the file is whole. Only for an engine without a window.
+    RecordSound {
+        #[serde(default)]
+        path: Option<PathBuf>,
+    },
     /// Find entities that have every component in `with` and none in `without`. Values of the types in `fetch` come back.
     /// With empty lists: every entity in the scene.
     Query {
@@ -722,6 +745,55 @@ pub struct Material {
     pub error: Option<ScriptError>,
 }
 
+/// What has a volume of its own. All holds the others.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+pub enum Bus {
+    All,
+    Music,
+    Effects,
+    Voices,
+}
+
+/// The answer to `sounds`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Sounds {
+    pub files: Vec<SoundFile>,
+    pub playing: Vec<PlayingSound>,
+    /// Those that were set in this game. The others are 1.
+    pub volumes: BTreeMap<Bus, f32>,
+}
+
+/// A sound file of the project.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SoundFile {
+    /// By its path in `assets/`, as a `Sound` names it.
+    pub file: String,
+    pub seconds: Option<f32>,
+    /// Those whose Sound component names it.
+    pub entities: Vec<Id>,
+    /// Why it can't be played.
+    pub error: Option<String>,
+}
+
+/// A sound that plays.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PlayingSound {
+    /// That of the entity with the `Sound`. None: one of `play_sound`.
+    pub id: Option<Id>,
+    pub file: String,
+    /// None: everywhere alike.
+    pub at: Option<[f32; 3]>,
+    /// How far into the file it is.
+    pub seconds: f32,
+    pub looped: bool,
+    pub pitch: f32,
+    /// At the ear, from 0 to 1, by its volume, its distance and the walls. The buses' volumes come on top.
+    pub loudness: f32,
+    pub behind_wall: bool,
+}
+
 /// The answer to `effects`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Effects {
@@ -802,6 +874,7 @@ pub enum Reply {
     Materials(Materials),
     Effects(Effects),
     Cells(Vec<Cell>),
+    Sounds(Sounds),
     Entities(Vec<Entity>),
     Entity(Entity),
     Spawned(Id),

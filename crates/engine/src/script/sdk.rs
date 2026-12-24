@@ -12,7 +12,7 @@ pub mod bindings {
     });
 }
 
-use bindings::locus::script::{animation, effects, entities, input, physics, signals};
+use bindings::locus::script::{animation, effects, entities, input, physics, signals, sounds};
 use serde::{Serialize, de::DeserializeOwned};
 
 pub use bindings::locus::script::logging::{Level, log};
@@ -86,6 +86,13 @@ pub fn animate(entity: Id, parameters: &[(&str, f32)]) -> Result<()> {
 }
 /// Plays an effect file once, such as "effects/sparks.effect.json", at a place and with its Y along a direction.
 pub use effects::burst;
+/// Plays a sound file once, such as "sounds/hit.wav": at a place, or without one everywhere alike. `with` has fields of a
+/// Sound, such as `json!({"volume": 0.5})`.
+pub fn play_sound(file: &str, at: Option<Vec3>, with: impl Serialize) -> Result<()> {
+    sounds::play(file, at, &text(with)?)
+}
+/// How loud a bus is, from 0 to 1, until the game ends: "All", "Music", "Effects" or "Voices".
+pub use sounds::set_volume;
 /// Calls the functions that the entity's Connections name for this signal, at the end of this tick.
 pub fn emit(entity: Id, signal: &str, data: impl Serialize) -> Result<()> {
     signals::emit(entity, signal, &text(data)?)

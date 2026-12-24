@@ -30,6 +30,7 @@ pub use host::wit::input::Moment;
 use crate::ids::{Ids, SceneId};
 use crate::mode::Game;
 use crate::signal::{self, Call, Connections, Signals};
+use crate::strike::Strikes;
 use crate::{cells, execute, model, nav, server, terrain};
 use build::{Artifact, LANGUAGES, unplaced};
 use wasm::Wasm;
@@ -486,6 +487,7 @@ pub fn begin(world: &mut World) {
 /// For a game that has just ended.
 pub fn end(world: &mut World) {
     world.insert_resource(Signals::default());
+    world.insert_resource(Strikes::default());
     for file in world.non_send_mut::<Scripts>().files.values_mut() {
         file.run = Run::Never;
     }

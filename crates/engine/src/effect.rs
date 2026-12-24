@@ -41,7 +41,7 @@ use crate::model::ASSETS;
 use crate::origin::Origin;
 use crate::schema::schema;
 use crate::script::{Project, inside};
-use crate::{Screen, TICK_HZ, picture, server};
+use crate::{Screen, TICK_HZ, cameras, picture, server, signal};
 use ground::{Square, Squares};
 use look::Ask;
 
@@ -59,6 +59,9 @@ pub struct Effect {
     pub file: String,
     /// Off, nothing new comes, and what is there lives to its end. On again it starts anew, with its `burst`.
     pub on: bool,
+    /// Plays once each time that the entity emits this signal, such as "touched". "struck" plays it where the body or the
+    /// bone struck, away from what it struck. Empty: all the time.
+    pub when: String,
     /// Another one gives other chances.
     pub seed: u32,
 }
@@ -68,6 +71,7 @@ impl Default for Effect {
         Self {
             file: String::new(),
             on: true,
+            when: String::new(),
             seed: 0,
         }
     }
@@ -570,11 +574,38 @@ pub fn is_drawn(world: &mut World) -> bool {
     world.contains_resource::<Gpu>() && (is_burst || users(world) > 0)
 }
 
+impl Effect {
+    /// Whether it plays all the time, by its entity and not by a signal.
+    fn stays(&self) -> bool {
+        !self.file.is_empty() && self.when.is_empty()
+    }
+}
+
+/// Whether the effect of an entity waits for this signal.
+pub fn waits(world: &World, entity: Entity, signal: &str) -> bool {
+    let effect = world.get::<Effect>(entity);
+    effect.is_some_and(|effect| effect.on && !effect.file.is_empty() && effect.when == signal)
+}
+
+/// Plays it where the entity is, or where its data say that it happened.
+pub fn hears(world: &mut World, entity: Entity, signal: &str, data: &serde_json::Value) {
+    if !waits(world, entity, signal) {
+        return;
+    }
+    let own = cameras::place(world, entity);
+    let normal = data.get("normal").cloned();
+    let normal: Option<[f32; 3]> = normal.and_then(|normal| serde_json::from_value(normal).ok());
+    let at = signal::place(world, data).unwrap_or(own.translation());
+    let up = normal.map_or(*own.up(), Vec3::from);
+    let file = world.get::<Effect>(entity).expect("it waits").file.clone();
+    if let Err(error) = burst(world, &file, at, up) {
+        signal::tell(world, error.to_string());
+    }
+}
+
 fn users(world: &mut World) -> usize {
     let mut found = world.query::<&Effect>();
-    (found.iter(world))
-        .filter(|effect| !effect.file.is_empty())
-        .count()
+    (found.iter(world)).filter(|effect| effect.stays()).count()
 }
 
 /// After so many frames something is wrong with a shader, and nobody waits for it any longer.
@@ -768,7 +799,7 @@ fn play(world: &mut World) {
 fn follow_entities(world: &mut World, playing: &mut Vec<Playing>, dt: f32) {
     let mut found = world.query::<(Entity, &Effect, &GlobalTransform, &InheritedVisibility)>();
     let wanted: BTreeMap<Entity, (Effect, Place, bool)> = (found.iter(world))
-        .filter(|(_, effect, ..)| !effect.file.is_empty())
+        .filter(|(_, effect, ..)| effect.stays())
         .map(|(entity, effect, place, seen)| {
             let (_, turn, at) = place.to_scale_rotation_translation();
             (entity, (effect.clone(), Place { at, turn }, seen.get()))

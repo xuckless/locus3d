@@ -16,7 +16,8 @@
 //! | Hold | from the first tick of the game | from the next tick | from the next tick |
 //! | Scripts | builds and starts them, to check | what runs, and what went wrong | the same |
 //! | Connections | checks them | the same | the same |
-//! | Burst | refused | plays the effect | the same |
+//! | Burst, PlaySound | refused | plays it | the same |
+//! | SetVolume | refused | until the game ends | the same |
 //! | Emit | refused | called at the end of the next tick | the same |
 //! | UseContext | refused | until the game ends | the same |
 //! | the rest | yes | yes | yes |
@@ -38,7 +39,7 @@ use locus_protocol::{Command, CommandError, Mode};
 
 use crate::cells::{self, Store};
 use crate::edit::{self, Records};
-use crate::{TICK_HZ, action, behaviour, effect, input, nav, script};
+use crate::{TICK_HZ, action, behaviour, effect, input, nav, script, sound};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
@@ -213,6 +214,7 @@ pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
         (_, Mode::Edit) => {
             script::end(world);
             effect::end(world);
+            sound::end(world);
         }
         _ => {}
     }

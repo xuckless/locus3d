@@ -192,11 +192,11 @@ fn pieces(world: &World, entity: Entity) -> Vec<Piece> {
 }
 
 /// SplitMix64 by Sebastiano Vigna, which is in the public domain.
-struct Chance(u64);
+pub struct Chance(pub u64);
 
 impl Chance {
     /// From 0 to below 1.
-    fn next(&mut self) -> f32 {
+    pub fn roll(&mut self) -> f32 {
         (self.bits() >> 40) as f32 / (1_u64 << 24) as f32
     }
 
@@ -233,13 +233,13 @@ impl Cells {
             chance.0 ^= Chance(x << 32 | z).bits();
         }
         // The first says little about what it began with.
-        chance.next();
-        let within = vec2(chance.next(), chance.next());
-        let (turn, size) = (chance.next(), chance.next());
+        chance.roll();
+        let within = vec2(chance.roll(), chance.roll());
+        let (turn, size) = (chance.roll(), chance.roll());
         let place = (at.as_vec2() + within) * self.side - self.size / 2.0;
         let (height, normal) = land.field.at(place)?;
         if let Some(surface) = scatter.surface
-            && chance.next() >= land.share(place, surface)
+            && chance.roll() >= land.share(place, surface)
         {
             return None;
         }
