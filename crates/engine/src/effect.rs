@@ -6,7 +6,7 @@
 //! same seed and the same ticks give the same particles.
 
 mod look;
-mod patch;
+mod ground;
 
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,7 +42,7 @@ use crate::schema::schema;
 use crate::script::{Project, inside};
 use crate::{Screen, TICK_HZ, picture, server};
 use look::Ask;
-use patch::{Square, Squares};
+use ground::{Square, Squares};
 
 /// What the files are called, so that they are told from other JSON.
 pub const ENDING: &str = ".effect.json";
@@ -503,26 +503,40 @@ pub struct Effects {
     bursts: u32,
 }
 
-/// What the camera draws that is there for the particles' sake: nothing.
+/// Hanabi moves particles only in frames in which some camera draws, and a headless engine has none but for pictures. So
+/// this one is there for their sake, while there are any: it costs a look at everything in the scene.
+#[derive(Component)]
+struct Driver;
+
+fn drive(effects: Res<Effects>, mut camera: Single<&mut Camera, With<Driver>>) {
+    let drives = !effects.playing.is_empty();
+    if camera.is_active != drives {
+        camera.is_active = drives;
+    }
+}
+
+/// What that camera draws: nothing.
 #[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
 struct Nothing;
 
 pub fn plugin(app: &mut App) {
     app.register_type::<EffectFile>().init_resource::<Effects>();
-    let play = play.after(TransformSystems::Propagate);
+    let play_there = play.after(TransformSystems::Propagate);
     if *app.world().resource::<Screen>() == Screen::NoGpu {
-        app.add_systems(PostUpdate, play);
+        app.add_systems(PostUpdate, play_there);
         return;
     }
     app.add_plugins(HanabiPlugin).add_systems(
         PostUpdate,
         // Hanabi counts how many come, and this says it better.
-        (play.after(EffectSystems::TickSpawners)).before(EffectSystems::CompileEffects),
+        (play_there.after(EffectSystems::TickSpawners))
+            .before(EffectSystems::CompileEffects),
     );
+    app.add_systems(PostUpdate, drive.after(play));
     let mut images = app.world_mut().resource_mut::<Assets<Image>>();
     let nowhere = RenderTarget::Image(images.add(picture::canvas(UVec2::ONE)).into());
     let gpu = Gpu {
-        ground: images.add(patch::picture()),
+        ground: images.add(ground::picture()),
         white: images.add(Image::new_fill(
             Extent3d::default(),
             TextureDimension::D2,
@@ -533,9 +547,8 @@ pub fn plugin(app: &mut App) {
         squares: Squares::default(),
     };
     app.insert_resource(gpu);
-    // Hanabi moves particles only in frames in which some camera draws, and a headless engine has none but for pictures.
     app.world_mut().spawn((
-        Shutter,
+        (Shutter, Driver),
         Camera::default(),
         CameraRenderGraph::new(Nothing),
         Projection::default(),
@@ -965,7 +978,7 @@ fn know_ground(world: &mut World, one: &Playing, made: &mut Made) {
     // With as many at a time as there are squares, the others fall through.
     if let Some(square) = square {
         let picture = world.resource::<Gpu>().ground.clone();
-        made.corner = patch::measure(world, &picture, &square, one.now.at, wide);
+        made.corner = ground::measure(world, &picture, &square, one.now.at, wide);
         made.ground = Some((square, one.now.at));
     }
 }
@@ -988,7 +1001,7 @@ fn ask(world: &mut World, one: &Playing, made: &Made) -> Ask {
         to_sun,
         patch_from: made.corner,
         patch_cell: match made.ground {
-            Some(_) => 2.0 * wide(&made.of) / patch::PATCH as f32,
+            Some(_) => 2.0 * wide(&made.of) / ground::PATCH as f32,
             None => 0.0,
         },
         patch_at: (made.ground.as_ref()).map_or(Vec2::ZERO, |(square, _)| square.at().as_vec2()),

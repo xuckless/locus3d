@@ -11,7 +11,7 @@ use bevy_hanabi::{
     SlotDimension, SpawnerSettings, Value,
 };
 
-use super::patch::PATCH;
+use super::ground::PATCH;
 use super::{EffectBlend, EffectFrom, EffectLook, EffectPart};
 
 /// Every particle has these. What the numbers without a name are is in `init.wgsl` and `update.wgsl`.
