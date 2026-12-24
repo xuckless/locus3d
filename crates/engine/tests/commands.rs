@@ -146,6 +146,10 @@ fn every_command_in_every_mode() {
             json!({"do": "use_context", "name": "all", "active": false}),
             [false, true, true],
         ),
+        (json!({"do": "interface"}), ALWAYS),
+        // It has no Button.
+        (json!({"do": "press", "id": 0}), [false, true, true]),
+        (json!({"do": "use_language"}), ALWAYS),
         (json!({"do": "rebind", "action": "jump"}), ALWAYS),
         (
             json!({"do": "emit", "id": 0, "signal": "rang"}),
@@ -207,7 +211,8 @@ fn every_command_in_every_mode() {
         (json!({"do": "quit"}), ALWAYS),
     ];
     // These are refused for reasons of their own where they are possible.
-    const REFUSED: [&str; 11] = [
+    const REFUSED: [&str; 12] = [
+        "press",
         "screenshot",
         "focus",
         "revert",
@@ -267,6 +272,7 @@ fn every_command_in_every_mode() {
                     matches!(
                         answer,
                         Err(CommandError::NoView(_)
+                            | CommandError::NoComponent(_)
                             | CommandError::BadValue(_)
                             | CommandError::File(_))
                     ),
@@ -856,7 +862,9 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Animation",
         "AnimationGraph",
         "AnimationState",
+        "Bar",
         "Behaviour",
+        "Button",
         "Camera3d",
         "Cell",
         "Cells",
@@ -872,9 +880,11 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Instance",
         "Jiggle",
         "Joint",
+        "Label",
         "Lens",
         "Mass",
         "Material",
+        "Menu",
         "Model",
         "Name",
         "NavArea",
@@ -883,7 +893,9 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Navmesh",
         "Noticed",
         "Orbit",
+        "Panel",
         "Persona",
+        "Pin",
         "PointLight",
         "Presence",
         "Ragdoll",
@@ -895,6 +907,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Shape",
         "Shots",
         "Showing",
+        "Slider",
         "Socket",
         "Solid",
         "Sound",

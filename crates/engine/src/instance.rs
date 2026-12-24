@@ -43,6 +43,8 @@ pub struct Instance(pub String);
 pub struct Inner {
     /// The entity with the `Instance` or the `Model`. With scenes in scenes in scenes, the outermost.
     pub instance: Id,
+    /// Its id in the file that has it itself. Those of one file come in the order in which they were made.
+    pub own: Id,
     pub parent: Id,
     pub components: Components,
     pub node: Option<Node>,
@@ -154,8 +156,8 @@ pub fn stamp(project: &Path, file: &str) -> Stamp {
 
 #[derive(Clone)]
 struct Template {
-    /// Every entity in full, with those of the files that stand in it.
-    records: BTreeMap<Id, (Record, Option<Node>)>,
+    /// Every entity in full, with its id in its own file, and with those of the files that stand in it.
+    records: BTreeMap<Id, (Record, Option<Node>, Id)>,
     /// Itself and all that stand in it, or that a model needs beside it.
     files: BTreeSet<String>,
     /// A model's animations.
@@ -230,7 +232,7 @@ impl Templates {
             rotation: Quat,
             scale: Vec3,
         }
-        let (record, _) = self.read.get(file)?.records.get(&key)?;
+        let (record, ..) = self.read.get(file)?.records.get(&key)?;
         let place = Place::deserialize(record.components.get("Transform")?).ok()?;
         Some(Transform {
             translation: place.translation,
@@ -246,7 +248,7 @@ impl Templates {
             .get(file)
             .into_iter()
             .flat_map(|of| of.records.values());
-        let has = records.filter(|(record, _)| record.components.contains_key(component));
+        let has = records.filter(|(record, ..)| record.components.contains_key(component));
         has.count()
     }
 
@@ -256,7 +258,7 @@ impl Templates {
             .get(file)
             .into_iter()
             .flat_map(|of| of.records.values());
-        let names = records.filter_map(|(record, _)| record.components.get("Name")?.as_str());
+        let names = records.filter_map(|(record, ..)| record.components.get("Name")?.as_str());
         let mut names: Vec<&str> = names.collect();
         names.sort_unstable();
         names
@@ -347,14 +349,17 @@ impl Templates {
                 }
             }
             let part = |(id, Placed { record, inner })| {
-                let node = match inner {
-                    Some(inner) => inner.node,
-                    None => look.is_some().then_some(Node {
-                        model: None,
-                        key: id,
-                    }),
+                let (node, own) = match inner {
+                    Some(inner) => (inner.node, inner.own),
+                    None => {
+                        let node = Node {
+                            model: None,
+                            key: id,
+                        };
+                        (look.is_some().then_some(node), id)
+                    }
                 };
-                (id, (record, node))
+                (id, (record, node, own))
             };
             let placed = self.place(&records, |_| None, |_, _| false).into_iter();
             let template = Template {
@@ -397,7 +402,9 @@ impl Templates {
                 continue;
             };
             let file = file_of(&record.components).filter(|file| !stays(*id, file));
-            for (inner, (record, node)) in file.iter().flat_map(|file| &self.read[file].records) {
+            for (inner, (record, node, own)) in
+                file.iter().flat_map(|file| &self.read[file].records)
+            {
                 let parent = record.parent.map_or(*id, |parent| inner_id(*id, parent));
                 let mut components = record.components.clone();
                 signal::move_targets(&mut components, *id);
@@ -405,6 +412,7 @@ impl Templates {
                     inner_id(*id, *inner),
                     Inner {
                         instance: *id,
+                        own: *own,
                         parent,
                         components,
                         node: node.map(|node| Node {
@@ -668,7 +676,7 @@ impl Templates {
             let mut goals = in_file.clone();
             goals.extend(wanted.clone());
             for (key, goal) in goals {
-                let Some((record, _)) = template.records.get_mut(&key) else {
+                let Some((record, ..)) = template.records.get_mut(&key) else {
                     continue;
                 };
                 let now = (record.components.get_mut(PLACE)).expect("every node has one");
@@ -692,9 +700,9 @@ impl Templates {
             .map(|(_, template)| Arc::make_mut(template))
         {
             let models: BTreeMap<Id, String> = (template.records.iter())
-                .filter_map(|(id, (record, _))| Some((*id, file_of(&record.components)?)))
+                .filter_map(|(id, (record, ..))| Some((*id, file_of(&record.components)?)))
                 .collect();
-            for (record, node) in template.records.values_mut() {
+            for (record, node, _) in template.records.values_mut() {
                 if let Some(Node {
                     model: Some(of),
                     key,

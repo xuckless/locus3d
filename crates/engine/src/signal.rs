@@ -151,6 +151,23 @@ pub fn map_targets(components: &mut Components, mut to: impl FnMut(Id) -> Id) {
     for mark in marks.flatten() {
         change(mark);
     }
+    let mut shown = Vec::new();
+    for (name, component) in components.iter_mut() {
+        match name.as_str() {
+            "Bar" => shown.push(&mut component["value"]),
+            "Label" => {
+                let with = component["with"].as_object_mut();
+                shown.extend(with.into_iter().flatten().map(|(_, worth)| worth));
+            }
+            _ => {}
+        }
+    }
+    for of in (shown.into_iter()).filter_map(|worth| worth.pointer_mut("/Of/entity")) {
+        // 0 is one above it, whichever that is.
+        if *of != 0 {
+            change(of);
+        }
+    }
 }
 
 /// Puts the calls in line that a signal of an entity leads to. `data` is only asked for if there are any.

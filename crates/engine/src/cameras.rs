@@ -86,7 +86,7 @@ pub fn scene_camera(world: &mut World) -> Option<Entity> {
 }
 
 /// As it says itself and those above it: Bevy's own answer comes late in each frame, and a game that just began has none.
-fn is_visible(world: &World, entity: Entity) -> bool {
+pub fn is_visible(world: &World, entity: Entity) -> bool {
     let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
     let mut said = std::iter::successors(Some(entity), above)
         .filter_map(|entity| world.get::<Visibility>(entity))

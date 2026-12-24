@@ -22,6 +22,12 @@ const FIRST: &str = "\"$first\"";
 /// Has its place right below a terrain.
 pub const SCATTER: &str = "Scatter";
 
+const BOX: &str = r#"{"at": "Middle", "width": {"Pixels": 480}, "height": {"Pixels": 320}, "padding": [32, 32], "gap": 16,
+    "corners": 16, "color": {"Srgba": {"red": 0.05, "green": 0.06, "blue": 0.08, "alpha": 0.9}}}"#;
+const KEY: &str = r#"{"at": "Middle", "padding": [24, 14], "corners": 10, "align": "Middle",
+    "color": {"Srgba": {"red": 0.16, "green": 0.18, "blue": 0.22, "alpha": 1}}}"#;
+const WORD: &str = r#"{"text": "Button", "lines": "Middle"}"#;
+
 const fn one(icon: &'static str, pieces: &'static [Piece]) -> Preset {
     Preset {
         icon,
@@ -31,7 +37,7 @@ const fn one(icon: &'static str, pieces: &'static [Piece]) -> Preset {
 }
 
 /// A row with a type the engine lacks is not offered.
-pub static PRESETS: [Preset; 18] = [
+pub static PRESETS: [Preset; 23] = [
     one("circle-dashed", &[Piece("Empty", &[])]),
     one(
         "box",
@@ -110,6 +116,42 @@ pub static PRESETS: [Preset; 18] = [
                     r#"{"Of": {"Capsule": {"radius": 0.4, "length": 1}}}"#,
                 ),
                 ("Transform", r#"{"translation": [0, 0.91, 0]}"#),
+            ],
+        )],
+    ),
+    // The game's interface: seen in the view while it is chosen.
+    one("app-window", &[Piece("Panel", &[("Panel", BOX)])]),
+    one("type", &[Piece("Label", &[("Label", "{}")])]),
+    one(
+        "mouse-pointer-click",
+        &[Piece(
+            "Button",
+            &[("Button", "{}"), ("Label", WORD), ("Panel", KEY)],
+        )],
+    ),
+    one(
+        "battery-medium",
+        &[Piece(
+            "Bar",
+            &[
+                ("Bar", r#"{"value": {"Number": 70}}"#),
+                (
+                    "Panel",
+                    r#"{"offset": [40, 40], "width": {"Pixels": 400}, "height": {"Pixels": 28}, "corners": 14,
+                        "color": {"Srgba": {"red": 0.05, "green": 0.06, "blue": 0.08, "alpha": 0.8}}}"#,
+                ),
+            ],
+        )],
+    ),
+    // Hidden until a script or somebody shows it.
+    one(
+        "menu",
+        &[Piece(
+            "Menu",
+            &[
+                ("Menu", r#"{"stops": true}"#),
+                ("Panel", BOX),
+                ("Visibility", r#""Hidden""#),
             ],
         )],
     ),

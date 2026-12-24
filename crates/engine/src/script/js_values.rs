@@ -64,6 +64,10 @@ imports! {
     signals {
         emit(entity, signal, data)
     }
+    words {
+        translate(key, values)
+        use_language(name)
+    }
     saves {
         save_game(name, about)
         load_game(name)

@@ -80,7 +80,7 @@ A `Surface` gives a `Shape` a plain colour. A `Material` gives it pictures: `{"S
 
 On a `Model` a `Material` takes the place of what its file says; `"named": {"Bark": "materials/bark.material.json"}` does so for the material of that name alone (`{"do": "materials", "id": 7}` has the names), and one on a node of the model for that node. There a `tile` of 1 is as the model was made.
 
-An `Environment`, on one entity, is what is around the scene, and how the cameras take it in: `exposure` (11 for the default sun, 7 for a room; one more is half as bright), `tone`, `contrast`, `saturation`, `occlusion`, `edges` (with `"Temporal"` shadows are softer, and a light with `contact_shadows_enabled` has those too that are small, such as under a shoe), `bloom`, `shadows` (how far the sun's reach) and `sight`, how far one sees through the haze. Its `sky` also gives light: `{"Gradient": {"top": …, "horizon": …, "ground": …}}` as bright as `brightness`; `{"Picture": "sky.hdr"}`, a picture of all directions in `assets/`, HDR or EXR; or `"Atmosphere"`, where the height of the DirectionalLight makes noon, evening (set `exposure` to 9 or so) and night. A picture that is burnt out or too dark needs another `exposure`, not other lights. A scene without one has the default. A phone draws it more lightly: edges are always `"Multisampled"` or off, without bloom, occlusion and far shadows, and the default sky stands in for an `"Atmosphere"`.
+An `Environment`, on one entity, is what is around the scene, and how the cameras take it in: `exposure` (11 for the default sun, 7 for a room; one more is half as bright), `tone`, `contrast`, `saturation`, `occlusion`, `edges` (with `"Temporal"` shadows are softer, and a light with `contact_shadows_enabled` has those too that are small, such as under a shoe), `rays` (light that bounces, for a desktop GPU with ray tracing: a sunlit wall lights the room in its colour, it is dark where no light gets to, and smooth things mirror what is around them; without such a GPU the picture is the plain one), `bloom`, `shadows` (how far the sun's reach) and `sight`, how far one sees through the haze. Its `sky` also gives light: `{"Gradient": {"top": …, "horizon": …, "ground": …}}` as bright as `brightness`; `{"Picture": "sky.hdr"}`, a picture of all directions in `assets/`, HDR or EXR; or `"Atmosphere"`, where the height of the DirectionalLight makes noon, evening (set `exposure` to 9 or so) and night. A picture that is burnt out or too dark needs another `exposure`, not other lights. A scene without one has the default. A phone draws it more lightly: edges are always `"Multisampled"` or off, without bloom, occlusion and far shadows, and the default sky stands in for an `"Atmosphere"`.
 
 An `Effect` plays an effect file where the entity is: sparks, dust, smoke, fire. It goes along the entity's own Y, for as long as it is `on`. For what is over soon, as at a hit, a script calls `burst(file, at, direction)`, or you `{"do": "burst", "file": "effects/sparks.effect.json", "at": [0, 1, 0]}`. Write the file in `assets/`, its name ending in `.effect.json`; a change shows at once:
 
@@ -273,6 +273,35 @@ A `Persona` has a language model speak and choose for its entity: `{"Persona": {
 
 `input.json` has the player's actions by name, with their keys, mouse, gamepad and touch inputs. Scripts and playtests use the names. `locus do '{"do": "actions"}'` shows them and their values; run `locus types` after a change. For phones an action also has `"TouchStickX"` and `"TouchStickY"`, a stick wherever a finger goes down on the left half of the screen, `"TouchTurnX"` and `"TouchTurnY"`, a finger that moves on the right half, and `"TouchTap"`, a short touch there.
 
+## Interface
+
+What the player sees over the game is entities too, so scenes hold them, scripts change them and `undo` knows them. A `Panel` is a box. One below no other lies on the screen, whose shorter side is always 1080 of its pixels, by `at` ("TopLeft", "Middle", …) and `offset`; those below it lie in it by `arrange` ("Column", "Row", {"Grid": 3}, or "Over" each other), `gap` and `padding`, in the order of `order` and then as they were made. The others need no `Panel` of their own beside them unless you want to change it:
+
+- `Label`: words. `{coins}` in its `text` is what `with` says of `coins`: a `Number`, a `Text`, or a field of a component as it is now, `{"Of": {"entity": 1, "component": "Thoughts", "path": "values.health"}}`, so no script has to keep it up to date.
+- `Bar`: fills its box by a value, as for health.
+- `Button` emits "pressed", with `on` it is a switch; `Slider` emits "changed". `Connections` call a function of a script by them.
+- `Menu`: while it is seen, all input goes to it: arrows, Tab, the stick and the pad of a gamepad move the focus, Enter, Space and the lower button press, and Escape and the right button emit "cancelled". With `stops` the game stands still behind it. Show and hide it by its `Visibility`.
+- `Pin`: the box is over the entity it is below, as a name over a head.
+
+```sh
+locus start
+locus do '{"do": "new_scene"}'
+locus do '{"do": "spawn", "components": {"Name": "Health", "Bar": {"value": {"Number": 70}}, "Panel": {"offset": [40, 40], "width": {"Pixels": 400}, "height": {"Pixels": 24}}}}'
+locus do '{"do": "spawn", "components": {"Name": "Pause", "Menu": {"stops": true}, "Panel": {"at": "Middle", "gap": 16}}}'    # answers with its id, 6
+locus do '{"do": "spawn", "parent": 6, "components": {"Name": "Resume", "Button": {}, "Label": {"key": "resume", "text": "Resume"}}}'
+locus do '{"do": "pause"}'
+locus do '{"do": "interface"}'             # each box that is seen: its place, words and state; the menu, the focus, the language
+locus do '{"do": "press", "id": 7}'        # as the player would, and only if one could
+locus do '{"do": "stop"}'
+locus do '{"do": "quit"}'
+```
+
+While editing, a box is seen when it or a part of it is selected. A `screenshot` through the game's own camera has the interface in it, one `from` elsewhere has not.
+
+Words in several languages are files of [Fluent](https://projectfluent.org) messages, `locales/en.ftl`, `locales/de.ftl`: `coins = { $coins -> [one] One coin *[other] { $coins } coins }`. A `Label` with the `key` "coins" says that, with what its `with` has. What a language lacks is said in English, else by the `text`; `interface` lists it under `missing`. The player's language is that of the system, or what `use_language` chose: a setting of the player, kept beside the game and in no saved game.
+
+What a saved game has of the interface is what stands in components: which menu is open, switches, sliders. The focus and how far a box is scrolled are not kept. A replay has what was pressed, not where the pointer was, so it holds in a window of another size.
+
 ## Signals
 
 An entity's `Connections` say which function is called when it emits a signal, on the script of which entity. `scenes/coin.bsn` has one: `{"signal": "touched", "target": 0, "function": "take"}`. The engine emits `touched` and `parted` (data: the other body's id), `struck` when a body, or a bone of its `Ragdoll`, comes against something faster than 1 metre a second (data: `entity` it struck, `bone`, `place`, `normal`, `speed`, `impulse`; one for each bone in 10 ticks), and `removed` (data: the components it had); scripts and the `emit` command emit any other. Calls come at the end of the tick, in order. In a scene file, `target` is an id of that file. Check them, also before playing, with:
@@ -321,6 +350,7 @@ locus do '{"do": "quit"}'
 - Editing while the game plays or is paused: `stop` takes it all back. Stop first, then edit and save.
 - `insert` for one field: it replaces the component, and what you leave out becomes the default. Use `set`.
 - An action held twice: `pressed` is true in one tick only. Between two presses, `hold` without it and `step` at least one tick.
+- Allowing a project by yourself: where `status` says `"trusted": false`, it was not made on this machine and none of its scripts runs. They could run any program, so the person at the machine decides: in the editor, or by `locus trust` here. Ask them.
 - A second engine: `locus do` finds the engine if one runs; else name it with `--engine <socket>`. `quit` the ones you start.
 - An engine started in another directory: it finds no scripts, as their paths are from where it starts.
 - Trusting a script because it was saved: ask `scripts`.

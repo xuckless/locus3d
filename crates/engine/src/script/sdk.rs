@@ -13,7 +13,7 @@ pub mod bindings {
 }
 
 use bindings::locus::script::{
-    animation, effects, entities, input, minds, physics, saves, signals, sounds,
+    animation, effects, entities, input, minds, physics, saves, signals, sounds, words,
 };
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -99,6 +99,13 @@ pub use sounds::set_volume;
 pub fn emit(entity: Id, signal: &str, data: impl Serialize) -> Result<()> {
     signals::emit(entity, signal, &text(data)?)
 }
+/// A message of the files in `locales/` in the player's language, or in the fallback, or else its key. A `Label` does this
+/// itself by its `key`. `values` is what it needs, such as `json!({"coins": 3})`.
+pub fn translate(key: &str, values: impl Serialize) -> Result<String> {
+    words::translate(key, &text(values)?)
+}
+/// The player's language from now on and in every game after, by its file in `locales/`: "de". None: that of the system.
+pub use words::use_language;
 /// Keeps the game under a name, with all that is otherwise than in its scene, after this tick. What a script holds in statics
 /// is kept by two functions given to `script!`: `saving` gives anything that serde writes, and `loading` gets it back as its
 /// data when the game is loaded. `about` is for a menu.

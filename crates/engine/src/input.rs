@@ -22,7 +22,7 @@ use locus_protocol::{Amount, CommandError, PointerButton};
 use crate::author::close;
 use crate::replay::Tick;
 use crate::script::Moment;
-use crate::{action, execute, mode, replay};
+use crate::{action, execute, interface, mode, replay};
 
 /// The buttons of the mouse, as scripts call them.
 pub const BUTTONS: [(&str, MouseButton); 3] = [
@@ -89,6 +89,7 @@ pub fn plugin(app: &mut App) {
 fn follow(world: &mut World) {
     if !mode::ticking(world) {
         swap(world);
+        interface::unmask(world);
         world.run_schedule(ReadInput);
         swap(world);
     }
@@ -115,6 +116,7 @@ pub fn deliver(world: &mut World) {
     if pointer != Vec2::ZERO {
         move_pointer(world, pointer);
     }
+    interface::unmask(world);
     let before = Held {
         keys: world.resource::<ButtonInput<KeyCode>>().clone(),
         buttons: world.resource::<ButtonInput<MouseButton>>().clone(),

@@ -32,6 +32,8 @@ impl Desk {
             .current_dir(at)
             .env("PATH", format!("{}:{path}", programs.display()))
             .env("XDG_RUNTIME_DIR", self.0.path())
+            // With the list of the projects that are allowed.
+            .env("XDG_DATA_HOME", self.0.path())
             .env_remove("LOCUS_ENGINE");
         command
     }
@@ -105,7 +107,7 @@ fn all_that_the_guide_shows_works() {
         assert_eq!(
             kinds,
             [
-                "sh", "sh", "bsn", "json", "json", "json", "json", "json", extension, "sh",
+                "sh", "sh", "bsn", "json", "json", "json", "json", "json", extension, "sh", "sh",
                 "jsonl", "sh"
             ]
         );
@@ -213,6 +215,39 @@ fn a_project_is_made_whole_or_not_at_all() {
     refused(None, "game is not empty");
     assert_eq!(fs::read_to_string(&mine).unwrap(), "mine");
     assert_eq!(fs::read_dir(desk.game()).unwrap().count(), 1);
+}
+
+#[test]
+fn a_project_from_elsewhere_runs_nothing_until_it_is_allowed() {
+    let desk = Desk::new();
+    let (at, game) = (desk.0.path(), desk.game());
+    desk.succeeds("locus", &["new", "game"], at);
+    let theirs = at.join("theirs");
+    fs::rename(&game, &theirs).unwrap();
+    let start = |scene: &str| desk.succeeds("locus", &["start", scene], &theirs);
+    let tell = |command: &str| desk.succeeds("locus", &["do", command], &theirs);
+    let scripts = r#"{"do": "scripts"}"#;
+
+    assert!(start("scenes/main.bsn").contains("locus trust"));
+    // Everything else is as ever.
+    assert!(tell(r#"{"do": "query"}"#).contains("Player"));
+    assert!(tell(r#"{"do": "status"}"#).contains(r#""trusted":false"#));
+    let refused = tell(scripts);
+    assert!(refused.contains("not made on this machine"), "{refused}");
+    assert!(refused.contains(r#""state":"failed""#), "{refused}");
+    // The engine that is there goes on with it.
+    desk.succeeds("locus", &["trust"], &theirs);
+    tell(r#"{"do": "status"}"#);
+    let allowed = tell(scripts);
+    assert!(!allowed.contains("not made on this machine"), "{allowed}");
+    assert!(tell(r#"{"do": "status"}"#).contains(r#""trusted":true"#));
+    tell(r#"{"do": "quit"}"#);
+
+    desk.succeeds("locus", &["trust", "--not", "theirs"], at);
+    let output = desk.command("locus", &["cook", "--target", "android"], &theirs);
+    let output = { output }.output().unwrap();
+    assert!(!output.status.success(), "it compiles the scripts");
+    assert!(text(&output).contains("locus trust"), "{}", text(&output));
 }
 
 #[test]

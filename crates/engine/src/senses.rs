@@ -389,7 +389,7 @@ fn hears(
     let clear = |noise: &Noise| {
         let far = watcher.eyes.distance(noise.at) as f32;
         let reach = noise.reach * watcher.senses.hearing;
-        let clear = |reach: f32| (far < reach).then(|| 1.0 - far / reach);
+        let clear = |reach: f32| (far < reach).then_some(1.0 - far / reach);
         let way = [watcher.eyes, noise.at].map(|place| (place - origin).as_vec3());
         clear(reach)?;
         match noise.muffles && sound::is_wall_between(world, space, own, way, Some(maker)) {

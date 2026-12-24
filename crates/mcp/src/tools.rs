@@ -27,6 +27,7 @@ const READ_ONLY: &[&str] = &[
     "pick",
     "look",
     "actions",
+    "interface",
     "cast",
     "navmeshes",
     "path",

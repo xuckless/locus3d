@@ -6,6 +6,9 @@ use bevy::anti_alias::smaa::{Smaa, SmaaPreset};
 use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::camera::{Exposure, Hdr};
 use bevy::core_pipeline::Skybox;
+use bevy::core_pipeline::prepass::{
+    DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass,
+};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::image::ImageSampler;
 use bevy::light::atmosphere::ScatteringMedium;
@@ -57,6 +60,9 @@ pub struct Environment {
     pub saturation: f32,
     /// Darkens corners and creases, where less of the sky gets to.
     pub occlusion: bool,
+    /// Follows light by rays as it goes from thing to thing: a sunlit wall lights the room, a lamp the corner behind it, and
+    /// under a roof there is less of the sky. For a desktop GPU with ray tracing; without one the scene is lit without them.
+    pub rays: bool,
     pub edges: Edges,
 }
 
@@ -130,6 +136,7 @@ impl Default for Environment {
             contrast: 1.0,
             saturation: 1.0,
             occlusion: true,
+            rays: false,
             edges: Edges::default(),
         }
     }
@@ -171,6 +178,7 @@ fn light(around: Environment) -> Environment {
         // Many passes over the whole picture, each of which such a GPU has to load and store.
         bloom: 0.0,
         occlusion: false,
+        rays: false,
         // The one way that costs such a GPU little: it draws in tiles, and keeps the finer picture in them.
         edges: match around.edges {
             Edges::Off => Edges::Off,
@@ -181,6 +189,22 @@ fn light(around: Environment) -> Environment {
         ..around
     }
 }
+
+/// Whether the GPU can follow rays. Said by what does it.
+#[derive(Resource, Default)]
+pub struct Traces(pub bool);
+
+/// On a camera whose picture is lit by them.
+#[derive(Component)]
+pub struct Rays;
+
+/// What it takes to draw what things are first and the light on them later.
+type InTwoSteps = (
+    DepthPrepass,
+    NormalPrepass,
+    MotionVectorPrepass,
+    DeferredPrepass,
+);
 
 /// What the cameras have now.
 #[derive(Resource, Default)]
@@ -214,6 +238,7 @@ pub fn plugin(app: &mut App) {
             size: if PHONE { 2048 } else { 4096 },
         })
         .init_resource::<Shown>()
+        .init_resource::<Traces>()
         .add_systems(
             PostUpdate,
             (
@@ -490,6 +515,7 @@ fn surround(
     suns: Query<Entity, With<DirectionalLight>>,
     new_suns: Query<Entity, Added<DirectionalLight>>,
     shown: Res<Shown>,
+    traces: Res<Traces>,
     mut last: Local<Option<Environment>>,
     mut commands: Commands,
 ) {
@@ -498,8 +524,14 @@ fn surround(
     };
     let is_new = last.as_ref() != Some(around);
     if is_new {
+        if around.rays && !traces.0 {
+            warn!(
+                "this GPU can't follow rays, which `rays` of the Environment asks for: the scene is lit without them"
+            );
+        }
         *last = Some(around.clone());
     }
+    let has_rays = around.rays && traces.0;
     let shadows = CascadeShadowConfigBuilder {
         first_cascade_far_bound: around.shadows / 15.0,
         maximum_distance: around.shadows,
@@ -524,8 +556,8 @@ fn surround(
         }
         commands.entity(camera).insert(Surrounded);
         let samples = match around.edges {
-            Edges::Multisampled => Msaa::Sample4,
-            Edges::Off | Edges::Smooth | Edges::Temporal => Msaa::Off,
+            Edges::Multisampled if !has_rays => Msaa::Sample4,
+            _ => Msaa::Off,
         };
         // The gizmo's camera draws over the picture of another, and only into one of the same kind. That picture is
         // finished: tones are not to be mapped twice.
@@ -543,7 +575,7 @@ fn surround(
         let mut camera = commands.entity(camera);
         camera
             .remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion)>()
-            .remove::<ContactShadows>()
+            .remove::<(ContactShadows, Rays, InTwoSteps)>()
             .remove::<AtmosphereEnvironmentMapLight>()
             .remove::<OfSky>()
             .insert((
@@ -620,7 +652,16 @@ fn surround(
                 ..Bloom::NATURAL
             });
         }
+        if has_rays {
+            camera.insert((Rays, InTwoSteps::default()));
+        }
         match around.edges {
+            // The light is put on once for each pixel.
+            Edges::Multisampled if has_rays => {
+                camera.insert(Smaa {
+                    preset: SmaaPreset::Ultra,
+                });
+            }
             Edges::Smooth => {
                 camera.insert(Smaa {
                     preset: SmaaPreset::Ultra,
@@ -636,7 +677,7 @@ fn surround(
             }
             Edges::Off | Edges::Multisampled => {}
         }
-        if around.occlusion && around.edges != Edges::Multisampled {
+        if around.occlusion && samples == Msaa::Off {
             camera.insert(ScreenSpaceAmbientOcclusion::default());
         }
     }
