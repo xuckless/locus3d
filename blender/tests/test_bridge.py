@@ -115,7 +115,7 @@ class Bridge(unittest.TestCase):
 
     def test_everything_comes_through(self):
         code, report = self.job(self.make("everything"))
-        self.assertEqual((code, report["files"][0]["warnings"]), (0, []))
+        self.assertEqual((code, [row["warnings"] for row in report["files"]]), (0, [[]]), report)
         gltf, blob = read(self.project / "assets/models/everything.glb")
         nodes = {node["name"]: node for node in gltf["nodes"]}
         names = {index: node["name"] for index, node in enumerate(gltf["nodes"])}
@@ -125,15 +125,20 @@ class Bridge(unittest.TestCase):
             if "children" in node
         }
         crate = nodes["Crate"]
-        flag = gltf["meshes"][nodes["Flag"]["mesh"]]["primitives"][0]
-        pins = gltf["accessors"][flag["attributes"]["_PIN"]]
-        start = gltf["bufferViews"][pins["bufferView"]].get("byteOffset", 0) + pins.get("byteOffset", 0)
-        pins = struct.unpack_from(f"<{pins['count']}f", blob, start)
+        flag, tuft = (gltf["meshes"][nodes[name]["mesh"]]["primitives"][0] for name in ("Flag", "Tuft"))
+
+        def numbers(part, name):
+            about = gltf["accessors"][part["attributes"][name]]
+            start = gltf["bufferViews"][about["bufferView"]].get("byteOffset", 0) + about.get("byteOffset", 0)
+            count = about["count"] * {"SCALAR": 1, "VEC3": 3}[about["type"]]
+            return struct.unpack_from(f"<{count}f", blob, start)
+
+        pins = numbers(flag, "_PIN")
         solid = {"Of": {"Cuboid": {"size": [2, 6, 4]}}}
         half = round(0.5**0.5, 5)
         rows = [
-            ("names", set(nodes), {"Crate", "Lid", "Round", "Flag", "Rig", "Lower", "Upper", "Body"}),
-            ("parents", below, {"Crate": ["Lid"], "Rig": ["Body", "Lower"], "Lower": ["Upper"]}),
+            ("names", set(nodes), {"Crate", "Lid", "Round", "Flag", "Rig", "Lower", "Upper", "Body", "Tuft"}),
+            ("parents", below, {"Crate": ["Lid"], "Rig": ["Body", "Lower", "Tuft"], "Lower": ["Upper"]}),
             # As glTF has them: Blender's Z is up, and its front, -Y, is +Z. The engine turns the whole to its own front, -Z.
             ("metres and axes", crate["translation"], [1, 3, -2]),
             ("scale", crate["scale"], [1, 3, 2]),
@@ -144,6 +149,11 @@ class Bridge(unittest.TestCase):
             ("a script", nodes["Round"]["extras"]["locus"], {"Script": {"file": "scripts/coin.ts"}}),
             ("a cloth", nodes["Flag"]["extras"]["locus"], {"Cloth": {}, "Mass": 1}),
             ("and what it hangs by", (set(pins), sum(pins)), ({0.0, 0.5}, 0.25 * len(pins))),
+            ("hair", nodes["Tuft"]["extras"]["locus"], {"Hair": {"width": 0.002}}),
+            ("is lines", (tuft["mode"], gltf["accessors"][tuft["indices"]]["count"]), (1, 10)),
+            ("each from its root", [round(number, 3) for number in numbers(tuft, "POSITION")[1::3]], [1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6]),
+            ("on the bones of its surface", (nodes["Tuft"]["skin"], "JOINTS_0" in tuft["attributes"]), (nodes["Body"]["skin"], True)),
+            ("in its colour", gltf["materials"][tuft["material"]]["pbrMetallicRoughness"]["baseColorFactor"], [1, 0, 0, 1]),
             ("on a bone", list(nodes["Upper"]["extras"]["locus"]), ["Solid"]),
             ("bones", [names[joint] for joint in gltf["skins"][0]["joints"]], ["Lower", "Upper"]),
             ("actions", sorted(action["name"] for action in gltf["animations"]), ["Walk", "Wave"]),

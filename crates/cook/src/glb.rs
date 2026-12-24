@@ -516,7 +516,11 @@ impl Kitchen<'_> {
         let figure = |skin: gltf::Skin| {
             // Those that the first scene shows, as the others have no place in it.
             let nodes: Vec<gltf::Node> = (gltf.nodes())
-                .filter(|node| node.mesh().is_some())
+                // Hair is lines, and has a form of its own for afar.
+                .filter(|node| {
+                    let mut parts = node.mesh().into_iter().flat_map(|mesh| mesh.primitives());
+                    parts.any(|part| part.mode() == gltf::mesh::Mode::Triangles)
+                })
                 .filter(|node| node.skin().is_some_and(|own| own.index() == skin.index()))
                 .collect();
             let bones: Vec<usize> = skin.joints().map(|bone| bone.index()).collect();

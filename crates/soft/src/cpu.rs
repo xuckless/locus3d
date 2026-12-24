@@ -81,7 +81,10 @@ impl Soft {
             let face = self.faces[index];
             // As air does, by the square of how fast it comes, but it takes nothing farther than along.
             let against = face.dot(around.wind - *velocity);
-            let blown = face * against * (around.drag * against.abs()).min(1.0 / step.seconds);
+            let blown = match self.shape.fans[index].is_empty() {
+                true => (around.wind - *velocity) * around.drag,
+                false => face * against * (around.drag * against.abs()).min(1.0 / step.seconds),
+            };
             *velocity += (around.gravity + blown) * step.seconds;
             *velocity *= (1.0 - around.calm * step.seconds).max(0.0);
             *at += *velocity * step.seconds;
@@ -167,6 +170,7 @@ impl Soft {
             }
             let goal = goals[index];
             let to = goal.from.lerp(goal.to, step.to);
+            *at = at.lerp(to, (goal.pull * step.seconds * step.seconds).min(1.0));
             let far = at.distance(to);
             if far > goal.room {
                 *at = to + (*at - to) * (goal.room / far);

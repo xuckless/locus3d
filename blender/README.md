@@ -37,6 +37,7 @@ One Blender unit is a metre. Z up becomes Y up, and the front (-Y, what the Fron
 | Stretched bones | the joints are where they are in Blender. A skin next to a joint may be some millimetres off, as a bone below another can't be skewed |
 | Limit Rotation constraints | in the poses they are part of, and as a `Joint` of the bone |
 | Cloth modifier | as a `Cloth` of the engine, with its pin group as the mask of what it hangs by; the settings and the baked motion stay behind |
+| Hair Curves | as lines with a `Hair` of the engine, each moved by the bones that move its Surface where it grows, as its modifiers leave it in the rest pose; the colour of its material and the radius at the roots come along, pictures do not. Turn older particle hair into Hair Curves first |
 | Vertex group `Pin` | the same mask, for an object with a `Cloth` in the panel |
 | Attributes of vertices whose names begin with `_` | yes, for shaders of your own |
 | Other physics of Blender: rigid bodies, soft bodies | no: `RigidBody` and `Solid` in the panel |

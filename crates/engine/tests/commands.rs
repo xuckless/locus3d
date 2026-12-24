@@ -878,6 +878,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Feet",
         "Follow",
         "Footing",
+        "Hair",
         "Instance",
         "Jiggle",
         "Joint",
