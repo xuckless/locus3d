@@ -595,3 +595,80 @@ fn the_material_of_the_guide_is_right() {
     let brick = shown(&mut engine);
     assert!(brick.normal_map_texture.is_some() && brick.metallic_roughness_texture.is_some());
 }
+
+#[test]
+fn a_material_file_is_edited_and_undone() {
+    let (mut engine, dir) = engine();
+    let project = dir.path();
+    picture(project, "color.png", [[200, 0, 0, 255]; 2]);
+    let file = "new/brick.material.json";
+    let place = project.join("assets").join(file);
+    let set = |path: &str, value: Value| json!({"do": "set_material", "file": file, "path": path, "value": value});
+    let read = || serde_json::from_slice::<Value>(&fs::read(&place).unwrap()).unwrap();
+
+    engine.call(json!({"do": "save", "path": project.join("world.bsn")}));
+    engine.call(set("", json!({})));
+    assert!(!engine.status().unsaved, "it is written already");
+    engine.spawn(json!({"Shape": {}, "Material": {"file": file}}));
+    engine.call(set("roughness", json!(0.25)));
+    engine.call(set("pictures.color", json!("color.png")));
+    engine.0.update();
+    assert_eq!(shown(&mut engine).perceptual_roughness, 0.25);
+    assert!(shown(&mut engine).base_color_texture.is_some());
+    assert_eq!(
+        read(),
+        json!({"roughness": 0.25, "pictures": {"color": "color.png"}}),
+        "only what was said"
+    );
+    let ask = json!({"do": "materials", "file": file});
+    let Reply::Materials(all) = engine.call(ask.clone()) else {
+        panic!("a list of materials");
+    };
+    let value = all.value.unwrap();
+    assert_eq!(
+        (&value["roughness"], &value["tile"]),
+        (&json!(0.25), &json!([1.0, 1.0]))
+    );
+
+    // One that would be wrong is not written.
+    for (path, value, reason) in [
+        ("roughness", json!(2), "from 0 to 1"),
+        ("rough", json!(1), "rough"),
+        ("roughness.x", json!(1), "no field"),
+        ("pictures.normal", json!("gone.png"), "assets/gone.png"),
+    ] {
+        let error = engine.refused(set(path, value));
+        assert!(error.to_string().contains(reason), "{path}: {error}");
+    }
+    assert_eq!(read()["roughness"], 0.25);
+
+    engine.call(set("roughness", Value::Null));
+    assert_eq!(read(), json!({"pictures": {"color": "color.png"}}));
+    for _ in 0..2 {
+        engine.call(json!({"do": "undo"}));
+    }
+    assert_eq!(read(), json!({"roughness": 0.25}));
+    engine.0.update();
+    assert!(shown(&mut engine).base_color_texture.is_none());
+    for _ in 0..3 {
+        engine.call(json!({"do": "undo"}));
+    }
+    assert!(!place.exists(), "as before it was made");
+    assert!(!engine.status().unsaved);
+    engine.call(json!({"do": "redo"}));
+    assert_eq!(read(), json!({}));
+
+    // What another program wrote since is not lost.
+    fs::write(&place, r#"{"metallic": 1}"#).unwrap();
+    engine.call(json!({"do": "undo"}));
+    assert_eq!(read(), json!({"metallic": 1}));
+
+    // One with a picture that is gone can be mended.
+    fs::write(&place, r#"{"pictures": {"color": "gone.png"}}"#).unwrap();
+    let Reply::Materials(all) = engine.call(ask) else {
+        panic!("a list of materials");
+    };
+    assert_eq!(all.value.unwrap()["pictures"]["color"], "gone.png");
+    assert!(all.files[0].error.is_some());
+    engine.call(set("pictures.color", json!("color.png")));
+}

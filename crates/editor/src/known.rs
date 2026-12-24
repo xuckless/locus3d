@@ -3,10 +3,24 @@
 use std::collections::{HashMap, HashSet};
 
 use locus_protocol::{
-    Animation, Entity, Graph, Id, Mode, Script, ScriptError, ScriptState, Status, Stroke, Type,
+    Animation, Entity, Graph, Id, Materials, Mode, Script, ScriptError, ScriptState, Status,
+    Stroke, Type,
 };
+use serde_json::Value;
 
-use crate::look::Tone;
+use crate::{look::Tone, project::ASSETS};
+
+/// What the fields of a material file are under, where those of an entity have their component's name.
+pub const MATERIAL: &str = "MaterialFile";
+
+/// The material file whose fields the inspector shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Material {
+    /// By its path in `assets/`.
+    pub file: String,
+    /// While a field is dragged it is ahead of the engine. None if the file can't be read.
+    pub value: Option<Value>,
+}
 
 /// Kept only while an engine runs: a new one starts from nothing.
 #[derive(Clone, Debug, Default)]
@@ -22,6 +36,9 @@ pub struct Known {
     /// Those that entities use.
     pub scripts: Vec<Script>,
     pub graphs: Vec<Graph>,
+    /// Those of the project, with what the engine has of `material`.
+    pub materials: Option<Materials>,
+    pub material: Option<Material>,
 }
 
 /// An entity's children, in the engine's order, in a tree.
@@ -50,11 +67,12 @@ pub const ICONS: [(&str, &str, Tone); 14] = [
 ];
 
 /// The other types that people meet often, for their sections in the inspector.
-const ASPECTS: [(&str, &str, Tone); 18] = [
+const ASPECTS: [(&str, &str, Tone); 19] = [
     ("Name", "tag", Tone::Quiet),
     ("Transform", "move-3d", Tone::Quiet),
     ("Visibility", "eye", Tone::Quiet),
     ("Surface", "palette", Tone::Mesh),
+    ("Material", "palette", Tone::Mesh),
     ("Solid", "shield", Tone::Body),
     ("Lens", "aperture", Tone::Camera),
     ("Follow", "crosshair", Tone::Camera),
@@ -114,7 +132,7 @@ pub fn entity_icon(entity: &Entity) -> (&'static str, Tone) {
 pub struct Wrong<'a> {
     pub component: &'static str,
     /// By its path in the project.
-    pub file: &'a str,
+    pub file: String,
     pub entities: &'a [Id],
     pub error: &'a ScriptError,
     /// Whether the version before it still does its work.
@@ -167,7 +185,7 @@ impl Known {
         let scripts = self.scripts.iter().filter_map(|script| {
             Some(Wrong {
                 component: "Script",
-                file: &script.file,
+                file: script.file.clone(),
                 entities: &script.entities,
                 error: script.error.as_ref()?,
                 runs: script.state == ScriptState::Running,
@@ -176,13 +194,47 @@ impl Known {
         let graphs = self.graphs.iter().filter_map(|graph| {
             Some(Wrong {
                 component: "AnimationGraph",
-                file: &graph.file,
+                file: graph.file.clone(),
                 entities: &graph.entities,
                 error: graph.error.as_ref()?,
                 runs: false,
             })
         });
-        scripts.chain(graphs)
+        let files = self.materials.iter().flat_map(|all| &all.files);
+        let materials = files.filter_map(|material| {
+            Some(Wrong {
+                component: "Material",
+                file: format!("{ASSETS}/{}", material.file),
+                entities: &material.entities,
+                error: material.error.as_ref()?,
+                runs: false,
+            })
+        });
+        scripts.chain(graphs).chain(materials)
+    }
+
+    /// The value of a component of the shown entity, or of the shown material.
+    pub fn value(&self, component: &str) -> Option<&Value> {
+        match component {
+            MATERIAL => self.material.as_ref()?.value.as_ref(),
+            _ => self.shown.as_ref()?.components.get(component),
+        }
+    }
+
+    pub fn value_mut(&mut self, component: &str) -> Option<&mut Value> {
+        match component {
+            MATERIAL => self.material.as_mut()?.value.as_mut(),
+            _ => self.shown.as_mut()?.components.get_mut(component),
+        }
+    }
+
+    /// What a new one has.
+    pub fn usual(&self, component: &str) -> Option<&Value> {
+        match component {
+            MATERIAL => Some(&self.materials.as_ref()?.default),
+            _ => (self.types.iter().find(|known| known.name == component))
+                .map(|known| &known.default),
+        }
     }
 
     /// The entity and all it is in, from the inside out.

@@ -94,7 +94,6 @@ fn a_wrong_file_is_told_with_what_would_be_right() {
         ),
         (part(json!({"burst": 1, "spread": 200})), "from 0 to 180"),
         (part(json!({"burst": 1, "drag": -1})), "drag"),
-        (part(json!({"burst": 1, "size": []})), "size has one number"),
         (part(json!({"burst": 1, "vary": 2})), "vary and lit"),
         (
             part(json!({"burst": 1, "color": [[2, 0, 0, 1]]})),
@@ -106,14 +105,18 @@ fn a_wrong_file_is_told_with_what_would_be_right() {
             "bounce is from 0 to 1",
         ),
         (
-            part(json!({"burst": 1, "look": {"Picture": {"file": "a.gif", "frames": [1, 1]}}})),
+            part(json!({"burst": 1, "look": {"Picture": {"file": "a.gif"}}})),
             "PNG or JPEG",
         ),
         (
-            part(json!({"burst": 1, "look": {"Picture": {"file": "a.png", "frames": [1, 1]}}})),
+            part(json!({"burst": 1, "look": {"Picture": {"file": "a.png"}}})),
             "there is no file",
         ),
         (part(json!({"burst": 1, "look": "Smok"})), "Smok"),
+        (
+            part(json!({"burst": 1, "from": {"Sphere": {}}})),
+            "bad.effect.json: .parts[0].from leaves out something",
+        ),
     ];
     for (content, right) in rows {
         put(dir.path(), "bad.effect.json", &content);

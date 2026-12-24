@@ -114,6 +114,8 @@ struct Look {
     color: vec3<f32>,
     roughness: f32,
     normal: vec3<f32>,
+    // How much of the light from all sides gets there.
+    open: f32,
 }
 
 // A surface's pictures laid on from one side. `up` and `right` are where theirs point.
@@ -127,10 +129,12 @@ fn side(
     let turned = vec2(at.y, -at.x) * 0.137;
     let wide = textureSampleGrad(colors, colors_sampler, turned, layer, dx * 0.137, dy * 0.137);
     let color = mix(near_color, wide, far * 0.5);
-    let bent = textureSampleGrad(normals, colors_sampler, at, layer, dx, dy).xyz * 2.0 - 1.0;
+    let read = textureSampleGrad(normals, colors_sampler, at, layer, dx, dy);
+    let bent = read.xyz * 2.0 - 1.0;
     var look: Look;
     look.color = color.rgb;
     look.roughness = color.a;
+    look.open = read.a;
     look.normal = right * bent.x + up * bent.y + normal * bent.z;
     return look;
 }
@@ -156,6 +160,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var color = vec3(0.0);
     var roughness = 0.0;
     var bent = vec3(0.0);
+    var open = 0.0;
     var all = 0.0;
     for (var layer = 0u; layer < ground.layers; layer++) {
         let part = parts[layer];
@@ -169,6 +174,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0), normal);
             look.color += above.color * sides.y;
             look.roughness += above.roughness * sides.y;
+            look.open += above.open * sides.y;
             look.normal += above.normal * sides.y;
         }
         if sides.x > 0.0 {
@@ -177,6 +183,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), normal);
             look.color += beside.color * sides.x;
             look.roughness += beside.roughness * sides.x;
+            look.open += beside.open * sides.x;
             look.normal += beside.normal * sides.x;
         }
         if sides.z > 0.0 {
@@ -185,12 +192,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), normal);
             look.color += ahead.color * sides.z;
             look.roughness += ahead.roughness * sides.z;
+            look.open += ahead.open * sides.z;
             look.normal += ahead.normal * sides.z;
         }
         let tint = ground.tints[layer];
         color += look.color * tint.rgb * part;
         roughness += look.roughness * tint.a * part;
         bent += look.normal * part;
+        open += look.open * part;
         all += part;
     }
     all = max(all, 0.0001);
@@ -198,6 +207,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var pbr = pbr_input_from_standard_material(in, is_front);
     pbr.material.base_color = vec4(color / all, 1.0);
     pbr.material.perceptual_roughness = clamp(roughness / all, 0.05, 1.0);
+    pbr.diffuse_occlusion = min(pbr.diffuse_occlusion, vec3(open / all));
     pbr.world_normal = mesh_functions::mesh_normal_local_to_world(normal, in.instance_index);
     pbr.N = mesh_functions::mesh_normal_local_to_world(normalize(bent / all), in.instance_index);
 

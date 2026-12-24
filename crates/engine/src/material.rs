@@ -6,6 +6,7 @@
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use bevy::asset::{AssetEventSystems, RenderAssetUsages};
@@ -23,18 +24,23 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use image::imageops::FilterType;
 use image::{Rgba, RgbaImage};
 use locus_cook::{Did, Format, Report, Role};
-use locus_protocol::{CommandError, Components, Id, Level, Materials as Listed, ScriptError};
+use locus_protocol::{
+    CommandError, Components, Id, Level, Materials as Listed, Reply, ScriptError,
+};
 use rayon::prelude::*;
+use serde_json::{Value, json};
 
 use crate::author::{self, close};
 use crate::cooked;
+use crate::edit::{self, Gesture, State};
 use crate::graph::{self, misread, told};
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Stamp, Templates, stamp};
 use crate::model::{self, ASSETS, Looks, Model, Part};
+use crate::scene::{file_error, write_whole};
 use crate::schema::schema;
 use crate::script::{Project, inside};
-use crate::terrain::scatter;
+use crate::terrain::{Terrain, scatter};
 use crate::{execute, server, shape};
 
 /// What the files are called, so that they are told from other JSON.
@@ -64,7 +70,9 @@ pub struct MaterialFile {
     /// Times the picture, if there is one. So are the next three; left out, they are what the picture says and, without
     /// one, no metal, roughness 0.5 and no light.
     pub base_color: Color,
+    #[reflect(@0.0..=1.0_f32)]
     pub metallic: Option<f32>,
+    #[reflect(@0.0..=1.0_f32)]
     pub roughness: Option<f32>,
     pub emissive: Option<LinearRgba>,
     /// How strong the normal picture is; with 0 it is flat.
@@ -72,8 +80,10 @@ pub struct MaterialFile {
     /// The normal picture is one for DirectX: its green is down.
     pub directx: bool,
     /// How much the occlusion picture darkens, from 0 to 1.
+    #[reflect(@0.0..=1.0_f32)]
     pub occlusion: f32,
     /// How deep black is in the height picture, as a part of a picture's width.
+    #[reflect(@0.0..=1.0_f32)]
     pub depth: f32,
     /// How large a picture is, along its width and height: in metres on a Shape; on a Model as a part of what its own file
     /// lays out, where 1 is as it was made.
@@ -146,7 +156,7 @@ type Work = Task<Result<Vec<Made>, String>>;
 
 /// The pictures that the renderer takes.
 #[derive(Clone, Copy, Debug)]
-enum Slot {
+pub enum Slot {
     Color,
     Normal,
     /// Occlusion, roughness and metallic.
@@ -165,7 +175,7 @@ const SLOTS: [Slot; 5] = [
 
 impl Slot {
     /// The files it is made from; those of `Packed` with the colour that each is there for.
-    fn sources(self, pictures: &Pictures) -> Vec<&str> {
+    pub fn sources(self, pictures: &Pictures) -> Vec<&str> {
         let Pictures {
             color,
             normal,
@@ -185,7 +195,7 @@ impl Slot {
         }
     }
 
-    fn is_in(self, pictures: &Pictures) -> bool {
+    pub fn is_in(self, pictures: &Pictures) -> bool {
         self.sources(pictures).iter().any(|file| !file.is_empty())
     }
 
@@ -207,7 +217,7 @@ impl Slot {
     }
 
     /// The number that is worked into it.
-    fn number(self, of: &MaterialFile) -> f32 {
+    pub fn number(self, of: &MaterialFile) -> f32 {
         match self {
             Self::Normal => of.bumps,
             Self::Packed => of.occlusion,
@@ -216,7 +226,7 @@ impl Slot {
     }
 
     /// `read` are the pictures of its `sources`.
-    fn draw(self, number: f32, mut read: Vec<Option<RgbaImage>>) -> RgbaImage {
+    pub fn draw(self, number: f32, mut read: Vec<Option<RgbaImage>>) -> RgbaImage {
         if let Self::Packed = self {
             return pack(number, read);
         }
@@ -325,13 +335,13 @@ impl MaterialFile {
     }
 
     /// The pictures it names.
-    fn files(&self) -> impl Iterator<Item = &str> {
+    pub fn files(&self) -> impl Iterator<Item = &str> {
         let sources = (SLOTS.into_iter()).flat_map(|slot| slot.sources(&self.pictures));
         sources.filter(|file| !file.is_empty())
     }
 
     /// Without its pictures.
-    fn plain(&self) -> StandardMaterial {
+    pub fn plain(&self) -> StandardMaterial {
         let Pictures {
             packed,
             roughness,
@@ -427,7 +437,7 @@ impl Lie {
     }
 }
 
-fn is_file(file: &str) -> bool {
+pub fn is_file(file: &str) -> bool {
     inside(Path::new(file)) && file.ends_with(ENDING)
 }
 
@@ -441,10 +451,14 @@ pub fn check_component(material: &mut Material) -> Result<(), String> {
     let named = material.named.values().chain([&material.file]);
     match (named.filter(|file| !file.is_empty())).all(|file| is_file(file)) {
         true => Ok(()),
-        false => Err(format!(
-            "a material is a file's path inside the project's assets directory that ends in {ENDING}, such as \"materials/brick{ENDING}\""
-        )),
+        false => Err(no_file()),
     }
+}
+
+fn no_file() -> String {
+    format!(
+        "a material is a file's path inside the project's assets directory that ends in {ENDING}, such as \"materials/brick{ENDING}\""
+    )
 }
 
 /// Refuses files that are not there or wrong, and names that the model of the same entity does not have.
@@ -454,12 +468,12 @@ pub fn check(
     project: &Path,
     components: &Components,
 ) -> Result<(), String> {
-    let Some(material) = components.get("Material") else {
-        return Ok(());
-    };
-    let named = material["named"].as_object().into_iter().flatten();
-    let files = [&material["file"]].into_iter();
+    let of = |name: &str| components.get(name).unwrap_or(&Value::Null);
+    let named = of("Material")["named"].as_object().into_iter().flatten();
+    let surfaces = of("Terrain")["surfaces"].as_array().into_iter().flatten();
+    let files = [&of("Material")["file"]].into_iter();
     let files = files.chain(named.clone().map(|(_, file)| file));
+    let files = files.chain(surfaces.map(|surface| &surface["material"]));
     for file in files
         .filter_map(|file| file.as_str())
         .filter(|file| !file.is_empty())
@@ -475,22 +489,37 @@ pub fn check(
     }
 }
 
-fn read(registry: &TypeRegistry, project: &Path, file: &str) -> Result<MaterialFile, ScriptError> {
-    let whole = |text: String| ScriptError {
+/// An error of a whole file.
+fn whole(text: String) -> ScriptError {
+    ScriptError {
         line: None,
         column: None,
         text,
-    };
-    let there = |file: &str| project.join(ASSETS).join(file);
-    let text = fs::read_to_string(there(file)).map_err(|error| {
+    }
+}
+
+fn text_of(project: &Path, file: &str) -> Result<String, ScriptError> {
+    fs::read_to_string(project.join(ASSETS).join(file)).map_err(|error| {
         let all = all(project);
         whole(match &close(file, all.iter().map(String::as_str))[..] {
             [] => format!("{error}; the project's materials are {all:?}"),
             close => format!("{error}; close to it are {close:?}"),
         })
-    })?;
+    })
+}
+
+pub fn read(
+    registry: &TypeRegistry,
+    project: &Path,
+    file: &str,
+) -> Result<MaterialFile, ScriptError> {
+    parse(registry, project, &text_of(project, file)?)
+}
+
+fn parse(registry: &TypeRegistry, project: &Path, text: &str) -> Result<MaterialFile, ScriptError> {
+    let there = |file: &str| project.join(ASSETS).join(file);
     let material: MaterialFile =
-        author::from_text(registry, &text).map_err(|error| misread(&error))?;
+        author::from_text(registry, text).map_err(|error| misread(&error))?;
     material.check().map_err(whole)?;
     if let Some(gone) = material.files().find(|file| !there(file).is_file()) {
         return Err(whole(format!("there is no file {:?}", name_of(gone))));
@@ -636,8 +665,9 @@ fn begin(world: &mut World, file: &str) {
         true => "It stays as it was",
         false => "Until it is right it is plain",
     };
-    let error = format!("{}. {then}", told(file, &error));
-    server::say(world, Level::Error, file, error);
+    let file = name_of(file);
+    let error = format!("{}. {then}", told(&file, &error));
+    server::say(world, Level::Error, &file, error);
 }
 
 /// A picture of a material as the GPU takes it, in a KTX2 file.
@@ -806,7 +836,7 @@ pub fn settle(world: &mut World) -> bool {
                 server::say(
                     world,
                     Level::Error,
-                    &file,
+                    &name_of(&file),
                     format!("{error}. It stays as it was"),
                 );
                 continue;
@@ -1016,7 +1046,11 @@ fn follow_meshes(
 }
 
 /// The answer to the `Materials` command.
-pub fn list(world: &mut World, id: Option<Id>) -> Result<Listed, CommandError> {
+pub fn list(
+    world: &mut World,
+    id: Option<Id>,
+    asked: Option<&str>,
+) -> Result<Listed, CommandError> {
     let named = id.map(|id| {
         let entity = (world.resource::<Ids>().get(id)).ok_or(CommandError::NoEntity(id))?;
         let file = instance::file_at(world, entity);
@@ -1031,13 +1065,35 @@ pub fn list(world: &mut World, id: Option<Id>) -> Result<Listed, CommandError> {
     for file in all(&project) {
         users.insert(file, Vec::new());
     }
+    match asked {
+        Some(file) if !is_file(file) => return Err(CommandError::BadValue(no_file())),
+        // Also one that is not there, to say so.
+        Some(file) => drop(users.entry(file.into()).or_default()),
+        None => {}
+    }
     let mut found = world.query::<(&SceneId, &Material)>();
     for (id, material) in found.iter(world) {
         for file in files(material).collect::<BTreeSet<_>>() {
             users.entry(file.clone()).or_default().push(id.0);
         }
     }
+    let mut terrains = world.query::<(&SceneId, &Terrain)>();
+    for (id, terrain) in terrains.iter(world) {
+        let named = terrain.surfaces.iter().map(|surface| &surface.material);
+        for file in named
+            .filter(|file| !file.is_empty())
+            .collect::<BTreeSet<_>>()
+        {
+            users.entry(file.clone()).or_default().push(id.0);
+        }
+    }
     let registry = world.resource::<AppTypeRegistry>().read();
+    // Also when a picture is not there: the others can be seen and changed.
+    let value = asked.and_then(|file| {
+        let text = text_of(&project, file).ok()?;
+        let read = author::from_text::<MaterialFile>(&registry, &text).ok()?;
+        Some(author::to_json(&registry, &read))
+    });
     let files = users.into_iter().map(|(file, mut entities)| {
         entities.sort_unstable();
         locus_protocol::Material {
@@ -1049,12 +1105,98 @@ pub fn list(world: &mut World, id: Option<Id>) -> Result<Listed, CommandError> {
     Ok(Listed {
         files: files.collect(),
         named: named.transpose()?.unwrap_or_default(),
+        value,
         schema: form(&registry),
         default: author::to_json(&registry, &MaterialFile::default()),
     })
 }
 
+/// What is in material files, by their paths in `assets/`; `None` for one that is not there.
+pub type Texts = BTreeMap<String, Option<String>>;
+
+/// The `SetMaterial` command.
+pub fn set(
+    world: &mut World,
+    file: String,
+    path: &str,
+    value: Value,
+    gesture: Option<Gesture>,
+) -> Result<Reply, CommandError> {
+    if !is_file(&file) {
+        return Err(CommandError::BadValue(no_file()));
+    }
+    let project = world.resource::<Project>().0.clone();
+    let place = project.join(ASSETS).join(&file);
+    let before = match fs::read_to_string(&place) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(file_error(&place, error)),
+    };
+    let wrong = |error| CommandError::BadValue(told(&file, &error));
+    let content = match (path, &before) {
+        ("", _) => value,
+        (_, None) => put_in(json!({}), path, value).map_err(|error| wrong(whole(error)))?,
+        (_, Some(text)) => {
+            let now = serde_json::from_str(text).map_err(|error| wrong(misread(&error)))?;
+            put_in(now, path, value).map_err(|error| wrong(whole(error)))?
+        }
+    };
+    let text = serde_json::to_string_pretty(&content).expect("it is JSON") + "\n";
+    let registry = world.resource::<AppTypeRegistry>().read();
+    // Not where in the text it is: nobody has seen that.
+    parse(&registry, &project, &text)
+        .map_err(|error| CommandError::BadValue(format!("{file}: {}", error.text)))?;
+    drop(registry);
+    if before.as_ref() != Some(&text) {
+        write(&place, Some(&text)).map_err(|error| file_error(&place, error))?;
+    }
+    let state = |text| State {
+        materials: [(file.clone(), text)].into(),
+        ..default()
+    };
+    edit::note(world, state(before), state(Some(text)), gesture);
+    Ok(Reply::Done)
+}
+
+/// The content of a file with something else at a path. Null takes out what is there.
+fn put_in(mut content: Value, path: &str, value: Value) -> Result<Value, String> {
+    let (within, name) = path.rsplit_once('.').unwrap_or(("", path));
+    let mut at = &mut content;
+    for step in within.split('.').filter(|step| !step.is_empty()) {
+        let fields = at.as_object_mut();
+        let fields = fields.ok_or_else(|| format!("no field at {path:?}"))?;
+        at = fields.entry(step).or_insert_with(|| json!({}));
+    }
+    let fields = (at.as_object_mut()).ok_or_else(|| format!("no field at {path:?}"))?;
+    match value {
+        Value::Null => drop(fields.shift_remove(name)),
+        value => drop(fields.insert(name.into(), value)),
+    }
+    Ok(content)
+}
+
+fn write(place: &Path, text: Option<&str>) -> std::io::Result<()> {
+    let Some(text) = text else {
+        return fs::remove_file(place);
+    };
+    fs::create_dir_all(place.parent().expect("it is below the project"))?;
+    write_whole(place, text)
+}
+
+/// Puts files back, as undo and redo do. `now` is what they hold if nobody else has changed them.
+pub fn put(world: &World, now: &Texts, then: &Texts) {
+    let assets = world.resource::<Project>().0.join(ASSETS);
+    for (file, text) in then {
+        let place = assets.join(file);
+        if fs::read_to_string(&place).ok() != now[file] {
+            warn!("{file} was changed by another program since: that stays");
+        } else if let Err(error) = write(&place, text.as_deref()) {
+            error!("{}: {error}", place.display());
+        }
+    }
+}
+
 /// The schema of a material file.
-pub fn form(registry: &TypeRegistry) -> serde_json::Value {
+pub fn form(registry: &TypeRegistry) -> Value {
     schema(registry, TypeId::of::<MaterialFile>())
 }

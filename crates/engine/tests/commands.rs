@@ -70,6 +70,11 @@ fn every_command_in_every_mode() {
         ),
         (json!({"do": "graphs"}), ALWAYS),
         (json!({"do": "materials"}), ALWAYS),
+        (json!({"do": "effects"}), ALWAYS),
+        (
+            json!({"do": "burst", "file": "a.effect.json", "at": [0, 0, 0]}),
+            [false, true, true],
+        ),
         (
             json!({"do": "query", "with": ["Shape"], "fetch": ["Shape"]}),
             ALWAYS,
@@ -96,6 +101,10 @@ fn every_command_in_every_mode() {
         (json!({"do": "batch", "edits": [{"do": "spawn"}]}), ALWAYS),
         (
             json!({"do": "sculpt", "id": 0, "brush": "raise", "along": [[0, 0, 0]], "radius": 5, "strength": 1}),
+            EDIT,
+        ),
+        (
+            json!({"do": "set_material", "file": "a.material.json", "value": {}}),
             EDIT,
         ),
         (json!({"do": "undo"}), EDIT),
@@ -159,6 +168,9 @@ fn every_command_in_every_mode() {
     let input =
         json!({"contexts": [{"name": "all", "actions": [{"name": "jump", "kind": "button"}]}]});
     std::fs::write(dir.path().join("input.json"), input.to_string()).unwrap();
+    std::fs::create_dir(dir.path().join("assets")).unwrap();
+    let effect = json!({"parts": [{"burst": 1}]}).to_string();
+    std::fs::write(dir.path().join("assets/a.effect.json"), effect).unwrap();
     engine.0.insert_resource(Project(dir.path().into()));
     // `animations` is asked of it.
     engine
@@ -774,6 +786,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Character",
         "Connections",
         "DirectionalLight",
+        "Effect",
         "Environment",
         "Feet",
         "Follow",

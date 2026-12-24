@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use locus_protocol::{Command, Components, Id, Mode};
+use locus_protocol::{Command, Components, Entity as Thing, Id, Mode};
 use parallax::{
     gpui::{
         CursorStyle, DispatchPhase, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -26,12 +26,15 @@ use parallax_command_palette::{Command as Palette, CommandItem, CommandState};
 use serde_json::{Value, json};
 
 use crate::{
-    known::{component_icon, entity_icon, label},
+    ball::Ball,
+    files::{self, File},
+    known::{MATERIAL, Material, Wrong, component_icon, entity_icon, label},
     look::{BAR, BOX, FIELD, ICON, INNER, LABEL, ROW, SCROLLBAR, SMALL_ICON, Tone, WORDS, glyph},
     model::{Model, ShowText},
     names::{self, Names},
     panel::{dock_panel, empty, small_field},
     playback::Playback,
+    project::ASSETS,
     schema::{self, Kind, Limits, Place},
     source,
 };
@@ -76,6 +79,9 @@ enum Gesture {
     Adding,
 }
 
+/// What the panel shows: an icon, a name, and a button beside it.
+type Heading = (&'static str, Tone, String, AnyElement);
+
 /// What a number belongs to.
 #[derive(Clone, Copy, PartialEq)]
 enum Rest {
@@ -95,8 +101,10 @@ pub struct Inspector {
     palette: Entity<CommandState>,
     /// Below the `Model` of the shown entity.
     playback: Entity<Playback>,
-    /// The entity `gesture` is about.
-    shown: Option<Id>,
+    /// Above the fields of a material.
+    ball: Entity<Ball>,
+    /// The entity and the material `gesture` is about.
+    shown: (Option<Id>, Option<String>),
     /// Whether the next look at a running game is on its way.
     following: bool,
     focus: FocusHandle,
@@ -108,22 +116,34 @@ impl Inspector {
     pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |inspector, model, cx| {
             let model = model.read(cx);
-            let shown = model.known.shown.as_ref().map(|shown| shown.id);
+            let material = model.known.material.as_ref();
+            let shown = (
+                model.known.shown.as_ref().map(|shown| shown.id),
+                material.map(|material| material.file.clone()),
+            );
             if inspector.shown != shown {
                 // A gesture must not go on in another entity.
                 (inspector.shown, inspector.gesture) = (shown, Gesture::None);
             }
-            if inspector.kinds_of != model.run || inspector.kinds.len() != model.known.types.len() {
+            let (types, materials) = (&model.known.types, &model.known.materials);
+            let count = types.len() + materials.iter().len();
+            if inspector.kinds_of != model.run || inspector.kinds.len() < count {
                 inspector.kinds_of = model.run;
-                inspector.kinds = (model.known.types.iter())
-                    .map(|found| (found.name.clone(), schema::kind(&found.schema)))
+                let own = types
+                    .iter()
+                    .map(|found| (found.name.as_str(), &found.schema));
+                let more = materials.iter().map(|all| (MATERIAL, &all.schema));
+                inspector.kinds = (own.chain(more))
+                    .map(|(name, form)| (name.to_string(), schema::kind(form)))
                     .collect();
             }
             cx.notify();
         })
         .detach();
         let playback = cx.new(|cx| Playback::new(model.clone(), cx));
+        let ball = cx.new(|cx| Ball::new(model.clone(), cx));
         Self {
+            ball,
             model,
             playback,
             gesture: Gesture::None,
@@ -131,7 +151,7 @@ impl Inspector {
             kinds: HashMap::new(),
             kinds_of: 0,
             palette: cx.new(|cx| CommandState::new(window, cx)),
-            shown: None,
+            shown: (None, None),
             following: false,
             focus: cx.focus_handle(),
         }
@@ -288,9 +308,9 @@ impl Inspector {
                 let (gesture, before) = match drag {
                     Some(drag) => drag.clone(),
                     None => {
-                        let shown = self.model.read(cx).known.shown.as_ref();
-                        let now = shown
-                            .and_then(|shown| place.read(shown.components.get(&place.component)?));
+                        let known = &self.model.read(cx).known;
+                        let now =
+                            (known.value(&place.component)).and_then(|value| place.read(value));
                         let Some(now) = now.cloned() else {
                             return;
                         };
@@ -584,9 +604,7 @@ impl Inspector {
 
     /// What a new component has at a place.
     fn usual<'a>(&self, place: &Place, cx: &'a App) -> Option<&'a Value> {
-        let types = &self.model.read(cx).known.types;
-        let of = types.iter().find(|found| found.name == place.component)?;
-        place.read(&of.default)
+        place.read(self.model.read(cx).known.usual(&place.component)?)
     }
 
     /// The rows of a value: its own, and those of what is inside it.
@@ -663,7 +681,7 @@ impl Inspector {
                 });
                 one(across(boxes))
             }
-            Kind::Color => one(self.color(place, value, cx)),
+            Kind::Color { .. } => one(self.color(place, value, cx)),
             Kind::Struct(fields) => {
                 let mut rows = match depth {
                     // The component's own name is its heading.
@@ -775,6 +793,25 @@ impl Inspector {
                 }
                 rows
             }
+            Kind::Map(item) => {
+                let known = &self.model.read(cx).known;
+                let there = value.as_object().into_iter().flatten();
+                let mut names: Vec<&String> = there.map(|(name, _)| name).collect();
+                if place.component == "Material" {
+                    let own = known.materials.iter().flat_map(|all| &all.named);
+                    names.extend(own.filter(|own| !names.contains(own)).collect::<Vec<_>>());
+                }
+                let blank = schema::blank(item);
+                let rows = names.into_iter().flat_map(|name| {
+                    let inside = value.get(name).unwrap_or(&blank);
+                    self.rows(name, item, &place.inside(name), inside, depth + 1, cx)
+                });
+                let mut rows: Vec<_> = rows.collect();
+                if !rows.is_empty() {
+                    rows.splice(0..0, one(div().into_any_element()));
+                }
+                rows
+            }
             Kind::Optional(inner) => {
                 let (inspector, at, on) = (cx.entity(), place.clone(), !value.is_null());
                 let new = if on {
@@ -808,13 +845,17 @@ impl Inspector {
         let id = known.shown.as_ref()?.id;
         let wrong = (known.wrong())
             .find(|wrong| wrong.component == component && wrong.entities.contains(&id))?;
+        Some(self.told(&wrong, cx))
+    }
+
+    fn told(&self, wrong: &Wrong, cx: &App) -> AnyElement {
         let error = wrong.error;
-        let place = source::Spot::of_error(wrong.file, error);
+        let place = source::Spot::of_error(&wrong.file, error);
         let danger = Tone::Danger.of(cx);
         let line = error.line.map(|line| format!("Line {line}: "));
         let model = self.model.clone();
         let words = div()
-            .id(SharedString::from(format!("{component}-error")))
+            .id(SharedString::from(format!("{}-error", wrong.component)))
             .flex()
             .gap_1p5()
             .p_1p5()
@@ -842,7 +883,76 @@ impl Inspector {
             .on_click(move |_, _, cx| {
                 model.update(cx, |_, cx| cx.emit(ShowText(place.clone())));
             });
-        Some(words.into_any_element())
+        words.into_any_element()
+    }
+
+    /// The shown material on a sphere, with its fields.
+    fn material(&self, material: &Material, cx: &Context<Self>) -> AnyElement {
+        let known = &self.model.read(cx).known;
+        let files = known.materials.iter().flat_map(|all| &all.files);
+        let users = files.filter(|file| file.file == material.file);
+        let users = match users.map(|file| file.entities.len()).sum() {
+            0 => "Nothing in the scene has it".into(),
+            1 => "One thing in the scene has it".into(),
+            count => format!("{count} things in the scene have it, and all change with it"),
+        };
+        let fields = (material.value.as_ref().zip(self.kinds.get(MATERIAL)))
+            .map(|(value, kind)| self.rows("", kind, &Place::component(MATERIAL), value, 0, cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(self.ball.clone())
+            .child(
+                (div().text_xs().text_center())
+                    .text_color(Tone::Quiet.of(cx))
+                    .child(users),
+            )
+            .children(fields.into_iter().flatten())
+            .into_any_element()
+    }
+
+    /// What stands above an entity's components, and those.
+    fn entity(&self, shown: &Thing, cx: &Context<Self>) -> (Heading, Vec<AnyElement>) {
+        let known = &self.model.read(cx).known;
+        let (image, tone) = entity_icon(shown);
+        let more = known.selected().len().saturating_sub(1);
+        let title = match more {
+            0 => label(shown),
+            more => format!("{} and {more} more", label(shown)),
+        };
+        let add = self.add(&shown.components, cx).into_any_element();
+        let mut names: Vec<&String> = shown.components.keys().collect();
+        names.sort_by_key(|name| {
+            FIRST
+                .iter()
+                .position(|first| first == name)
+                .unwrap_or(FIRST.len())
+        });
+        let gone = (shown.changed.iter())
+            .filter(|name| !shown.components.contains_key(*name) && self.is_changed(name, cx));
+        let gone = gone.map(|name| {
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .h(ROW)
+                .pl_1p5()
+                .rounded(FIELD)
+                .bg(Tone::Ground.of(cx))
+                .text_sm()
+                .text_color(Tone::Quiet.of(cx))
+                .child(
+                    (div().flex_1().min_w_0().truncate())
+                        .child(format!("{name} is taken off here")),
+                )
+                .child(self.revert(name, cx))
+                .into_any_element()
+        });
+        let components = (names.into_iter())
+            .map(|name| self.component(name, &shown.components[name], cx))
+            .chain(gone);
+        ((image, tone, title, add), components.collect())
     }
 
     fn component(&self, name: &str, value: &Value, cx: &Context<Self>) -> AnyElement {
@@ -915,6 +1025,12 @@ impl Inspector {
         };
         if !folded {
             rows.extend(self.wrong(name, cx));
+        }
+        if name == "Material"
+            && !folded
+            && let Some(material) = &self.model.read(cx).known.material
+        {
+            rows.push(self.material(material, cx));
         }
         if name == "Model" && !folded && !self.model.read(cx).known.animations.is_empty() {
             rows.push(self.playback.clone().into_any_element());
@@ -1157,7 +1273,31 @@ impl Render for Inspector {
                 }
             }),
         );
-        let Some(shown) = &known.shown else {
+        let (heading, list) = if let Some(file) = &self.model.read(cx).opened {
+            let path = Path::new(ASSETS).join(file);
+            let material = (known.material.iter()).find(|material| material.file == *file);
+            let wrong = (known.wrong()).find(|wrong| Path::new(&wrong.file) == path);
+            let card = div()
+                .p_2()
+                .rounded(FIELD)
+                .bg(Tone::Ground.of(cx))
+                .children(material.map(|material| self.material(material, cx)))
+                .children(wrong.map(|wrong| self.told(&wrong, cx)));
+            let close = Button::new("close-material")
+                .icon(icon("x").size(SMALL_ICON).color(Tone::Quiet.of(cx)))
+                .accessibility_label("Close the material")
+                .variant(ButtonVariant::Ghost)
+                .size(ControlSize::Small)
+                .on_click(cx.listener(|inspector, _, _, cx| {
+                    (inspector.model).update(cx, |model, cx| model.open_material(None, cx));
+                }));
+            let (image, tone) = files::Kind::Material.icon();
+            let title = File::new(path).title().0;
+            let heading = (image, tone, title, close.into_any_element());
+            (heading, vec![card.into_any_element()])
+        } else if let Some(shown) = &known.shown {
+            self.entity(shown, cx)
+        } else {
             let (image, why) = match known.status {
                 Some(_) => (
                     "mouse-pointer-click",
@@ -1167,8 +1307,7 @@ impl Render for Inspector {
             };
             return base.child(empty(image, why, cx));
         };
-        let (image, tone) = entity_icon(shown);
-        let more = known.selected().len().saturating_sub(1);
+        let (image, tone, title, button) = heading;
         let heading = div()
             .flex()
             .flex_none()
@@ -1178,41 +1317,8 @@ impl Render for Inspector {
             .h(BAR)
             .text_sm()
             .child(glyph(image, tone, cx))
-            .child(div().flex_1().min_w_0().truncate().child(match more {
-                0 => label(shown),
-                more => format!("{} and {more} more", label(shown)),
-            }))
-            .child(self.add(&shown.components, cx));
-        let mut names: Vec<&String> = shown.components.keys().collect();
-        names.sort_by_key(|name| {
-            FIRST
-                .iter()
-                .position(|first| first == name)
-                .unwrap_or(FIRST.len())
-        });
-        let gone = (shown.changed.iter())
-            .filter(|name| !shown.components.contains_key(*name) && self.is_changed(name, cx));
-        let gone = gone.map(|name| {
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .h(ROW)
-                .pl_1p5()
-                .rounded(FIELD)
-                .bg(Tone::Ground.of(cx))
-                .text_sm()
-                .text_color(Tone::Quiet.of(cx))
-                .child(
-                    (div().flex_1().min_w_0().truncate())
-                        .child(format!("{name} is taken off here")),
-                )
-                .child(self.revert(name, cx))
-                .into_any_element()
-        });
-        let components = (names.into_iter())
-            .map(|name| self.component(name, &shown.components[name], cx))
-            .chain(gone);
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .child(button);
         let list = div()
             .flex()
             .flex_col()
@@ -1220,7 +1326,7 @@ impl Render for Inspector {
             .pb_1()
             .pl_1()
             .pr(SCROLLBAR)
-            .children(components.collect::<Vec<_>>());
+            .children(list);
         let (moving, releasing) = (cx.entity(), cx.entity());
         // A number's drag goes on wherever the pointer is, so the window's own listeners follow it.
         let follow = canvas(

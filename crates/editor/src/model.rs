@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::{
     engine::{Engine, News},
     files::{Kind, Listing, write_whole},
-    known::{Branch, ICONS, Known, label},
+    known::{Branch, ICONS, Known, MATERIAL, Material, label},
     life::{Happening, Life},
     presets::{Preset, SCATTER},
     project,
@@ -32,11 +32,14 @@ const WATCH: Duration = Duration::from_millis(500);
 const HITCH: Duration = Duration::from_secs(1);
 /// What a file becomes when it is put into the scene: its kind, the component that names it, and the directory of the
 /// project that the name starts from. An engine without the component can't use the file.
-const USES: [(Kind, &str, &str); 3] = [
+const USES: [(Kind, &str, &str); 4] = [
     (Kind::Model, "Model", project::ASSETS),
     (Kind::Scene, "Instance", ""),
     (Kind::Script, "Script", ""),
+    (Kind::Material, "Material", project::ASSETS),
 ];
+/// Those that go onto an entity and don't become one.
+const WORN: [Kind; 2] = [Kind::Script, Kind::Material];
 /// The console keeps this many lines, and drops the oldest `LOG_CUT` at once when it has more.
 const LOG_MOST: usize = 10_000;
 const LOG_CUT: usize = 1_000;
@@ -78,6 +81,8 @@ pub struct Model {
     /// It runs, and shows nothing new: a long step, or a scene being loaded.
     pub working: bool,
     pub known: Known,
+    /// The material file that was opened from the assets, by its path in there. Else the shown entity's is shown.
+    pub opened: Option<String>,
     reading: Reading,
     reading_files: Reading,
     stream: Stream,
@@ -159,6 +164,7 @@ impl Model {
             frames_per_second: None,
             working: false,
             known: Known::default(),
+            opened: None,
             reading: Reading::Idle,
             reading_files: Reading::Idle,
             stream: Stream::Idle,
@@ -324,6 +330,9 @@ impl Model {
         };
         let same = self.known.status.as_ref().map(seen) == Some(seen(&status));
         self.scene.clone_from(&status.scene);
+        if self.known.selected() != status.selected {
+            self.opened = None;
+        }
         self.known.status = Some(status);
         if !same {
             self.read(cx);
@@ -382,6 +391,7 @@ impl Model {
                 if std::mem::replace(&mut model.reading, Reading::Idle) == Reading::Outdated {
                     model.read(cx);
                 }
+                model.read_materials(cx);
                 cx.notify();
             })
         })
@@ -438,12 +448,65 @@ impl Model {
         .detach();
     }
 
+    /// Reads the materials, and all of the one that is shown.
+    pub fn read_materials(&mut self, cx: &mut Context<Self>) {
+        // In a component a name that is empty is none.
+        let named = |component: &str, field: &str| {
+            let name = self.known.value(component)?.pointer(field)?.as_str()?;
+            Some(name.to_string()).filter(|name| !name.is_empty())
+        };
+        if !self.known.has_type("Material") {
+            return;
+        }
+        let shown = self.known.shown.as_ref().map(|shown| shown.id);
+        let id = shown.filter(|_| named("Model", "").is_some());
+        let (opened, file) = (self.opened.clone(), named("Material", "/file"));
+        let file = opened.clone().or(file);
+        let ask = Command::Materials {
+            id,
+            file: file.clone(),
+        };
+        let (run, answer) = (self.run, self.quietly(ask, None));
+        cx.spawn(async move |model, cx| {
+            let answer = answer.await;
+            model.update(cx, |model, cx| {
+                // What was opened or selected meanwhile is asked for by itself.
+                let now = model.known.shown.as_ref().map(|shown| shown.id);
+                if run != model.run || model.opened != opened || now != shown {
+                    return;
+                }
+                let materials = match answer {
+                    Some(Ok(Reply::Materials(materials))) => Some(materials),
+                    _ => None,
+                };
+                model.known.material = file.zip(materials.as_ref()).map(|(file, materials)| {
+                    let value = materials.value.clone();
+                    Material { file, value }
+                });
+                model.known.materials = materials;
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    /// Shows a material file in the inspector, or what the scene has selected.
+    pub fn open_material(&mut self, file: Option<String>, cx: &mut Context<Self>) {
+        self.opened = file;
+        self.read_materials(cx);
+        cx.notify();
+    }
+
     /// Opens a file of the project where files of its kind are changed.
-    pub fn open(&self, file: &Path, cx: &mut Context<Self>) {
+    pub fn open(&mut self, file: &Path, cx: &mut Context<Self>) {
         let path = self.project.join(file);
         match Kind::of(file) {
             Kind::Scene => cx.emit(OpenScene(path)),
             Kind::Script | Kind::Text => cx.emit(ShowText(Spot::of_file(file))),
+            Kind::Material => match within(file, project::ASSETS) {
+                Ok(file) => self.open_material(Some(file), cx),
+                Err(why) => cx.emit(Refused::Because(why)),
+            },
             _ => cx.open_with_system(&path),
         }
     }
@@ -512,30 +575,34 @@ impl Model {
         self.gestures
     }
 
-    /// Puts a value in the shown entity, here at once and in the engine as soon as it keeps up.
+    /// Puts a value in the shown entity or material, here at once and in the engine as soon as it keeps up.
     pub fn edit(&mut self, place: &Place, new: Value, gesture: u64, cx: &mut Context<Self>) {
-        let Some(shown) = &mut self.known.shown else {
-            return;
-        };
-        let id = shown.id;
-        let Some(component) = shown.components.get_mut(&place.component) else {
+        let Some(component) = self.known.value_mut(&place.component) else {
             return;
         };
         let Some(edit) = place.edit(component, new) else {
             return;
         };
         schema::apply(component, &edit);
-        let command = match edit.path.is_empty() {
-            true => Command::Insert {
-                id,
-                components: Components::from([(place.component.clone(), edit.value)]),
+        let schema::Edit { path, value } = edit;
+        let command = match (&self.known.material, &self.known.shown) {
+            (Some(material), _) if place.component == MATERIAL => Command::SetMaterial {
+                file: material.file.clone(),
+                path,
+                // A file need not say that there is no picture.
+                value: Some(value).filter(|value| value != "").unwrap_or_default(),
             },
-            false => Command::Set {
-                id,
+            (_, Some(Thing { id, .. })) if path.is_empty() => Command::Insert {
+                id: *id,
+                components: Components::from([(place.component.clone(), value)]),
+            },
+            (_, Some(Thing { id, .. })) => Command::Set {
+                id: *id,
                 component: place.component.clone(),
-                path: edit.path,
-                value: edit.value,
+                path,
+                value,
             },
+            _ => return,
         };
         match std::mem::replace(&mut self.stream, Stream::Idle) {
             Stream::Waiting(asked) | Stream::Behind(asked, _) if asked == gesture => {
@@ -682,15 +749,26 @@ impl Model {
         write_whole(&path, text)
     }
 
-    /// Puts a file of the project into the scene: a script onto `target`, anything else as an entity of its own, under
-    /// `target` if there is one.
+    /// Puts a file of the project into the scene: a script or a material onto `target`, anything else as an entity of its
+    /// own, under `target` if there is one.
     pub fn put(&self, path: &Path, kind: Kind, target: Option<Id>, cx: &mut Context<Self>) {
-        match (kind, target, self.component_of(path, kind)) {
+        let bare = |id: &Id| {
+            let entity = self.known.entities.iter().find(|entity| entity.id == *id);
+            let has = |entity: &Thing, name| entity.components.contains_key(name);
+            !id.is_inner() && !entity.is_some_and(|it| has(it, "Shape") || has(it, "Model"))
+        };
+        match (WORN.contains(&kind), target, self.component_of(path, kind)) {
             (_, _, Err(why)) => cx.emit(Refused::Because(why)),
-            (Kind::Script, None, _) => {
-                cx.emit(Refused::Because("Drop a script on an entity.".into()));
+            (true, None, _) => {
+                cx.emit(Refused::Because(
+                    "Drop it on something in the scene.".into(),
+                ));
             }
-            (Kind::Script, Some(id), Ok(components)) => {
+            (true, Some(id), _) if kind == Kind::Material && bare(&id) => {
+                let why = "Only shapes, models and their parts are made of a material.";
+                cx.emit(Refused::Because(why.into()));
+            }
+            (true, Some(id), Ok(components)) => {
                 self.tell(Command::Insert { id, components }, cx);
                 // So that it is seen which one got it.
                 self.tell(Command::Select { ids: vec![id] }, cx);
@@ -702,35 +780,31 @@ impl Model {
     /// What names a file in the scene, and the entity after it if it gets one of its own. Or why it can't be there.
     fn component_of(&self, path: &Path, kind: Kind) -> Result<Components, String> {
         let (_, component, from) = (USES.iter().find(|(used, ..)| *used == kind))
-            .ok_or("Only models, scenes and scripts can be put into a scene.")?;
-        let file = (path.strip_prefix(from))
-            .map_err(|_| format!("The engine only finds it in the {from} folder."))?;
-        let file: Vec<_> = (file.components().map(Component::as_os_str))
-            .map(|part| part.to_string_lossy())
-            .collect();
+            .ok_or("Only models, scenes, scripts and materials can be put into a scene.")?;
+        let file = within(path, from)?;
         let known = (self.known.types.iter()).find(|known| known.name == *component);
         let value = known
-            .and_then(|known| schema::naming(&known.default, &file.join("/")))
+            .and_then(|known| schema::naming(&known.default, &file))
             .ok_or_else(|| format!("This engine has no {component} component."))?;
         let mut components = Components::from([(component.to_string(), value)]);
-        if kind != Kind::Script {
+        if !WORN.contains(&kind) {
             let name = path.file_stem().unwrap_or_default().to_string_lossy();
             components.insert("Name".into(), Value::String(name.into()));
         }
         Ok(components)
     }
 
-    /// Like `put`, at a point of the view, in its pixels: a script onto what is seen there, anything else where the sight
-    /// ends, at the top of the scene.
+    /// Like `put`, at a point of the view, in its pixels: a script or a material onto what is seen there, anything else
+    /// where the sight ends, at the top of the scene.
     pub fn put_at(&self, path: PathBuf, kind: Kind, (x, y): (f32, f32), cx: &mut Context<Self>) {
         let picked = self.ask(Command::Pick { x, y }, cx);
         cx.spawn(async move |model, cx| {
             let Some(Reply::Picked(picked)) = picked.await else {
                 return;
             };
-            let put = |model: &mut Self, cx: &mut Context<Self>| match kind {
-                Kind::Script => model.put(&path, kind, picked.and_then(|picked| picked.id), cx),
-                _ => match model.component_of(&path, kind) {
+            let put = |model: &mut Self, cx: &mut Context<Self>| match WORN.contains(&kind) {
+                true => model.put(&path, kind, picked.and_then(|picked| picked.id), cx),
+                false => match model.component_of(&path, kind) {
                     Err(why) => cx.emit(Refused::Because(why)),
                     Ok(mut components) => {
                         // In the sky there is no place: the engine's own.
@@ -834,6 +908,15 @@ impl Model {
             engine.kill();
         }
     }
+}
+
+/// What the engine calls a file that it looks for in a folder of the project.
+fn within(path: &Path, from: &str) -> Result<String, String> {
+    let file = (path.strip_prefix(from))
+        .map_err(|_| format!("The engine only finds it in the {from} folder."))?;
+    let parts = file.components().map(Component::as_os_str);
+    let parts: Vec<_> = parts.map(|part| part.to_string_lossy()).collect();
+    Ok(parts.join("/"))
 }
 
 #[cfg(test)]

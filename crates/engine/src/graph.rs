@@ -355,9 +355,11 @@ pub fn told(file: &str, ScriptError { line, column, text }: &ScriptError) -> Str
 
 pub fn misread(error: &serde_json::Error) -> ScriptError {
     let place = format!(" at line {} column {}", error.line(), error.column());
+    // What is wrong with the whole has no place.
+    let is_placed = error.line() > 0;
     ScriptError {
-        line: Some(error.line() as u32),
-        column: Some(error.column().max(1) as u32),
+        line: is_placed.then_some(error.line() as u32),
+        column: is_placed.then_some(error.column().max(1) as u32),
         text: error.to_string().replace(&place, ""),
     }
 }

@@ -12,8 +12,9 @@ use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::{
     Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfigBuilder,
     DirectionalLightShadowMap, EnvironmentMapLight, GeneratedEnvironmentMapLight,
+    ShadowFilteringMethod,
 };
-use bevy::pbr::{AtmosphereSettings, ScreenSpaceAmbientOcclusion};
+use bevy::pbr::{AtmosphereSettings, ContactShadows, ScreenSpaceAmbientOcclusion};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::render_resource::{
@@ -106,7 +107,8 @@ pub enum Edges {
     /// Smooths the steps in each finished picture.
     #[default]
     Smooth,
-    /// Takes the pictures before into account as well: the smoothest, but fast things can leave a trace.
+    /// Takes the pictures before into account as well: the smoothest, but fast things can leave a trace. Shadows are softer,
+    /// and lights with `contact_shadows_enabled` also have the small ones, such as under a shoe.
     Temporal,
     /// Draws edges four times as fine. No occlusion with it.
     Multisampled,
@@ -486,6 +488,7 @@ fn surround(
         let mut camera = commands.entity(camera);
         camera
             .remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion)>()
+            .remove::<ContactShadows>()
             .remove::<AtmosphereEnvironmentMapLight>()
             .remove::<OfSky>()
             .insert((
@@ -508,6 +511,8 @@ fn surround(
                     highlights: section,
                 },
                 samples,
+                // Taken away, the renderer would go on with the last.
+                ShadowFilteringMethod::Gaussian,
             ));
         let cube = &shown.cube;
         match around.sky {
@@ -566,7 +571,12 @@ fn surround(
                 });
             }
             Edges::Temporal => {
-                camera.insert(TemporalAntiAliasing::default());
+                // Both draw with noise that changes, which only this makes smooth. Contact shadows are of the lights that ask.
+                camera.insert((
+                    TemporalAntiAliasing::default(),
+                    ShadowFilteringMethod::Temporal,
+                    ContactShadows::default(),
+                ));
             }
             Edges::Off | Edges::Multisampled => {}
         }

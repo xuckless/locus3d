@@ -2,9 +2,10 @@
 //! its schemas describe the types and not their JSON (enum variants, newtypes and vectors are written differently).
 
 use std::any::TypeId;
+use std::ops::RangeInclusive;
 
 use bevy::reflect::enums::VariantInfo;
-use bevy::reflect::{ReflectSerialize, TypeInfo, TypeRegistry};
+use bevy::reflect::{NamedField, ReflectSerialize, TypeInfo, TypeRegistry};
 use serde_json::{Map, Value, json};
 
 /// How the primitive types look, by type path.
@@ -47,16 +48,25 @@ pub fn schema(registry: &TypeRegistry, type_id: TypeId) -> Value {
             .collect();
         json!({ "type": "object", "properties": fields, "additionalProperties": false })
     };
+    // A number may say its range, as in `#[reflect(@0.0..=1.0_f32)]`.
+    let field = |field: &NamedField| {
+        let mut schema = of(field.type_id());
+        if let Some(range) = field.get_attribute::<RangeInclusive<f32>>() {
+            let number = match schema.get("anyOf") {
+                Some(_) => &mut schema["anyOf"][1],
+                None => &mut schema,
+            };
+            number["minimum"] = json!(range.start());
+            number["maximum"] = json!(range.end());
+        }
+        (field.name(), schema)
+    };
     let mut schema = match info {
         // glam writes vectors and quaternions as arrays.
         TypeInfo::Struct(info) if path.starts_with("glam::") => {
             list(info.iter().map(|field| of(field.type_id())).collect())
         }
-        TypeInfo::Struct(info) => object(
-            info.iter()
-                .map(|field| (field.name(), of(field.type_id())))
-                .collect(),
-        ),
+        TypeInfo::Struct(info) => object(info.iter().map(field).collect()),
         TypeInfo::TupleStruct(info) if info.field_len() == 1 => {
             of(info.field_at(0).expect("one field").type_id())
         }
@@ -78,12 +88,7 @@ pub fn schema(registry: &TypeRegistry, type_id: TypeId) -> Value {
             let variant = |variant: &VariantInfo| {
                 let value = match variant {
                     VariantInfo::Unit(unit) => return json!({ "const": unit.name() }),
-                    VariantInfo::Struct(fields) => object(
-                        fields
-                            .iter()
-                            .map(|field| (field.name(), of(field.type_id())))
-                            .collect(),
-                    ),
+                    VariantInfo::Struct(fields) => object(fields.iter().map(field).collect()),
                     VariantInfo::Tuple(fields) if fields.field_len() == 1 => {
                         of(fields.field_at(0).expect("one field").type_id())
                     }

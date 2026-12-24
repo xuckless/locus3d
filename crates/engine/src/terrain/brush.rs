@@ -375,7 +375,11 @@ pub fn sculpt(
             (before, after)
         }
     };
-    let state = |records, ground| State { records, ground };
+    let state = |records, ground| State {
+        records,
+        ground,
+        ..default()
+    };
     edit::note(
         world,
         state(before_it, before),

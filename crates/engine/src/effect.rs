@@ -175,10 +175,16 @@ pub enum EffectLook {
         /// A PNG or JPEG file in `assets/`.
         file: String,
         /// How many pictures it has beside and below each other. They are shown one after the other over the life.
+        #[reflect(default = "one_picture")]
         frames: UVec2,
         /// Each is turned another way.
+        #[reflect(default)]
         turned: bool,
     },
+}
+
+fn one_picture() -> UVec2 {
+    UVec2::ONE
 }
 
 #[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]

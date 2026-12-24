@@ -61,6 +61,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Animation graph and blending, root motion, foot IK by raycast; tried on Blender Studio's Rain, on stairs and slopes
 - [x] Active ragdoll (`Ragdoll`): follows the animation by its muscles, staggers, falls, lies still, gets up; bodies by themselves for Rigify and CloudRig, tried on Rain, down stairs
 - [x] Joint limits of our own, as Avian's spherical ones measure wrong
+- [ ] A knee goes up to 24 degrees past its end when the body lies on it
 - [ ] Report those to Avian: swing is measured on the wrong axis, twist is distorted at large swing (`spikes/ragdoll/README.md`)
 - [x] What 12 substeps cost: 0.1 ms a tick without, 1 ms with 20 ragdolls; only while one is awake (`spikes/ragdoll/README.md`)
 - [ ] Motion matching
@@ -72,32 +73,50 @@ Begun: terrain and sky (branch `world`).
 - [x] `Environment`: exposure, a sky that gives light, tone, contrast, occlusion and antialiasing, for every camera of a scene
 - [x] Skies: a picture (HDR, EXR) or an atmosphere with the time of day by the sun; bloom; haze by distance
 - [x] Materials as files (`.material.json`): pictures for colour, normal, roughness, metallic, occlusion, emission and height; tiling in metres on a `Shape`, in place of what a `Model` says for any part of it, cooked for the GPU
-- [ ] Materials, further: an inspector for them; surfaces of a terrain by material; coats, cloth and glass
-- [ ] Soft sun shadows, as wide as the sun is: Bevy has them only behind an experimental feature; skin that light goes into
+- [x] Surfaces of a terrain by material file, as walls have; `Scatter` only where a surface is painted
+- [x] Materials in the editor: a new one from the assets, its fields in the inspector below a sphere that follows them, dropped on a thing in the view or the tree, and undo for all of it, by the command `set_material`
+- [ ] Materials, further: coats, cloth and glass; a material that is renamed keeps its users
+- [x] Softer shadows and contact shadows with `Temporal` edges; without, their noise is seen
+- [ ] Sun shadows that widen with distance: Bevy has them only behind an experimental feature (`experimental_pbr_pcss`)
+- [ ] Skin that light goes into: Bevy 0.20 has none. Its light through thin things (`diffuse_transmission`) gives hands and wrists patches with hard edges and leaves ears as they were; it is for leaves and paper, and worth a field of the material file for those
 - [x] Terrain: a heightmap with up to four surfaces mixed by a weightmap, finer near each camera, and Avian's heightfield as its `Solid`
 - [x] Sculpting and painting a terrain as commands, a stroke being one edit; its files show their changes by themselves
 - [x] Brushes in the editor's view for sculpting and painting, with a ring on the ground
 - [x] `Scatter`: copies of a `Model` by density, slope, height and seed, which follow the ground
-- [ ] Terrain, further: scatter only where a surface is painted, and from Geometry Nodes; brushes/CSG ported from Jackdaw
-- [ ] Streaming: spatial grid, async I/O, HLOD, virtual textures
-- [ ] Desktop: meshlets, Solari ray tracing. Android: plain raster. One material source for both
+- [ ] Terrain, further: scatter from Geometry Nodes; cooked pictures for its surfaces, which take the GPU four times the memory; brushes/CSG ported from Jackdaw
+- [ ] Streaming: a world cut into cells by a grid, in files of their own; loaded and let go around whoever looks or plays, off the main thread, without a stutter; ids, references, signals and saves hold across cells; terrain in tiles
+- [ ] Far things: levels of detail for every model, made by the cooker; whole cells as one far mesh (HLOD); far trees as pictures
+- [ ] Large coordinates: no shaking 100 km from the middle, in physics and picture
+- [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget
+- [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles
+- [ ] Ray tracing on the desktop (Solari): light that bounces, soft shadows, reflections, with a denoiser of a permissive licence; a choice in `Environment`, and the plain picture wherever the GPU can't
+- [ ] Android: plain raster. One material source for both
 
 ## Phase 5: Simulation and effects
 
-- [ ] GPU XPBD solver: cloth, strand hair, jiggle, against bone colliders
-- [ ] Particles, ribbons, smoke (Hanabi) with collision and lighting
+- [ ] GPU solver (XPBD), in ticks, with the CPU as its measure in tests: distance, bend, volume and pins; the same input settles in the same way
+- [ ] Cloth: capes, skirts, flags; pinned by a vertex mask from Blender; against bone colliders, the world and itself; wind; torn when asked
+- [ ] Hair: strands from Blender's hair curves, guides simulated and the rest following; drawn as strands with their own light, as cards or a mesh far away and on Android
+- [ ] Jiggle: chains of bones for ponytails, tails and straps, on the CPU, for any rig
+- [ ] All three: set up in the editor and by commands, asleep when still or unseen, whole after a teleport, and together with the ragdoll
+- [x] Particles as files (`.effect.json`, on Hanabi): sparks, dust, smoke, fire and the trail of a weapon, by the component `Effect` or once by `burst`; on the ground, lit by the sun and the sky; the same in every run, but for the order in which clouds cover each other
+- [ ] Particles that point lights and shadow maps light, that haze covers, and that walls stop as well as the ground
 - [ ] Spatial audio: HRTF, occlusion and reverb raycasts, mixing buses (bevy_seedling)
 
 ## Phase 6: NPCs and AI creation
 
-- [ ] Navmesh (Rerecast) and avoidance (Landmass); behaviour trees, utility AI
-- [ ] Local model worker (ort, llama.cpp) off the main loop: dialogue, planning, vision
+- [ ] Navmesh (Rerecast): made in the background from what is solid and from terrain, by tile, and anew where the world changed; areas with a cost, links for jumps and doors, several sizes of walker; shown in the editor
+- [ ] Finding a way and avoiding each other (Landmass), steering the same `Steer` as a player; crowds
+- [ ] Senses: sight by cone and ray, hearing from the sounds that play, touch; what was noticed is remembered and fades
+- [ ] Behaviour as files: trees and utility scores, with actions and conditions in scripts; what an NPC thinks can be read by a command and seen in the editor; the same in every run
+- [ ] Local models, in a process of their own, never waited for by a tick: dialogue as a stream, choosing among actions that exist, vision; answers recorded, so that a playtest repeats without a model; works without any model, and none is shipped or fetched unasked
 - [ ] Staging tools from ArtCraft: posing, kitbashing, camera blocking
 - [ ] Text or image to 3D mesh and textures through the cooker, behind a provider interface
 
-## Phase 7: Ship the slice (1.0)
+## Phase 7: Ship 1.0
 
-- [ ] The third-person action slice, start to finish
+A game made on the engine is not part of this for now. Each feature is proved by a test and an example instead.
+
 - [ ] Game UI and HUD, localisation (Fluent), controller focus
 - [ ] Saves, versioned serialisation, replays
 - [ ] Profiler: CPU flamegraph, GPU pass timers, memory, physics wireframes

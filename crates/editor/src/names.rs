@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::{
     files::{File, Listing},
-    known::{Known, label},
+    known::{Known, MATERIAL, label},
     project::ASSETS,
     schema::Place,
 };
@@ -25,7 +25,7 @@ pub enum Names {
     Entity,
 }
 
-const fn picture(ends: &'static [&'static str]) -> Names {
+const fn asset(ends: &'static [&'static str]) -> Names {
     Names::File {
         from: ASSETS,
         ends,
@@ -36,8 +36,10 @@ const fn picture(ends: &'static [&'static str]) -> Names {
 /// What the engine reads as a picture of a surface.
 const PICTURES: &[&str] = &[".png", ".jpg", ".jpeg"];
 
-/// By component and field; the field is empty for a component that is nothing but the name.
-const FIELDS: [(&str, &str, Names); 13] = [
+const MATERIALS: Names = asset(&[".material.json"]);
+
+/// By component and field, as `Place::ends` has it; the field is empty for a component that is nothing but the name.
+const FIELDS: [(&str, &str, Names); 23] = [
     (
         "Script",
         "file",
@@ -78,6 +80,7 @@ const FIELDS: [(&str, &str, Names); 13] = [
                 "tsconfig.json",
                 "package.json",
                 "package-lock.json",
+                ".material.json",
             ],
         },
     ),
@@ -85,21 +88,30 @@ const FIELDS: [(&str, &str, Names); 13] = [
     (
         "Environment",
         "Picture",
-        picture(&[".hdr", ".exr", ".png", ".jpg", ".jpeg"]),
+        asset(&[".hdr", ".exr", ".png", ".jpg", ".jpeg"]),
     ),
-    ("Terrain", "heights", picture(&[".png", ".raw", ".r16"])),
-    ("Terrain", "weights", picture(&[".png"])),
-    ("Terrain", "color", picture(PICTURES)),
-    ("Terrain", "normal", picture(PICTURES)),
-    ("Terrain", "roughness", picture(PICTURES)),
+    ("Terrain", "heights", asset(&[".png", ".raw", ".r16"])),
+    ("Terrain", "weights", asset(&[".png"])),
+    ("Terrain", "color", asset(PICTURES)),
+    ("Terrain", "normal", asset(PICTURES)),
+    ("Terrain", "roughness", asset(PICTURES)),
+    ("Material", "file", MATERIALS),
+    ("Material", "named.*", MATERIALS),
+    (MATERIAL, "pictures.color", asset(PICTURES)),
+    (MATERIAL, "pictures.normal", asset(PICTURES)),
+    (MATERIAL, "pictures.packed", asset(PICTURES)),
+    (MATERIAL, "pictures.occlusion", asset(PICTURES)),
+    (MATERIAL, "pictures.roughness", asset(PICTURES)),
+    (MATERIAL, "pictures.metallic", asset(PICTURES)),
+    (MATERIAL, "pictures.emission", asset(PICTURES)),
+    (MATERIAL, "pictures.height", asset(PICTURES)),
     ("Follow", "target", Names::Entity),
     ("Connections", "target", Names::Entity),
 ];
 
 /// What the field at a place names, if it names something.
 pub fn named(place: &Place) -> Option<Names> {
-    let field = place.field_name();
-    let row = (FIELDS.iter()).find(|(of, name, _)| *of == place.component && *name == field);
+    let row = (FIELDS.iter()).find(|(of, name, _)| *of == place.component && place.ends(name));
     row.map(|(.., names)| *names)
 }
 
@@ -115,7 +127,9 @@ impl Names {
                     .filter_map(|file| Some(file.path.strip_prefix(from).ok()?.to_str()?.into()))
                     .collect();
                 paths.sort();
-                let paths = paths.into_iter().map(|path| (path.clone(), json!(path)));
+                // Among materials the end that all have says nothing, and is long.
+                let short = |path: &str| path.trim_end_matches(".material.json").to_string();
+                let paths = paths.into_iter().map(|path| (short(&path), json!(path)));
                 [nothing].into_iter().chain(paths).collect()
             }
             Self::Animation => {
@@ -165,6 +179,7 @@ mod tests {
             "assets/noon.hdr",
             "assets/grass.jpg",
             "assets/hills.r16",
+            "assets/wood.material.json",
         ];
         let files = Listing {
             files: (files.iter().map(Path::new))
@@ -206,6 +221,16 @@ mod tests {
                 whole("Connections").inside("0").field("target"),
                 Some("Player (1) Entity 2 (2)"),
             ),
+            (whole("Material").field("file"), Some("None wood")),
+            (
+                whole("Material").field("named").inside("Bark"),
+                Some("None wood"),
+            ),
+            (
+                whole(MATERIAL).field("pictures").field("roughness"),
+                Some("None grass.jpg"),
+            ),
+            (whole(MATERIAL).field("roughness"), None),
             (whole("Name"), None),
         ];
         for (place, expected) in rows {

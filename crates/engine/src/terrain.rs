@@ -24,15 +24,17 @@ use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use image::RgbaImage;
-use locus_protocol::Hit;
+use locus_protocol::{Hit, Level};
 use rayon::prelude::*;
 
 use bevy_transform_interpolation::NoTransformEasing;
 
 use crate::cameras::place;
+use crate::graph::told;
 use crate::ids::SceneId;
+use crate::material::{self, MaterialFile, Pictures};
 use crate::script::{Project, inside};
-use crate::{execute, model, shape};
+use crate::{execute, model, server, shape};
 pub use brush::{Along, sculpt, waits};
 use field::Field;
 use files::{Files, Raster, SQUARE};
@@ -72,6 +74,9 @@ pub struct Terrain {
 #[reflect(Default)]
 #[type_path = "locus"]
 pub struct Layer {
+    /// A material file, such as "materials/moss.material.json", as walls have. It takes the place of all that follows. Of it
+    /// count the colour, normal, roughness and occlusion, and the width of its `tile`.
+    pub material: String,
     /// Pictures in `assets/`, or nothing.
     pub color: String,
     /// Its green is up, as Blender and glTF have it.
@@ -104,6 +109,7 @@ impl Default for Terrain {
 impl Default for Layer {
     fn default() -> Self {
         Self {
+            material: String::new(),
             color: String::new(),
             normal: String::new(),
             roughness: String::new(),
@@ -138,6 +144,13 @@ pub fn check_terrain(terrain: &mut Terrain) -> Result<(), String> {
     if (terrain.surfaces.iter()).any(|layer| layer.tile <= 0.0 || layer.rough < 0.0) {
         return Err("a surface's tile is above zero, and its rough not below".into());
     }
+    let mut named = terrain.surfaces.iter().map(|surface| &surface.material);
+    if !named.all(|file| file.is_empty() || material::is_file(file)) {
+        return Err(format!(
+            "a surface's material is a file inside the project's assets directory that ends in {}, such as \"materials/moss{0}\"",
+            material::ENDING
+        ));
+    }
     match files(terrain).all(|file| inside(Path::new(file))) {
         true => Ok(()),
         false => Err(
@@ -156,16 +169,58 @@ fn files(terrain: &Terrain) -> impl Iterator<Item = &str> {
         .filter(|file| !file.is_empty())
 }
 
-/// A terrain with the versions of its files.
+impl Layer {
+    /// The same as a material file would say it, so that there is one kind of surface from here on.
+    fn look(&self) -> MaterialFile {
+        MaterialFile {
+            pictures: Pictures {
+                color: self.color.clone(),
+                normal: self.normal.clone(),
+                roughness: self.roughness.clone(),
+                ..default()
+            },
+            base_color: self.tint,
+            roughness: Some(self.rough),
+            tile: Vec2::splat(self.tile),
+            ..default()
+        }
+    }
+}
+
+/// A terrain with what its surfaces are made of, and the versions of all their pictures and its own.
 #[derive(Clone, PartialEq)]
-struct Version(Terrain, Vec<u64>);
+struct Version(Terrain, Vec<MaterialFile>, Vec<u64>);
 
 impl Version {
-    fn now(terrain: &Terrain, world: &mut World) -> Self {
-        let assets = world.resource::<Project>().0.join("assets");
+    /// With what is wrong with a material file, in whose place there is a plain look.
+    fn now(terrain: &Terrain, world: &mut World) -> (Self, Option<String>) {
+        let project = world.resource::<Project>().0.clone();
+        let assets = project.join("assets");
+        let registry = world.resource::<AppTypeRegistry>().clone();
         let mut known = world.resource_mut::<Files>();
-        let versions = files(terrain).map(|file| known.version(&assets, file));
-        Self(terrain.clone(), versions.collect())
+        let mut looks = Vec::new();
+        let mut trouble = None;
+        for layer in &terrain.surfaces {
+            looks.push(match &*layer.material {
+                "" => layer.look(),
+                file => {
+                    // It is watched from now on, right or wrong.
+                    known.version(&assets, file);
+                    let read = material::read(&registry.read(), &project, file);
+                    read.unwrap_or_else(|error| {
+                        trouble = Some(told(file, &error));
+                        MaterialFile::default()
+                    })
+                }
+            });
+        }
+        let own = [&*terrain.heights, &*terrain.weights].into_iter();
+        let pictures = own.chain(looks.iter().flat_map(MaterialFile::files));
+        let versions = pictures
+            .filter(|file| !file.is_empty())
+            .map(|file| known.version(&assets, file))
+            .collect();
+        (Self(terrain.clone(), looks, versions), trouble)
     }
 }
 
@@ -181,6 +236,7 @@ struct Read {
     weights: Image,
     colors: Image,
     normals: Image,
+    painted: RgbaImage,
     /// Of all tiles, along X first.
     tiles: Vec<Aabb>,
 }
@@ -190,6 +246,8 @@ pub struct Land {
     key: u64,
     version: Version,
     pub field: Field,
+    /// The weights, for what grows on one surface alone.
+    painted: RgbaImage,
     material: Handle<GroundMaterial>,
     heights: Handle<Image>,
     slopes: Handle<Image>,
@@ -198,6 +256,23 @@ pub struct Land {
     grids: Vec<Handle<Mesh>>,
     reach: Reach,
     tiles: Vec<Aabb>,
+}
+
+impl Land {
+    fn has(&self, surface: u32) -> bool {
+        (surface as usize) < self.version.1.len()
+    }
+
+    /// How much of the ground at a place is one of its surfaces.
+    fn share(&self, place: Vec2, surface: u32) -> f32 {
+        let side = self.painted.width();
+        let texel = ((place / self.field.size + 0.5) * side as f32).as_uvec2();
+        let texel = texel.min(UVec2::splat(side - 1));
+        let weights = &self.painted.get_pixel(texel.x, texel.y).0[..self.version.1.len()];
+        let all: f32 = weights.iter().copied().map(f32::from).sum();
+        let own = weights.get(surface as usize).copied().unwrap_or(0);
+        f32::from(own) / all.max(1.0)
+    }
 }
 
 /// Those in use and some more: every start and stop of the game puts the same terrain on new entities, and undo brings the
@@ -322,9 +397,21 @@ fn begin(mut entity: EntityWorldMut) {
         return;
     };
     entity.remove::<Coming>();
-    let version = entity.world_scope(|world| Version::now(&terrain, world));
+    let (version, trouble) = entity.world_scope(|world| Version::now(&terrain, world));
     let lands = &entity.world().resource::<Lands>().all;
-    let known = lands.iter().find(|land| land.version == version);
+    let known = match &trouble {
+        None => lands.iter().find(|land| land.version == version),
+        // As it was when all was well.
+        Some(_) => lands.iter().rfind(|land| land.version.0 == terrain),
+    };
+    if let Some(error) = trouble {
+        let then = match known {
+            Some(_) => "The ground stays as it was",
+            None => "Until it is right that surface is plain",
+        };
+        let error = format!("{error}. {then}");
+        server::say(entity.world(), Level::Error, "terrain", error);
+    }
     if let Some(key) = known.map(|land| land.key) {
         let id = entity.id();
         entity.world_scope(|world| show(world, id, key));
@@ -333,12 +420,29 @@ fn begin(mut entity: EntityWorldMut) {
     let files = entity.world().resource::<Files>();
     let drafts = [&terrain.heights, &terrain.weights].map(|file| files.draft(file).cloned());
     let assets = entity.world().resource::<Project>().0.join("assets");
-    let task = AsyncComputeTaskPool::get().spawn(async move { read(&terrain, drafts, assets) });
+    let looks = version.1.clone();
+    let work = async move { read(&terrain, &looks, drafts, assets) };
+    let task = AsyncComputeTaskPool::get().spawn(work);
     entity.insert(Coming(version, task));
+}
+
+/// Reads a terrain anew if something that it is made of has changed.
+fn renew(mut entity: EntityWorldMut) {
+    let Some(terrain) = entity.get::<Terrain>().cloned() else {
+        return;
+    };
+    let (now, _) = entity.world_scope(|world| Version::now(&terrain, world));
+    let lands = entity.world().resource::<Lands>();
+    let land = entity.get::<Ground>().and_then(|ground| lands.get(ground));
+    let coming = entity.get::<Coming>().map(|coming| &coming.0);
+    if coming.or(land.map(|land| &land.version)) != Some(&now) {
+        begin(entity);
+    }
 }
 
 fn read(
     terrain: &Terrain,
+    looks: &[MaterialFile],
     [heights, weights]: [Option<Raster>; 2],
     assets: PathBuf,
 ) -> Result<Read, String> {
@@ -366,12 +470,13 @@ fn read(
         (None, "") => RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 0])),
         (None, file) => pictures::read_weights(file, &assets)?,
     };
-    let [colors, normals] = pictures::of_layers(&terrain.surfaces, &assets)?;
+    let [colors, normals] = pictures::of_layers(looks, &assets)?;
     let across = field.cells / field.tile;
     Ok(Read {
         heights: pictures::of_heights(&field),
         slopes: pictures::of_slopes(&field),
-        weights: pictures::of_weights(weights),
+        weights: pictures::of_weights(weights.clone()),
+        painted: weights,
         colors,
         normals,
         tiles: (0..across * across)
@@ -457,24 +562,27 @@ fn grid(cells: u32, step: u32) -> Mesh {
 }
 
 fn make(world: &mut World, version: Version, read: Read) -> Land {
-    let terrain = &version.0;
     let field = read.field;
     // The widest squares are half a tile.
     let levels = field.tile.ilog2();
     let reach = Reach::new(room(&read.tiles), levels);
-    let of = |value: fn(&Layer) -> Vec4| {
-        std::array::from_fn::<_, LAYERS, _>(|at| terrain.surfaces.get(at).map_or(Vec4::ONE, value))
+    let of = |value: fn(&MaterialFile) -> Vec4| {
+        std::array::from_fn::<_, LAYERS, _>(|at| version.1.get(at).map_or(Vec4::ONE, value))
     };
     let numbers = Numbers {
-        tints: of(|layer| layer.tint.to_linear().to_vec3().extend(layer.rough)),
-        tiles: Vec4::from(of(|layer| Vec4::splat(layer.tile)).map(|tile| tile.x)),
+        tints: of(|look| {
+            let plain = look.plain();
+            let tint = plain.base_color.to_linear().to_vec3();
+            tint.extend(plain.perceptual_roughness)
+        }),
+        tiles: Vec4::from(of(|look| Vec4::splat(look.tile.x)).map(|tile| tile.x)),
         size: field.size,
         cells: field.cells,
         cells_of_tile: field.tile,
         reach: reach.near,
         room: reach.room,
         levels,
-        layers: terrain.surfaces.len() as u32,
+        layers: version.1.len() as u32,
     };
     let mut images = world.resource_mut::<Assets<Image>>();
     let [heights, slopes, weights] =
@@ -512,6 +620,7 @@ fn make(world: &mut World, version: Version, read: Read) -> Land {
             .collect(),
         reach,
         tiles: read.tiles,
+        painted: read.painted,
         field,
     }
 }
@@ -624,15 +733,46 @@ fn send(
     }
 }
 
-fn paint(world: &mut World, land: &Land, draft: &Raster, squares: &[[u32; 2]]) {
+/// The entities that show a land.
+fn showing(world: &mut World, key: u64) -> Vec<Entity> {
+    let mut grounds = world.query::<(Entity, &Ground)>();
+    let showing = (grounds.iter(world)).filter(|(_, ground)| ground.0 == key);
+    showing.map(|(entity, _)| entity).collect()
+}
+
+/// The ground under squares of a picture whose texels are so far from one another, and a texel around them.
+fn under(squares: &[[u32; 2]], step: Vec2, size: Vec2) -> Vec<Rect> {
+    let ground = |square: &[u32; 2]| {
+        let from = UVec2::from(*square) * SQUARE;
+        let [from, to] = [from.as_vec2() - 1.0, (from + SQUARE).as_vec2() + 1.0]
+            .map(|at| at * step - size / 2.0);
+        Rect::from_corners(from, to)
+    };
+    squares.iter().map(ground).collect()
+}
+
+fn paint(world: &mut World, land: &mut Land, draft: &Raster, squares: &[[u32; 2]]) {
     for square in squares {
         let from = UVec2::from(*square) * SQUARE;
+        let weight = |x: u32, z: u32| {
+            let at = (from + uvec2(x, z)).min(UVec2::splat(draft.side - 1));
+            std::array::from_fn(|part| Raster::byte(draft.at(at.x, at.y)[part]))
+        };
         send(world, &land.weights, *square, || {
-            pictures::weights_from(SQUARE, |x, z| {
-                let at = (from + uvec2(x, z)).min(UVec2::splat(draft.side - 1));
-                std::array::from_fn(|part| Raster::byte(draft.at(at.x, at.y)[part]))
-            })
+            pictures::weights_from(SQUARE, weight)
         });
+        let to = (from + SQUARE).min(UVec2::splat(land.painted.width()));
+        for z in from.y..to.y {
+            for x in from.x..to.x {
+                let new = image::Rgba(weight(x - from.x, z - from.y));
+                land.painted.put_pixel(x, z, new);
+            }
+        }
+    }
+    let size = land.field.size;
+    let changed = under(squares, size / draft.side as f32, size);
+    for entity in showing(world, land.key) {
+        scatter::follow(world, entity, land, &changed, scatter::Why::Painted);
     }
 }
 
@@ -687,12 +827,8 @@ fn raise(world: &mut World, land: &mut Land, draft: &Raster, squares: &[[u32; 2]
         let [x, z] = *tile;
         land.tiles[(z * across + x) as usize] = tile_box(field, uvec2(x, z));
     }
+    let showing = showing(world, land.key);
     let mut boxes = world.query::<(&Tile, &ChildOf, &mut Aabb)>();
-    let mut grounds = world.query::<(Entity, &Ground)>();
-    let showing: Vec<Entity> = (grounds.iter(world))
-        .filter(|(_, ground)| ground.0 == land.key)
-        .map(|(entity, _)| entity)
-        .collect();
     for (Tile(index), of, mut aabb) in boxes.iter_mut(world) {
         let at = [*index as u32 % across, *index as u32 / across];
         if touched.contains(&at) && showing.contains(&of.parent()) {
@@ -708,16 +844,9 @@ fn raise(world: &mut World, land: &mut Land, draft: &Raster, squares: &[[u32; 2]
             material.extension.numbers.room = land.reach.room;
         }
     }
-    let changed: Vec<Rect> = (squares.iter())
-        .map(|square| {
-            let from = UVec2::from(*square) * SQUARE;
-            let [from, to] = [from.as_vec2() - 1.0, (from + SQUARE).as_vec2()]
-                .map(|at| at * field.step() - field.size / 2.0);
-            Rect::from_corners(from, to)
-        })
-        .collect();
+    let changed = under(squares, land.field.step(), land.field.size);
     for entity in showing {
-        scatter::follow(world, entity, field, &changed);
+        scatter::follow(world, entity, land, &changed, scatter::Why::Raised);
     }
 }
 

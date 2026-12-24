@@ -14,7 +14,7 @@ use crate::effect;
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Placed, Source, Templates};
 use crate::look::Selection;
-use crate::material;
+use crate::material::{self, Texts};
 use crate::mode::Game;
 use crate::scene::SceneFile;
 use crate::script::Project;
@@ -50,6 +50,7 @@ pub struct State {
     pub records: Records,
     /// Of the pictures of terrains.
     pub ground: Squares,
+    pub materials: Texts,
 }
 
 struct Edit {
@@ -75,9 +76,18 @@ impl Edit {
         for (place, square) in next.before.ground {
             self.before.ground.entry(place).or_insert(square);
         }
+        for (file, text) in next.before.materials {
+            self.before.materials.entry(file).or_insert(text);
+        }
         self.after.records.extend(next.after.records);
         self.after.ground.extend(next.after.ground);
+        self.after.materials.extend(next.after.materials);
         Self::new(self.before, self.after)
+    }
+
+    /// Whether it is of what saving the scene writes. Material files are written at once.
+    fn is_of_scene(&self) -> bool {
+        !self.after.records.is_empty() || !self.after.ground.is_empty()
     }
 }
 
@@ -130,7 +140,10 @@ impl History {
     }
 
     pub fn unsaved(&self) -> bool {
-        self.saved != Some(self.done)
+        self.saved.is_none_or(|saved| {
+            let between = saved.min(self.done)..saved.max(self.done);
+            self.edits[between].iter().any(Edit::is_of_scene)
+        })
     }
 
     pub fn can_undo(&self) -> bool {
@@ -142,6 +155,9 @@ impl History {
     }
 
     fn push(&mut self, edit: Edit, gesture: Option<Gesture>) {
+        if !self.unsaved() {
+            self.saved = Some(self.done);
+        }
         self.edits.truncate(self.done);
         self.saved = self.saved.filter(|saved| *saved <= self.done);
         let begun = self.gesture.take().filter(|begun| Some(*begun) == gesture);
@@ -249,7 +265,7 @@ impl Draft<'_> {
                 .map_err(CommandError::BadValue)?;
         }
         let looks = |record: &Record| {
-            ["Material", "Model"].map(|name| record.components.get(name).cloned())
+            ["Material", "Model", "Terrain"].map(|name| record.components.get(name).cloned())
         };
         if was.as_ref().map(looks) != Some(looks(&record)) {
             let Project(project) = self.world.resource();
@@ -544,28 +560,33 @@ pub fn note(world: &mut World, before: State, after: State, gesture: Option<Gest
 pub fn undo(world: &mut World) -> Result<Reply, CommandError> {
     travel(world, |history| {
         history.done = history.done.checked_sub(1)?;
-        Some(history.edits[history.done].before.clone())
+        let edit = &history.edits[history.done];
+        Some((edit.after.materials.clone(), edit.before.clone()))
     })
 }
 
 pub fn redo(world: &mut World) -> Result<Reply, CommandError> {
     travel(world, |history| {
-        let state = history.edits.get(history.done)?.after.clone();
+        let edit = history.edits.get(history.done)?;
+        let states = (edit.before.materials.clone(), edit.after.clone());
         history.done += 1;
-        Some(state)
+        Some(states)
     })
 }
 
 fn travel(
     world: &mut World,
-    state: fn(&mut History) -> Option<State>,
+    // What material files should hold now, and all that is to be then.
+    states: fn(&mut History) -> Option<(Texts, State)>,
 ) -> Result<Reply, CommandError> {
     let mut history = world.resource_mut::<History>();
-    let state = state(&mut history).ok_or(CommandError::NoHistory)?;
+    let (now, then) = states(&mut history).ok_or(CommandError::NoHistory)?;
     history.gesture = None;
     history.revision += 1;
-    apply(world, &state.records);
-    terrain::put(world, &state.ground);
+    // Before the entities name them.
+    material::put(world, &now, &then.materials);
+    apply(world, &then.records);
+    terrain::put(world, &then.ground);
     Ok(Reply::Done)
 }
 

@@ -13,6 +13,7 @@ pub enum Kind {
     Folder,
     Scene,
     Model,
+    Material,
     Script,
     Image,
     Sound,
@@ -20,13 +21,17 @@ pub enum Kind {
     Other,
 }
 
+/// What the engine calls a material by.
+const MATERIAL: &str = "material.json";
+
 type Row = (Kind, &'static str, Tone, &'static [&'static str]);
 
-/// Each kind's icon, colour and file extensions. A new kind of file is a new row.
-const KINDS: [Row; 8] = [
+/// Each kind's icon, colour and file extensions. A new kind of file is a new row. The first that fits counts.
+const KINDS: [Row; 9] = [
     (Kind::Folder, "folder", Tone::Quiet, &[]),
     (Kind::Scene, "clapperboard", Tone::Scene, &["bsn"]),
     (Kind::Model, "package", Tone::Model, &["glb", "gltf"]),
+    (Kind::Material, "palette", Tone::Mesh, &[MATERIAL]),
     (Kind::Script, "file-code", Tone::Script, &["ts", "js", "rs"]),
     (
         Kind::Image,
@@ -72,11 +77,11 @@ pub struct Listing {
 
 impl Kind {
     pub fn of(path: &Path) -> Self {
-        let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase());
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let name = name.to_lowercase();
         let is = |extensions: &[&str]| {
-            extension
-                .as_deref()
-                .is_some_and(|e| extensions.contains(&e))
+            let mut rests = extensions.iter().filter_map(|e| name.strip_suffix(e));
+            rests.any(|rest| rest.ends_with('.'))
         };
         (KINDS.iter().find(|(.., extensions)| is(extensions))).map_or(Self::Other, |row| row.0)
     }
@@ -89,9 +94,28 @@ impl Kind {
 }
 
 impl File {
+    pub fn new(path: PathBuf) -> Self {
+        Self {
+            kind: Kind::of(&path),
+            changed: None,
+            path,
+        }
+    }
+
     pub fn name(&self) -> String {
         let name = self.path.file_name().unwrap_or_default();
         name.to_string_lossy().into_owned()
+    }
+
+    /// What of its name a person changes, and the rest, without which it would be no material any more.
+    pub fn title(&self) -> (String, String) {
+        let name = self.name();
+        let at = match self.kind {
+            Kind::Material => name.len() - MATERIAL.len() - 1,
+            _ => name.len(),
+        };
+        let (title, end) = name.split_at(at);
+        (title.into(), end.into())
     }
 }
 
@@ -176,13 +200,24 @@ pub fn rename(from: &Path, name: &str) -> io::Result<PathBuf> {
     Ok(to)
 }
 
-/// Makes "New Folder", or "New Folder 2" where there is one.
+/// "New Folder", "New Folder 2" and so on.
+fn names(name: &str) -> impl Iterator<Item = String> {
+    (1..).map(move |count| match count {
+        1 => name.into(),
+        count => format!("{name} {count}"),
+    })
+}
+
+/// Where a new material would be.
+pub fn new_material(within: &Path) -> PathBuf {
+    let mut paths = names("New Material").map(|name| within.join(format!("{name}.{MATERIAL}")));
+    let free = paths.find(|path| !path.exists());
+    free.expect("the names don't end")
+}
+
+/// Makes a folder of a name that is free.
 pub fn new_folder(within: &Path) -> io::Result<PathBuf> {
-    let names = (1..).map(|count| match count {
-        1 => "New Folder".into(),
-        count => format!("New Folder {count}"),
-    });
-    for path in names.map(|name| within.join(name)) {
+    for path in names("New Folder").map(|name| within.join(name)) {
         match fs::create_dir(&path) {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             made => return made.map(|()| path),
@@ -225,7 +260,18 @@ mod tests {
             }
         }
         assert_eq!(Kind::of(Path::new("TREE.GLB")), Kind::Model);
-        assert_eq!(Kind::of(Path::new("LICENSE")), Kind::Other);
+        for other in ["LICENSE", "png"] {
+            assert_eq!(Kind::of(Path::new(other)), Kind::Other, "{other}");
+        }
+        for (file, title) in [
+            ("a/Brick.material.json", ("Brick", ".material.json")),
+            ("a/tree.glb", ("tree.glb", "")),
+        ] {
+            assert_eq!(
+                File::new(file.into()).title(),
+                (title.0.into(), title.1.into())
+            );
+        }
     }
 
     #[test]

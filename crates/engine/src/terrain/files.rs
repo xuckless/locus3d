@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use locus_protocol::CommandError;
 use rayon::prelude::*;
 
-use super::{Lands, Terrain, begin, field, files, spread};
+use super::{Lands, Terrain, field, renew, spread};
 use crate::scene::{file_error, write_whole};
 use crate::script::Project;
 
@@ -145,7 +145,7 @@ impl Files {
 pub fn watch(world: &mut World) {
     let assets = world.resource::<Project>().0.join("assets");
     let Files { known, drafts } = &mut *world.resource_mut::<Files>();
-    let mut changed = Vec::new();
+    let mut is_new = false;
     for (file, known) in known {
         let now = stamp(&assets, file);
         if now == known.stamp {
@@ -158,20 +158,15 @@ pub fn watch(world: &mut World) {
                 "{file} was changed by another program: what was sculpted in it since the last save is gone"
             );
         }
-        changed.push(file.clone());
+        is_new = true;
     }
-    if changed.is_empty() {
+    if !is_new {
         return;
     }
-    let mut terrains = world.query::<(Entity, &Terrain)>();
-    let names =
-        |terrain: &Terrain| files(terrain).any(|file| changed.iter().any(|new| new == file));
-    let using: Vec<Entity> = (terrains.iter(world))
-        .filter(|(_, terrain)| names(terrain))
-        .map(|(entity, _)| entity)
-        .collect();
-    for entity in using {
-        begin(world.entity_mut(entity));
+    let mut terrains = world.query_filtered::<Entity, With<Terrain>>();
+    let all: Vec<Entity> = terrains.iter(world).collect();
+    for entity in all {
+        renew(world.entity_mut(entity));
     }
 }
 
