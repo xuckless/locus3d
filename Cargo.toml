@@ -52,6 +52,8 @@ bevy_hanabi = { version = "0.20", default-features = false, features = ["3d"] }
 # The parser and writer of Bevy's scene notation; Bevy 0.20 itself reads BSN only in the `bsn!` macro.
 jackdaw_bsn = "0.20.2"
 strsim = "0.11"
+# To llama.cpp's server on this machine; no TLS. MIT or Apache-2.0.
+ureq = { version = "3.6", default-features = false }
 # Recast and Detour in Rust alone: navmeshes and ways over them. With libm, the same on every machine.
 navmesh-rs = { version = "=0.2.6", default-features = false, features = ["crowd", "detour", "libm", "parallel", "polyref64", "recast"] }
 # Actions, contexts and how inputs become values; MIT or Apache-2.0.

@@ -1,7 +1,7 @@
 /// Everything a script can do. Both hosts (V8 for TypeScript, Wasmtime for components) implement this one file, and
 /// `locus.js` and `sdk.rs` give it the form that scripts see. All of it but `log` works only while an export runs.
 /// An error is a sentence that says what would have worked.
-package locus:script@0.5.0;
+package locus:script@0.6.0;
 
 interface entities {
     /// An entity's lasting id, the one commands use.
@@ -112,6 +112,14 @@ interface signals {
     emit: func(entity: entity, signal: string, data: string) -> result<_, string>;
 }
 
+interface minds {
+    use entities.{entity};
+
+    /// Asks the language model that speaks for an entity with a Persona. `question` is the JSON of {text, by, choices, sees,
+    /// words}. The answer comes in its Dialogue, some ticks later.
+    ask: func(entity: entity, question: string) -> result<_, string>;
+}
+
 interface logging {
     enum level {
         info,
@@ -130,6 +138,7 @@ world script {
     import effects;
     import sounds;
     import signals;
+    import minds;
     import logging;
 
     /// Runs once a fixed tick. `mine` are the entities whose Script names this file, lowest id first; `dt` is the

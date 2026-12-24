@@ -46,6 +46,8 @@ export const setVolume = (bus, volume) => host.set_volume(bus, volume);
 
 export const emit = (entity, signal, data = null) => host.emit(entity, signal, json(data));
 
+export const ask = (entity, question) => host.ask(entity, json(question));
+
 export const velocity = (entity) => host.get_velocity(entity);
 export const setVelocity = (entity, given) => host.set_velocity(entity, { ...host.get_velocity(entity), ...given });
 export const push = (entity, impulse) => host.push(entity, impulse);

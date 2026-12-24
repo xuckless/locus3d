@@ -276,6 +276,21 @@ pub enum Command {
     /// Turn a context of input.json on or off, until the game ends. With several on, an input goes to the one with the
     /// highest priority that has an action for it.
     UseContext { name: String, active: bool },
+    /// Ask the language model that speaks for an entity with a Persona. It answers in its Dialogue, word by word, over the
+    /// ticks to come; then the entity emits "answered" with the text, "chose" with the choice, or "speechless" with why.
+    /// Nothing waits for it: use questions with wait before a step that needs the answer. Only while the game runs or is
+    /// paused.
+    Ask { id: Id, question: Ask },
+    /// Tell which model the project's mind.json names, where the answers come from, and which questions are open.
+    Questions {
+        /// Until the model has answered all of them. They are heard in the next tick.
+        #[serde(default)]
+        wait: bool,
+    },
+    /// Say where the answers of the games to come are from: "model", {"record": "talk.answers.jsonl"}, which is the model
+    /// too and writes down what it says and in which tick, or {"recorded": "talk.answers.jsonl"}, which needs no model
+    /// and has a playtest repeat to the tick.
+    UseAnswers { from: Answers },
     /// The player's own inputs for an action, instead of those in input.json. Kept in input.user.json, for every game after.
     Rebind {
         action: String,
@@ -417,6 +432,63 @@ pub enum Brush {
         /// 0 is the first.
         surface: u8,
     },
+}
+
+/// What a language model is asked.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Ask {
+    pub text: String,
+    /// Who says it, such as "player": then it is a line of the Dialogue. Without, it is an instruction that nobody hears.
+    #[serde(default)]
+    pub by: String,
+    /// Two or more, and it answers with one of them and says nothing.
+    #[serde(default)]
+    pub choices: Vec<String>,
+    /// It gets a picture of what is before its eyes: along its -Z, from where its Senses have them.
+    #[serde(default)]
+    pub sees: bool,
+    /// About so many at most.
+    #[serde(default = "most_words")]
+    pub words: u32,
+}
+
+fn most_words() -> u32 {
+    40
+}
+
+/// Where the answers of a language model come from. The files are in the project.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Answers {
+    #[default]
+    Model,
+    /// From the model, and they are written down.
+    Record(String),
+    /// From such a file, in the same ticks.
+    Recorded(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Questions {
+    /// None: there is no mind.json, and every question fails.
+    pub model: Option<String>,
+    /// What is wrong with mind.json.
+    pub error: Option<String>,
+    pub answers: Answers,
+    /// The oldest first.
+    pub open: Vec<Open>,
+}
+
+/// A question that has no whole answer yet.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Open {
+    pub id: Id,
+    pub text: String,
+    /// As much as was heard.
+    pub answer: String,
+    /// Since it was asked.
+    pub ticks: u64,
 }
 
 /// A place to look from, without moving any camera of the scene.
@@ -888,6 +960,7 @@ pub enum Reply {
     Navmeshes(Vec<Navmesh>),
     Path(Path),
     Actions(Actions),
+    Questions(Questions),
     /// The path of a picture.
     Picture(PathBuf),
 }

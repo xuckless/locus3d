@@ -12,7 +12,7 @@ pub mod bindings {
     });
 }
 
-use bindings::locus::script::{animation, effects, entities, input, physics, signals, sounds};
+use bindings::locus::script::{animation, effects, entities, input, minds, physics, signals, sounds};
 use serde::{Serialize, de::DeserializeOwned};
 
 pub use bindings::locus::script::logging::{Level, log};
@@ -96,6 +96,12 @@ pub use sounds::set_volume;
 /// Calls the functions that the entity's Connections name for this signal, at the end of this tick.
 pub fn emit(entity: Id, signal: &str, data: impl Serialize) -> Result<()> {
     signals::emit(entity, signal, &text(data)?)
+}
+/// Asks the language model that speaks for an entity with a Persona, such as
+/// `json!({"text": "Who goes there?", "by": "player"})`; also with `choices`, `sees` and `words`. The answer comes in its
+/// Dialogue over the ticks to come, and with the signals "answered", "chose" or "speechless".
+pub fn ask(entity: Id, question: impl Serialize) -> Result<()> {
+    minds::ask(entity, &text(question)?)
 }
 pub use physics::{cast, get_velocity as velocity, push, set_velocity};
 

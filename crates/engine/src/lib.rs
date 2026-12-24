@@ -27,6 +27,7 @@ pub mod instance;
 mod levels;
 mod look;
 pub mod material;
+pub mod mind;
 mod mode;
 pub mod model;
 pub mod nav;
@@ -80,6 +81,7 @@ use follow::{Follow, Orbit};
 use graph::AnimationGraph;
 use instance::Instance;
 use material::Material;
+use mind::{Dialogue, Persona};
 use model::Model;
 use nav::walk::{Navigator, Route};
 use nav::{NavArea, NavLink, Navmesh};
@@ -217,6 +219,7 @@ impl Plugin for EnginePlugin {
                     nav::plugin,
                     senses::plugin,
                     behaviour::plugin,
+                    mind::plugin,
                 ),
                 execute::plugin,
                 script::plugin,
@@ -275,6 +278,8 @@ impl Plugin for EnginePlugin {
             .author::<Noticed>()
             .author_checked::<Behaviour>(behaviour::check_component)
             .author::<Thoughts>()
+            .author_checked::<Persona>(mind::check_persona)
+            .author::<Dialogue>()
             .author_checked::<Follow>(follow::check_follow)
             .author::<Orbit>()
             .author_checked::<Script>(script::check_script)

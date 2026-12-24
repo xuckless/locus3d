@@ -39,7 +39,7 @@ use locus_protocol::{Command, CommandError, Mode};
 
 use crate::cells::{self, Store};
 use crate::edit::{self, Records};
-use crate::{TICK_HZ, action, behaviour, effect, input, nav, script, sound};
+use crate::{TICK_HZ, action, behaviour, effect, input, mind, nav, script, sound};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
@@ -81,6 +81,7 @@ pub fn edit_only(command: &Command) -> bool {
             | Command::Sculpt { .. }
             | Command::SplitTerrain { .. }
             | Command::SetMaterial { .. }
+            | Command::UseAnswers { .. }
     )
 }
 
@@ -196,6 +197,7 @@ pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
         Mode::Edit => {
             input::let_go(world);
             action::reset(world);
+            mind::end(world);
             cells::show(world, &run.before, run.cells);
             Game::Edit
         }
@@ -239,6 +241,7 @@ fn begin(world: &mut World) -> Run {
     cells::show(world, &before, cells.clone());
     nav::begin(world);
     behaviour::begin(world);
+    mind::begin(world);
     Run {
         tick: 0,
         before,
