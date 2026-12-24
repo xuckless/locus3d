@@ -6,12 +6,16 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PACKAGE = HERE.parent
 JOB = PACKAGE / "locus_blender" / "job.py"
+ENGINE = Path(os.environ.get("LOCUS_ENGINE", PACKAGE.parent / "target/debug/locus-engine"))
+sys.path.append(str(PACKAGE / "locus_blender"))
+import project as projects  # noqa: E402  Without the add-on around it, which needs bpy.
 
 
 def read(path):
@@ -35,11 +39,13 @@ class Bridge(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.project = self.root / "game"
-        for part in ("game/assets", "game/art", "blender", "runtime"):
+        for part in ("game/assets", "game/art", "blender", "runtime", "temporary"):
             (self.root / part).mkdir(parents=True)
         self.env = os.environ | {
             "BLENDER_USER_RESOURCES": str(self.root / "blender"),
             "XDG_RUNTIME_DIR": str(self.root / "runtime"),
+            # Where Blender puts the files of its session.
+            "TMPDIR": str(self.root / "temporary"),
         }
 
     def blender(self, script, *args):
@@ -82,7 +88,7 @@ class Bridge(unittest.TestCase):
         rows = [
             ("names", set(nodes), {"Crate", "Lid", "Round", "Rig", "Lower", "Upper", "Body"}),
             ("parents", below, {"Crate": ["Lid"], "Rig": ["Body", "Lower"], "Lower": ["Upper"]}),
-            # Blender's Z is up in the engine, its Y goes away from the viewer.
+            # As glTF has them: Blender's Z is up, and its front, -Y, is +Z. The engine turns the whole to its own front, -Z.
             ("metres and axes", crate["translation"], [1, 3, -2]),
             ("scale", crate["scale"], [1, 3, 2]),
             ("rotation", [round(part, 5) for part in crate["rotation"]], [0, half, 0, half]),
@@ -185,6 +191,88 @@ class Bridge(unittest.TestCase):
     def test_the_addon(self):
         self.engine()
         self.blender("addon.py", self.project, PACKAGE)
+
+    @unittest.skipUnless(ENGINE.is_file(), "needs an engine: cargo build -p locus-engine, or LOCUS_ENGINE")
+    def test_a_save_shows_in_the_running_engine(self):
+        blend = self.make("yard")
+        model = self.project / "assets/models/yard.glb"
+        log = self.root / "engine.log"
+        with log.open("w") as out:
+            engine = subprocess.Popen([ENGINE, "--headless"], cwd=self.project, env=self.env, stdout=out, stderr=out)
+        self.addCleanup(engine.wait)
+        self.addCleanup(engine.kill)
+        socket = self.root / "runtime/locus3d" / f"{engine.pid}.sock"
+        while not socket.exists():
+            self.assertIsNone(engine.poll(), log.read_text())
+            time.sleep(0.05)
+
+        def do(what, **arguments):
+            return projects.ask(socket, {"do": what, **arguments}, 60)
+
+        def save(change):
+            self.blender("save.py", blend, PACKAGE, change)
+
+        def ids():
+            return {entity["name"]: entity["id"] for entity in do("query")}
+
+        def picture():
+            path = self.root / "picture.png"
+            do("screenshot", path=str(path), **{"from": {"eye": [0, 6, 14], "at": [0, 2, 0]}})
+            return path.read_bytes()
+
+        def top_at(x, z):
+            """What is highest at a place, and how high."""
+            hit = do("cast", **{"from": [x, 50, z]}, direction=[0, -1, 0])
+            return hit["id"], round(hit["point"][1], 2)
+
+        save("pass")
+        do("new_scene")
+        do("spawn", components={"DirectionalLight": {}})
+        yard = do("spawn", components={"Name": "Yard", "Model": "models/yard.glb"})
+        self.assertEqual(set(ids()), {None, "Yard", "Scene", "Ground", "Crate"})
+        crate, ground = ids()["Crate"], ids()["Ground"]
+        # In Blender it stands 3 to the front and 2 to the right as one looks at it from there. So it does in the engine.
+        self.assertEqual(top_at(-2, -3), (crate, 4.5))
+        self.assertEqual([wave["name"] for wave in do("animations", id=yard)], ["Wave"])
+
+        with self.subTest("a second save"):
+            before = picture()
+            save("of['Crate'].location.z = 6")
+            self.assertEqual(do("get", id=crate)["components"]["Transform"]["translation"], [2, 6, 3])
+            self.assertEqual(top_at(-2, -3), (crate, 6.5))
+            self.assertNotEqual(picture(), before)
+
+        with self.subTest("a save while the game runs"):
+            do("pause")
+            save("of['Ground'].location.z -= 1")
+            self.assertEqual(top_at(6, 0), (ground, -1))
+            do("step", ticks=300)
+            self.assertEqual(top_at(-2, -3), (crate, 0))
+            do("stop")
+
+        with self.subTest("a broken file"):
+            scene, whole = do("query", fetch=["Transform"]), model.read_bytes()
+            model.write_bytes(whole[:-100])
+            before = picture()
+            for _ in range(5):
+                self.assertEqual(do("query", fetch=["Transform"]), scene)
+            self.assertEqual(log.read_text().count("yard.glb stays as it was"), 1)
+            model.write_bytes(whole)
+            self.assertEqual(do("query", fetch=["Transform"]), scene)
+            self.assertEqual(picture(), before)
+
+        with self.subTest("a rename"):
+            do("set", id=crate, component="Transform", path="translation.x", value=5)
+            world = self.project / "world.bsn"
+            do("save", path=str(world))
+            save("of['Crate'].name = 'Box'")
+            self.assertEqual(set(ids()), {None, "Yard", "Scene", "Ground", "Box"})
+            self.assertEqual(log.read_text().count(f"no longer has the entity {crate}"), 1)
+            self.assertIn(str(crate), world.read_text())
+            save("of['Box'].name = 'Crate'")
+            do("open", path=str(world))
+            self.assertEqual(do("get", id=crate)["components"]["Transform"]["translation"], [5, 6, 3])
+        do("quit")
 
 
 if __name__ == "__main__":

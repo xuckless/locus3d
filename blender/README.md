@@ -1,6 +1,6 @@
 # locus3d in Blender
 
-Save in Blender, and the model is in the game's `assets/`. For Blender 5.2 on Linux.
+Save in Blender, and see it in the running game. For Blender 5.2 on Linux.
 
 ## Install
 
@@ -18,7 +18,7 @@ The project is the nearest directory above the .blend with `scenes/` or `assets/
 
 A second Blender exports the saved file in the background, so the open one neither waits nor changes, and a failure never stops a save. A file with the same content is not written again. After a rename the old file stays: delete it yourself.
 
-One Blender unit is a metre. Z up becomes Y up, and Blender's front (-Y) becomes the engine's +Z. Modifiers are applied, except on meshes with shape keys. All actions go out by name; cameras do not.
+One Blender unit is a metre. Z up becomes Y up, and the front (-Y, what the Front view shows) becomes the engine's forward, -Z: move the entity with the `Model` forward, and a character walks the way it looks. The turn is on the entity above all nodes, `Scene`; the nodes below keep glTF's axes, front to +Z, so a script on a node itself goes forward along +Z. Modifiers are applied, except on meshes with shape keys. All actions go out by name; cameras do not.
 
 ## Without a window
 
@@ -40,9 +40,14 @@ bpy.data.objects["Crate"]["locus"] = '{"RigidBody": "Dynamic", "Solid": {"Of": {
 
 In the .glb they are an object at `extras.locus` of the node, or of the joint for a bone. The panel edits objects only; bones take the property.
 
-## What the engine does not do yet
+## In the engine
 
-It neither watches `assets/` nor reads `extras.locus`. Until then a new export shows after the engine is started again, and the components do nothing.
+Put the file on an entity: `{"Model": "models/tree.glb"}`. Its objects and bones are entities below it, by their names in Blender, with the components they were given.
+
+- An engine that runs, also one that plays, shows every save at once. A file it can't read leaves the last good one, and the log says why.
+- What a scene changes on an object stays with that object's name. Rename it in Blender, and the change is dropped with a warning; the scene's file still has it until the scene is saved.
+- `"Solid": "AsSeen"` takes the object's mesh: every triangle if its `RigidBody` is `Static`, the convex hull if it moves. A flat mesh can't be the solid of a body that moves. On the entity with the `Model` it takes all objects without a `Solid` of their own.
+- `locus do '{"do": "animations", "id": 7}'` lists the actions by name.
 
 ## Later steps
 
@@ -51,4 +56,4 @@ It neither watches `assets/` nor reads `extras.locus`. Until then a new export s
 
 ## Tests
 
-`python3 -m unittest discover blender/tests` runs Blender in the background, with settings of its own. `tests/types.json` is what a real engine answered to `types`.
+`python3 -m unittest discover blender/tests` runs Blender in the background, with settings of its own. `tests/types.json` is what a real engine answered to `types`. The test with a running engine takes `target/debug/locus-engine`, or the one that `LOCUS_ENGINE` names.

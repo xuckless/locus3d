@@ -72,6 +72,20 @@ def everything():
             bone.keyframe_insert("rotation_euler", frame=frame)
 
 
+def yard():
+    """For a running engine: a ground with an animation, and a crate over it that falls."""
+    ground = mesh("Ground", size=1.0, at=(0, 0, -0.5))
+    ground.scale = (20, 20, 1)
+    ground["locus"] = json.dumps({"RigidBody": "Static", "Solid": "AsSeen"})
+    crate = mesh("Crate", size=1.0, at=(2, -3, 4))
+    crate["locus"] = json.dumps({"RigidBody": "Dynamic", "Solid": "AsSeen"})
+    ground.animation_data_create().action = bpy.data.actions.new("Wave")
+    for frame, turn in ((1, 0.0), (25, 1.0)):
+        ground.rotation_euler.z = turn
+        ground.keyframe_insert("rotation_euler", frame=frame)
+    context.scene.frame_set(1)
+
+
 def assets():
     """Two marked collections, one of them left out of the view, and what goes nowhere."""
     mesh("Loose")
