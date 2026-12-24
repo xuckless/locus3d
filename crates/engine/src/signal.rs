@@ -12,6 +12,7 @@ use bevy::prelude::*;
 use locus_protocol::{CommandError, Components, Id, Level};
 use serde_json::{Value, json};
 
+use crate::character::Near;
 use crate::ids::{Ids, owner};
 use crate::instance::inner_id;
 use crate::{script, server};
@@ -120,16 +121,31 @@ pub fn emit(
     Ok(())
 }
 
+/// The pairs that touched at the end of the last tick, the lower id first.
+pub fn touching(world: &World) -> &[(Id, Id)] {
+    &world.resource::<Signals>().touching
+}
+
 /// Emits what bodies do to each other. An entity's parts, such as a model's, are one with it.
 fn touch(world: &mut World) {
+    let mut characters = world.query::<(Entity, &Near)>();
+    let near: Vec<(Entity, Entity)> = (characters.iter(world))
+        .flat_map(|(character, near)| near.0.iter().map(move |body| (character, *body)))
+        .collect();
     let contacts = world.resource::<ContactGraph>();
     let touching = contacts
         .iter_active_touching()
         .chain(contacts.iter_sleeping_touching());
     let mut now: Vec<(Id, Id)> = touching
-        .filter_map(|pair| {
-            let one = owner(world, pair.body1.unwrap_or(pair.collider1))?;
-            let two = owner(world, pair.body2.unwrap_or(pair.collider2))?;
+        .map(|pair| {
+            (
+                pair.body1.unwrap_or(pair.collider1),
+                pair.body2.unwrap_or(pair.collider2),
+            )
+        })
+        .chain(near)
+        .filter_map(|(one, two)| {
+            let (one, two) = (owner(world, one)?, owner(world, two)?);
             (one != two).then_some((one.min(two), one.max(two)))
         })
         .collect();

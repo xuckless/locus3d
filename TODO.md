@@ -54,9 +54,9 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 
 ## Phase 3: Character
 
-Begun: the controller (branch `character`), and blending (branch `motion`).
+Begun: blending (branch `motion`).
 
-- [ ] Kinematic controller: capsule sweeps, slopes, steps
+- [x] Kinematic controller (`Character`, steered by `Steer`, its state in `Stance`): slopes, steps, platforms, pushing, crouching; `Trigger` volumes
 - [x] Playing an action by its name, the same pose at the same tick in every run
 - [ ] Animation graph and blending, root motion, foot IK by raycast
 - [ ] Active ragdoll: PD torque toward the animated pose, impact reactions, get up. Drives run per substep, 60 Hz with 12 substeps

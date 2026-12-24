@@ -133,6 +133,25 @@ pub fn start_from_scene_camera(world: &mut World) {
 fn scene_camera_place(world: &mut World) -> Option<Transform> {
     let mut cameras = world.query_filtered::<(Entity, &SceneId), With<Camera3d>>();
     let (entity, _) = cameras.iter(world).min_by_key(|(_, id)| id.0)?;
+    Some(place(world, entity).compute_transform())
+}
+
+/// Puts an entity at a place in the world, whatever it is a child of. Its scale stays, which would else drift by what each
+/// time rounds.
+pub fn put(world: &mut World, entity: Entity, to: Transform) {
+    let parent = world.get::<ChildOf>(entity).map(ChildOf::parent);
+    let to = match parent {
+        Some(parent) => GlobalTransform::from(to).reparented_to(&place(world, parent)),
+        None => to,
+    };
+    if let Some(mut now) = world.get_mut::<Transform>(entity) {
+        let scale = now.scale;
+        now.set_if_neq(to.with_scale(scale));
+    }
+}
+
+/// Where an entity is in the world, by the Transforms as they are now. Bevy works its own answer out late in each frame.
+pub fn place(world: &World, entity: Entity) -> GlobalTransform {
     let mut place = GlobalTransform::IDENTITY;
     let mut above = Some(entity);
     while let Some(entity) = above {
@@ -141,5 +160,5 @@ fn scene_camera_place(world: &mut World) -> Option<Transform> {
         }
         above = world.get::<ChildOf>(entity).map(ChildOf::parent);
     }
-    Some(place.compute_transform())
+    place
 }

@@ -97,15 +97,28 @@ fn file(scene: Option<&str>, model: Option<&str>) -> Option<String> {
     scene.or_else(|| model.filter(|path| !path.is_empty()).map(model::name_of))
 }
 
-/// Refuses an entity that would stand for two files.
+/// Refuses components that can't go together on one entity.
 pub fn check_one(components: &Components) -> Result<(), String> {
     let shows = |name| (components.get(name)).is_some_and(|value| value.as_str() != Some(""));
-    match shows("Instance") && shows("Model") {
-        true => Err(
+    if shows("Instance") && shows("Model") {
+        return Err(
             "an entity shows an Instance or a Model, not both: put one of them on a child".into(),
-        ),
-        false => Ok(()),
+        );
     }
+    if shows("Solid") && shows("Trigger") {
+        return Err(
+            "a Trigger is solid to nobody: take the Solid off, or put one of them on a child"
+                .into(),
+        );
+    }
+    let body = components.get("RigidBody").and_then(|body| body.as_str());
+    if shows("Character") && body != Some("Kinematic") {
+        return Err(
+            "a Character moves by its own rules, not by forces: its RigidBody is \"Kinematic\""
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 /// The id, in the scene it stands in, of an entity of an instance's file. Worked out and never stored, so it is the same in

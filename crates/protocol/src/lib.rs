@@ -52,7 +52,7 @@ pub enum Command {
     ///
     /// Give the entity that emits the component Connections: [{"signal": "touched", "target": 7, "function": "open"}]
     /// calls the exported function open(self, data, from) of entity 7's script. The engine emits "touched" and "parted"
-    /// when a body begins and ends to touch another, whose id is the data, and "removed" when an entity is deleted, with
+    /// when a body begins and ends to touch another or a Trigger, whose id is the data, and "removed" when an entity is deleted, with
     /// its components as data. Scripts and the emit command emit any other.
     Connections {},
     /// List what an entity's model can play: the animations in its glTF file, by name, with their length.

@@ -733,6 +733,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
     let expected = [
         "Animation",
         "Camera3d",
+        "Character",
         "Connections",
         "DirectionalLight",
         "Instance",
@@ -747,8 +748,11 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Shape",
         "Solid",
         "SpotLight",
+        "Stance",
+        "Steer",
         "Surface",
         "Transform",
+        "Trigger",
         "Visibility",
     ];
     assert_eq!(names, expected);

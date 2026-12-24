@@ -4,6 +4,7 @@ pub mod action;
 pub mod animation;
 pub mod author;
 mod cameras;
+pub mod character;
 mod cooked;
 pub mod edit;
 pub mod execute;
@@ -42,11 +43,12 @@ use bevy::winit::WinitPlugin;
 
 use animation::Animation;
 use author::{Author, Authored};
+use character::{Character, Stance, Steer};
 use execute::Inbox;
 use instance::Instance;
 use model::Model;
 use script::{Project, Script};
-use shape::{Joint, Lens, Mass, Shape, Solid, Surface};
+use shape::{Joint, Lens, Mass, Shape, Solid, Surface, Trigger};
 use signal::Connections;
 
 /// Simulation ticks per second; rendering runs at its own rate.
@@ -160,6 +162,7 @@ impl Plugin for EnginePlugin {
                 input::plugin,
                 action::plugin,
                 shape::plugin,
+                character::plugin,
                 cameras::plugin,
                 picture::plugin,
                 gizmo::plugin,
@@ -183,10 +186,14 @@ impl Plugin for EnginePlugin {
             .author_checked::<Solid>(shape::check_solid)
             .author_checked::<Mass>(shape::check_mass)
             .author_checked::<Joint>(shape::check_joint)
+            .author_checked::<Trigger>(shape::check_trigger)
             .author_checked::<Shape>(shape::check_shape)
             .author::<Surface>()
             .author_checked::<Model>(model::check_model)
             .author_checked::<Animation>(animation::check_animation)
+            .author_checked::<Character>(character::check_character)
+            .author::<Steer>()
+            .author::<Stance>()
             .author_checked::<Script>(script::check_script)
             .author::<Connections>()
             .author_checked::<Instance>(instance::check_instance);

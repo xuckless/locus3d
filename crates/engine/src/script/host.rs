@@ -1,7 +1,7 @@
 //! What scripts can do to the world: the one implementation of `script.wit` behind both languages.
 
 use avian3d::prelude::{
-    AngularVelocity, Forces, LinearVelocity, RigidBody, SpatialQuery, SpatialQueryFilter,
+    AngularVelocity, Forces, LinearVelocity, RigidBody, Sensor, SpatialQuery, SpatialQueryFilter,
     WriteRigidBodyForces,
 };
 use bevy::ecs::system::SystemState;
@@ -10,6 +10,7 @@ use locus_protocol::{Amount, Command, CommandError, Components, Id, Level, Reply
 use serde_json::Value;
 
 use crate::author::{Authored, component_of};
+use crate::character::Stance;
 use crate::ids::{Ids, owner};
 use crate::{action, edit, input, shape, signal};
 
@@ -283,6 +284,10 @@ impl wit::physics::Host for Host {
             moves,
             "a velocity takes a Dynamic or Kinematic one",
         )?;
+        // A Character's velocity comes from its Stance.
+        if let Some(mut stance) = world.get_mut::<Stance>(entity) {
+            stance.velocity = linear;
+        }
         (world.entity_mut(entity)).insert((LinearVelocity(linear), AngularVelocity(angular)));
         Ok(())
     }
@@ -319,7 +324,7 @@ impl wit::physics::Host for Host {
             .filter_map(|id| world.resource::<Ids>().get(Id(id)))
             .collect();
         let seen = |mut entity| loop {
-            if ignored.contains(&entity) {
+            if ignored.contains(&entity) || world.get::<Sensor>(entity).is_some() {
                 return false;
             }
             match world.get::<ChildOf>(entity) {
