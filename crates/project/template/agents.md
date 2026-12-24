@@ -105,6 +105,10 @@ For a character, use an `AnimationGraph` in its place, `{"AnimationGraph": {"fil
 
 An action that walks away from its place has root motion: with `"root_motion": "Entity"`, on an `Animation` or a state of the first layer, the entity goes that way instead of the mesh, and with `"Told"` only `velocity` and `turn` in `AnimationState` say it, for a script to use. The root is the topmost bone that the action moves.
 
+Moments of an action that have names, pose markers in Blender, are signals of the entity: a marker "footstep" calls what its `Connections` say for "footstep", with `{"action": "Walk"}` as data. Of mixed actions the strongest tells its own.
+
+`{"Feet": {}}` beside the `Model` puts its feet on uneven ground: each on the `Solid` below it, up to `reach` metres above or below the entity, turned to the slope, the hips lowered as far as they have to. The entity's place is the level ground of the animations. It finds the bones of a Rigify rig; name the `hips` and `legs` of any other.
+
 ## Scripts
 
 {guide}

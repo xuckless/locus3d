@@ -175,7 +175,9 @@ impl Templates {
             .into_iter()
             .flat_map(|of| of.records.values());
         let names = records.filter_map(|(record, _)| record.components.get("Name")?.as_str());
-        names.collect()
+        let mut names: Vec<&str> = names.collect();
+        names.sort_unstable();
+        names
     }
 
     /// The files that one of them is made of, itself among them.

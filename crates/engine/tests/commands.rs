@@ -739,6 +739,8 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Camera3d",
         "Connections",
         "DirectionalLight",
+        "Feet",
+        "Footing",
         "Instance",
         "Joint",
         "Lens",

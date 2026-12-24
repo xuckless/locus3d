@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use crate::graph::{self, AnimationGraph, Graph, Graphs, Layer, Point, State, Transition};
 use crate::ids::SceneId;
 use crate::instance::{self, Templates};
-use crate::{execute, model, signal};
+use crate::{execute, feet, model, signal};
 
 /// Plays an action of the entity's `Model` while the game runs, by its name in Blender; `animations` lists them. A new name
 /// starts from the beginning. For more than one after the other there is `AnimationGraph`.
@@ -132,8 +132,9 @@ pub fn check_animation(animation: &mut Animation) -> Result<(), String> {
     }
 }
 
-/// Refuses an entity that would play what its model does not have.
+/// Refuses an entity that would play or move what its model does not have.
 pub fn check(templates: &Templates, project: &Path, components: &Components) -> Result<(), String> {
+    feet::check(templates, components)?;
     let said = |component: &str, field: &str| {
         let value = components.get(component)?[field].as_str();
         value.filter(|name| !name.is_empty())
@@ -489,7 +490,7 @@ impl Root<'_> {
 }
 
 /// The product of the places from a node up to below `top`, or to the world.
-fn place_below(world: &World, node: Entity, top: Option<Entity>) -> Affine3A {
+pub fn place_below(world: &World, node: Entity, top: Option<Entity>) -> Affine3A {
     let mut place = Affine3A::IDENTITY;
     let mut next = Some(node).filter(|node| Some(*node) != top);
     while let Some(node) = next {
@@ -540,7 +541,7 @@ fn graph_of(animation: &Animation, now: &AnimationState) -> Graph {
 }
 
 /// Puts the nodes of every model that plays into its pose of this tick.
-fn play(world: &mut World) {
+pub fn play(world: &mut World) {
     let mut playing =
         world.query_filtered::<(&SceneId, Entity), Or<(With<Animation>, With<AnimationGraph>)>>();
     let mut playing: Vec<(Id, Entity)> = (playing.iter(world))
@@ -770,6 +771,7 @@ fn advance(
     now.velocity = place_below(world, entity, None).transform_vector3(way) / step;
     now.turn = turn / step;
     if moves {
+        ease(world, entity);
         go(world, entity, now, way, turn);
     }
     for (event, action) in heard {
@@ -777,6 +779,14 @@ fn advance(
         told.expect("it is in the scene");
     }
     casts
+}
+
+/// Has an entity drawn between two ticks, as bodies are.
+pub fn ease(world: &mut World, entity: Entity) {
+    let mut entity = world.entity_mut(entity);
+    if !entity.contains::<TranslationInterpolation>() {
+        entity.insert((TranslationInterpolation, RotationInterpolation));
+    }
 }
 
 /// Moves an entity by the root motion of a tick.
@@ -794,9 +804,6 @@ fn go(world: &mut World, entity: Entity, now: &AnimationState, way: Vec3, turn: 
             velocity.0.y = now.turn;
         }
         return;
-    }
-    if !entity.contains::<TranslationInterpolation>() {
-        entity.insert((TranslationInterpolation, RotationInterpolation));
     }
     let mut place = entity.get_mut::<Transform>().expect("comes with a model");
     let moved = place.transform_point(way);
@@ -902,11 +909,7 @@ fn pose(
         goes_on
     });
     for node in posed.keys().filter_map(|(node, _)| nodes.get(node)) {
-        let mut node = world.entity_mut(*node);
-        if !node.contains::<TranslationInterpolation>() {
-            // Drawn between two ticks as bodies are.
-            node.insert((TranslationInterpolation, RotationInterpolation));
-        }
+        ease(world, *node);
     }
     world.entity_mut(entity).insert(Rest(rest));
 }

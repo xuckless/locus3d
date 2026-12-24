@@ -7,6 +7,7 @@ mod cameras;
 mod cooked;
 pub mod edit;
 pub mod execute;
+pub mod feet;
 mod gizmo;
 mod graph;
 mod ids;
@@ -44,6 +45,7 @@ use bevy::winit::WinitPlugin;
 use animation::{Animation, AnimationState};
 use author::{Author, Authored};
 use execute::Inbox;
+use feet::{Feet, Footing};
 use graph::AnimationGraph;
 use instance::Instance;
 use model::Model;
@@ -170,7 +172,7 @@ impl Plugin for EnginePlugin {
                 script::plugin,
                 signal::plugin,
                 instance::plugin,
-                (model::plugin, animation::plugin),
+                (model::plugin, animation::plugin, feet::plugin),
                 server::plugin,
             ));
         app.author::<Name>()
@@ -191,6 +193,8 @@ impl Plugin for EnginePlugin {
             .author_checked::<Animation>(animation::check_animation)
             .author_checked::<AnimationGraph>(graph::check_component)
             .author::<AnimationState>()
+            .author_checked::<Feet>(feet::check_feet)
+            .author::<Footing>()
             .author_checked::<Script>(script::check_script)
             .author::<Connections>()
             .author_checked::<Instance>(instance::check_instance);

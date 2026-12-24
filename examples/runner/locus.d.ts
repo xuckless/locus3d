@@ -99,6 +99,8 @@ declare module "locus" {
     "Camera3d": Camera3d;
     "Connections": Connections;
     "DirectionalLight": DirectionalLight;
+    "Feet": Feet;
+    "Footing": Footing;
     "Instance": string;
     "Joint": Joint;
     "Lens": Lens;
@@ -125,6 +127,9 @@ declare module "locus" {
   export type Connection = { signal: string; target: number; function: string };
   export type Connections = Array<Connection>;
   export type DirectionalLight = { color: Color; illuminance: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number };
+  export type Feet = { hips: string; legs: Array<Leg>; reach: number; steepest: number };
+  export type Foothold = { height: number; normal: Vec3 };
+  export type Footing = Array<Foothold>;
   export type Hsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Hsva = { hue: number; saturation: number; value: number; alpha: number };
   export type Hwba = { hue: number; whiteness: number; blackness: number; alpha: number };
@@ -132,6 +137,7 @@ declare module "locus" {
   export type Laba = { lightness: number; a: number; b: number; alpha: number };
   export type LayerState = { name: string; playing: Array<Playing> };
   export type Lcha = { lightness: number; chroma: number; hue: number; alpha: number };
+  export type Leg = { thigh: string; shin: string; foot: string };
   export type Lens = { fov: number; near: number; far: number };
   export type LinearRgba = { red: number; green: number; blue: number; alpha: number };
   export type Okhsla = { hue: number; saturation: number; lightness: number; alpha: number };
