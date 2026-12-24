@@ -25,7 +25,7 @@ The earlier Odin Three.js replacement is on branch `archive/threejs-odin`, tag `
 ## Rules
 
 - **Port before write.** Use a crate, else port proven code, else write. Good sources: Bevy, Jackdaw (engine-side parts), Godot, ArtCraft (posing, kitbashing, camera blocking). A ported file names its source, version and licence at the top, and gets an entry in `THIRD_PARTY_NOTICES.md`.
-- **Permissive licences only** (MIT, Apache-2.0, BSD, Zlib). Never copy GPL, LGPL or MPL code. ArtCraft's logos and third-party sounds are outside its licence.
+- **Permissive licences only** (MIT, Apache-2.0, BSD, Zlib). Never copy GPL, LGPL or MPL code. ArtCraft's logos and third-party sounds are outside its licence. NVIDIA's DLSS is the one exception: an optional feature, off by default. Nothing of its SDK goes into the repository, CI, our builds, or anything `locus` downloads (`crates/engine/DLSS.md`).
 - **Our own licences:** Apache-2.0, unless a nearer `LICENSE` file says otherwise. Examples, demos, snippets and whatever is written into a person's project are MIT-0; the Blender add-on is MIT. An exception gets a `LICENSE` file in its directory and a row in the README's table. Art, sound and fonts are added only with a licence file beside them.
 - **Caveman code.** Behaviour is data (tables, enums, config). State is one explicit value with named transitions. Then the simplest thing that works. No duplicate helpers, no single-use helpers, no hidden state.
 - Each file opens with one or two lines on what it is for. Comment the why, not the what.
