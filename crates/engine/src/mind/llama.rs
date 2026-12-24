@@ -14,13 +14,14 @@ use std::{env, io};
 
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use ureq::Agent;
 
 use super::worker::{Line, Model, Question};
 
-/// Names the program where `mind.json` does not.
+/// Names the program llama-server. No file of the project can, as opening a stranger's project would then run any program.
 const SERVER: &str = "LOCUS_LLAMA_SERVER";
 /// What the server says, for whoever looks for a mistake.
 const LOG: &str = ".locus/llama.log";
@@ -34,9 +35,9 @@ pub struct Setting {
     /// The part of it that sees, called "mmproj". Without, it is blind.
     #[serde(default)]
     pub vision: Option<PathBuf>,
-    /// The program llama-server; if not given, the one that the variable LOCUS_LLAMA_SERVER names.
-    #[serde(default)]
-    pub server: Option<PathBuf>,
+    /// Refused, with the place where it goes instead.
+    #[serde(default, deserialize_with = "no_program")]
+    pub server: (),
     /// How much it takes in at once, in tokens. More takes more memory.
     #[serde(default = "context")]
     pub context: u32,
@@ -44,6 +45,34 @@ pub struct Setting {
 
 fn context() -> u32 {
     4096
+}
+
+fn no_program<'de, D: Deserializer<'de>>(_: D) -> Result<(), D::Error> {
+    Err(D::Error::custom(format!(
+        "a project can't name a \"server\": the program llama-server is named by the variable {SERVER}"
+    )))
+}
+
+/// The program on this machine. It is not in the project, whichever way it is named and wherever its links lead.
+fn program(server: Option<PathBuf>, project: &Path) -> Result<PathBuf, String> {
+    let server = server.ok_or(format!(
+        "there is no llama.cpp: name its program llama-server in the variable {SERVER}"
+    ))?;
+    let failed = |why: &str| format!("{SERVER} names {}, {why}", server.display());
+    if !server.is_absolute() {
+        return Err(failed("which has to be a whole path"));
+    }
+    let whole = |path: &Path| path.canonicalize().ok();
+    let found = whole(&server).filter(|found| found.is_file());
+    let found = found.ok_or_else(|| failed("which is not there"))?;
+    let project = whole(project).ok_or("the project's directory is gone")?;
+    let place = server.parent().and_then(whole);
+    if found.starts_with(&project) || place.is_some_and(|place| place.starts_with(&project)) {
+        return Err(failed(
+            "which is within the project: no program of a project is started",
+        ));
+    }
+    Ok(found)
 }
 
 /// Ended by `end`, as this process never ends by coming to the end of what it does.
@@ -59,12 +88,13 @@ pub struct Llama {
 impl Setting {
     /// Starts the server and waits until the model is loaded.
     pub fn open(self, project: &Path) -> Result<Llama, String> {
-        let server = self.server.or_else(|| env::var_os(SERVER).map(Into::into));
-        let server = server.ok_or(format!(
-            "there is no llama.cpp: name its program llama-server as \"server\" in mind.json, or in the variable {SERVER}"
-        ))?;
+        self.open_with(env::var_os(SERVER).map(Into::into), project)
+    }
+
+    fn open_with(self, server: Option<PathBuf>, project: &Path) -> Result<Llama, String> {
+        let server = program(server, project)?;
         let vision = self.vision.map(|vision| ("the \"vision\"", vision));
-        let files = [("the \"server\"", server), ("the \"model\"", self.model)];
+        let files = [("the \"model\"", self.model)];
         let mut found = Vec::new();
         for (what, file) in files.into_iter().chain(vision) {
             let file = project.join(file);
@@ -81,27 +111,29 @@ impl Setting {
         // Free a moment ago. Should another take it first, the server ends and says so.
         let port = TcpListener::bind("127.0.0.1:0").and_then(|free| free.local_addr());
         let port = port.map_err(|error| error.to_string())?.port();
-        let mut command = Command::new(&found[0]);
+        let mut command = Command::new(&server);
         command
+            // It looks for its own libraries where it is started too, so not in the project.
+            .current_dir(server.parent().expect("a file is in a directory"))
             .args(["--host", "127.0.0.1", "--offline", "--no-ui", "--no-slots"])
             // It speaks at once, and to one at a time.
             .args(["--reasoning", "off", "--parallel", "1"])
             .args(["--port", &port.to_string()])
             .args(["--ctx-size", &self.context.to_string()])
             .arg("--model")
-            .arg(&found[1])
+            .arg(&found[0])
             .env("LLAMA_API_KEY", &key)
             .stdin(Stdio::null())
             .stdout(Stdio::null());
-        if let Some(vision) = found.get(2) {
+        if let Some(vision) = found.get(1) {
             command.arg("--mmproj").arg(vision);
         }
         let log = project.join(LOG);
         let started = fs::create_dir_all(project.join(".locus"))
             .and_then(|()| File::create(&log))
             .and_then(|log| start(command.stderr(log)));
-        started.map_err(|error| format!("{}: {error}", found[0].display()))?;
-        let llama = Llama::at(format!("http://127.0.0.1:{port}"), key, found.len() > 2);
+        started.map_err(|error| format!("{}: {error}", server.display()))?;
+        let llama = Llama::at(format!("http://127.0.0.1:{port}"), key, found.len() > 1);
         llama.wait(&log)?;
         Ok(llama)
     }
@@ -420,26 +452,74 @@ mod tests {
     #[test]
     fn what_is_missing_is_said() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("server"), "").unwrap();
         fs::write(dir.path().join("a.gguf"), "").unwrap();
+        // A program that is there. None of these comes as far as starting it.
+        let server = env::current_exe().unwrap();
         let rows = [
+            (None, json!({"model": "a.gguf"}), SERVER),
             (
-                json!({"model": "a.gguf", "server": "none"}),
-                "the \"server\" of mind.json is not there",
-            ),
-            (
-                json!({"model": "b.gguf", "server": "server"}),
+                Some(&server),
+                json!({"model": "b.gguf"}),
                 "the \"model\" of mind.json is not there",
             ),
             (
-                json!({"model": "a.gguf", "server": "server", "vision": "c.gguf"}),
+                Some(&server),
+                json!({"model": "a.gguf", "vision": "c.gguf"}),
                 "the \"vision\"",
             ),
         ];
-        for (setting, expected) in rows {
+        for (server, setting, expected) in rows {
             let setting: Setting = serde_json::from_value(setting).unwrap();
-            let error = setting.open(dir.path()).err().unwrap();
+            let error = setting.open_with(server.cloned(), dir.path()).err();
+            let error = error.unwrap();
             assert!(error.contains(expected), "{error}");
         }
+    }
+
+    #[test]
+    fn a_project_can_not_name_the_program() {
+        let setting = json!({"model": "a.gguf", "server": "/usr/bin/true"});
+        let error = serde_json::from_value::<Setting>(setting).unwrap_err();
+        assert!(error.to_string().contains(SERVER), "{error}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_program_within_the_project_is_refused_however_it_is_named() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        fs::create_dir_all(project.join("bin")).unwrap();
+        fs::write(project.join("bin/server"), "").unwrap();
+        fs::write(dir.path().join("server"), "").unwrap();
+        symlink(project.join("bin/server"), dir.path().join("link")).unwrap();
+        symlink(project.join("bin"), dir.path().join("bin")).unwrap();
+        symlink(dir.path().join("server"), project.join("out")).unwrap();
+        symlink(&project, dir.path().join("alias")).unwrap();
+        let within = "within the project";
+        let rows = [
+            ("server", None),
+            ("project/../server", None),
+            ("project/bin/server", Some(within)),
+            ("project/bin/../bin/server", Some(within)),
+            ("link", Some(within)),
+            ("bin/server", Some(within)),
+            ("project/out", Some(within)),
+            ("project", Some("not there")),
+            ("none", Some("not there")),
+        ];
+        // The project itself may be named by a link too.
+        for project in [&project, &dir.path().join("alias")] {
+            for (server, expected) in rows {
+                let found = program(Some(dir.path().join(server)), project);
+                match expected {
+                    None => assert!(found.is_ok(), "{found:?}"),
+                    Some(why) => assert!(found.unwrap_err().contains(why), "{server}"),
+                }
+            }
+        }
+        let relative = program(Some("project/bin/server".into()), &project);
+        assert!(relative.unwrap_err().contains("whole path"));
     }
 }

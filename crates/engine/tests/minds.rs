@@ -233,8 +233,8 @@ fn a_wrong_question_is_refused() {
         (json!({"oracle": 1}), "unknown variant"),
         (json!({"stand_in": "none.json"}), "none.json"),
         (
-            json!({"llama": {"model": "none.gguf", "server": "none"}}),
-            "the \"server\" of mind.json is not there",
+            json!({"llama": {"model": "none.gguf", "server": "/usr/bin/true"}}),
+            "LOCUS_LLAMA_SERVER",
         ),
     ] {
         fs::write(stage.project.join("mind.json"), model.to_string()).unwrap();
