@@ -5,6 +5,7 @@ pub mod animation;
 pub mod author;
 mod brush;
 mod cameras;
+mod catch;
 pub mod character;
 mod cooked;
 pub mod edit;
@@ -174,7 +175,7 @@ impl Plugin for EnginePlugin {
             .init_resource::<execute::Using>()
             .add_plugins((
                 mode::plugin,
-                input::plugin,
+                (input::plugin, catch::plugin),
                 action::plugin,
                 shape::plugin,
                 character::plugin,

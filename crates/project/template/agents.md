@@ -59,7 +59,7 @@ A `Shape` is seen. With `Solid` it is also touched and hit by rays; a `Solid` ca
 
 A `Character` walks: up steps and slopes, along walls, on what moves. How fast, how high and how steep are its fields. Scripts and commands tell it what to do by its `Steer` (`go` is right and forward, up to 1; `heading` says where forward is, in degrees left of -Z; `jump`; `crouch`), and read from its `Stance` its velocity and the `ground` with `entity`, `point` and `normal`, null in the air. Do not move it by its `Transform`, but to put it somewhere else.
 
-`Follow` on a camera has it follow an entity and turn about it by the action `look`. Its `Orbit` has the `yaw` that a `Steer` takes as its `heading`, and the `pitch`.
+`Follow` on a camera has it follow an entity and turn about it by the action `look`. Its `Orbit` has the `yaw` that a `Steer` takes as its `heading`, and the `pitch`. While that action goes by the mouse, a click catches the pointer in the engine's own window; Escape, a pause and turning the action's context off, as for a menu, let go of it.
 
 A `Surface` gives a `Shape` a plain colour. A `Material` gives it pictures: `{"Shape": {"Cuboid": {"size": [6, 3, 0.3]}}, "Material": {"file": "materials/brick.material.json"}}`. Write that file in `assets/`, for as many entities as you like; a change of it or its pictures shows at once:
 

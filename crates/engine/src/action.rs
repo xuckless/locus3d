@@ -191,6 +191,17 @@ pub fn list(world: &World) -> Result<Actions, CommandError> {
     })
 }
 
+/// Whether the motion of the pointer goes into this action now.
+pub fn is_by_pointer(world: &World, name: &str) -> bool {
+    let map = world.resource::<Map>();
+    let active = (map.contexts.iter()).filter(|context| map.is_active(context));
+    let action = (active.flat_map(|context| &context.actions)).find(|action| action.name == name);
+    action.is_some_and(|action| {
+        let bindings = map.rebound.get(name).unwrap_or(&action.bindings);
+        (bindings.iter()).any(|binding| matches!(source(&binding.input), Ok(Source::Motion(_))))
+    })
+}
+
 /// Turns a context on or off until the game ends.
 pub fn use_context(world: &mut World, name: &str, active: bool) -> Result<(), CommandError> {
     let mode = world.resource::<Game>().mode();
