@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use bevy::camera::{ImageRenderTarget, RenderTarget};
 use bevy::image::{Image, ImageFormat};
 use bevy::prelude::*;
+use bevy::render::camera::TemporalJitter;
 use bevy::render::render_resource::{PipelineCache, TextureFormat, TextureUsages};
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::render::{Render, RenderApp, RenderSystems};
@@ -126,12 +127,14 @@ impl Picture {
         const LEAST: u32 = 4;
         /// A shader that does not compile would be waited for without end.
         const MOST: u32 = 1200;
-        /// What rays bring is noise until as many frames are taken together.
-        const RAYS: u32 = 64;
+        /// What rays bring is noise until as many frames are taken together, and edges that take in the pictures before
+        /// have steps.
+        const MANY: u32 = 64;
         match &mut self.step {
             Step::Warming { frames } => {
-                let least = match world.get::<Rays>(self.camera).is_some() {
-                    true => RAYS,
+                let camera = world.entity(self.camera);
+                let least = match camera.contains::<Rays>() || camera.contains::<TemporalJitter>() {
+                    true => MANY,
                     false => LEAST,
                 };
                 let missing = world.resource::<ShadersMissing>().0.load(Ordering::Relaxed);

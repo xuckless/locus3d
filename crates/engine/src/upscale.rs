@@ -117,8 +117,16 @@ impl Plugin for UpscalePlugin {
 
     #[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
     fn finish(&self, app: &mut App) {
-        let can = (app.world()).contains_resource::<dlss::DlssSuperResolutionSupported>();
-        app.world_mut().resource_mut::<Can>().dlss = can;
+        let world = app.world_mut();
+        let dlss = world.contains_resource::<dlss::DlssSuperResolutionSupported>();
+        let rays = world.contains_resource::<dlss::DlssRayReconstructionSupported>();
+        let setup = world.resource::<Setup>();
+        if dlss && setup.updates {
+            dlss_wgpu::check_for_updates(setup.project);
+        }
+        let rays_by_dlss = rays && setup.rays;
+        let mut can = world.resource_mut::<Can>();
+        (can.dlss, can.rays_by_dlss) = (dlss, rays_by_dlss);
     }
 }
 
@@ -145,11 +153,14 @@ fn shrink(
     }
 }
 
-/// Makes a camera do it. Not for one that others draw over before it is whole.
-pub fn set(camera: &mut EntityCommands, upscaling: Upscaling) {
+/// Makes a camera do it. Not for one that others draw over before it is whole. With `raw` DLSS also evens out what rays bring.
+pub fn set(camera: &mut EntityCommands, upscaling: Upscaling, raw: bool) {
     camera.remove::<(Enlarged, ContrastAdaptiveSharpening)>();
     #[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
-    camera.remove::<dlss::Dlss>();
+    camera.remove::<(
+        dlss::Dlss<dlss::DlssSuperResolutionFeature>,
+        dlss::Dlss<dlss::DlssRayReconstructionFeature>,
+    )>();
     // Bevy 0.20 looks for the lamps at a place of the picture as if it were whole. In one cell from side to side and from
     // top to bottom they are found wherever that is.
     camera.insert(match upscaling.is_smaller() {
@@ -169,31 +180,73 @@ pub fn set(camera: &mut EntityCommands, upscaling: Upscaling) {
         #[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
         Upscaling::Dlss(fineness) => {
             use dlss::DlssPerfQualityMode as Mode;
-            camera.insert(dlss::Dlss::<dlss::DlssSuperResolutionFeature> {
-                perf_quality_mode: match fineness {
-                    Fineness::Whole => Mode::Dlaa,
-                    Fineness::Quality => Mode::Quality,
-                    Fineness::Balanced => Mode::Balanced,
-                    Fineness::Performance => Mode::Performance,
-                    Fineness::UltraPerformance => Mode::UltraPerformance,
-                },
-                ..default()
-            });
+            let perf_quality_mode = match fineness {
+                Fineness::Whole => Mode::Dlaa,
+                Fineness::Quality => Mode::Quality,
+                Fineness::Balanced => Mode::Balanced,
+                Fineness::Performance => Mode::Performance,
+                Fineness::UltraPerformance => Mode::UltraPerformance,
+            };
+            match raw {
+                true => camera.insert(dlss::Dlss::<dlss::DlssRayReconstructionFeature> {
+                    perf_quality_mode,
+                    ..default()
+                }),
+                false => camera.insert(dlss::Dlss::<dlss::DlssSuperResolutionFeature> {
+                    perf_quality_mode,
+                    ..default()
+                }),
+            };
         }
         #[cfg(not(all(feature = "dlss", not(feature = "force_disable_dlss"))))]
-        Upscaling::Dlss(_) => unreachable!("not possible in this engine"),
+        Upscaling::Dlss(_) => unreachable!("not possible in this engine, nor is it with raw {raw}"),
     }
 }
 
 #[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
 pub use bevy::anti_alias::dlss;
 
-/// What NVIDIA knows the engine by.
+/// What a project says of DLSS in its `dlss.json`, if it has one.
 #[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
-pub fn project() -> dlss::DlssProjectId {
-    dlss::DlssProjectId(bevy::asset::uuid::uuid!(
-        "369ae124-3b44-4508-a5d2-572fdc6e7e43"
-    ))
+#[derive(Resource, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Setup {
+    /// What NVIDIA knows the game by. The engine's own if it does not say.
+    project: bevy::asset::uuid::Uuid,
+    /// Whether it asks NVIDIA over the network for newer versions of DLSS when it starts.
+    updates: bool,
+    /// Whether it also evens out what `rays` bring, in place of our own way.
+    rays: bool,
+}
+
+#[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
+impl Default for Setup {
+    fn default() -> Self {
+        Self {
+            project: bevy::asset::uuid::uuid!("369ae124-3b44-4508-a5d2-572fdc6e7e43"),
+            updates: false,
+            rays: false,
+        }
+    }
+}
+
+#[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
+impl Setup {
+    /// Before the renderer starts, and so before there is a log.
+    pub fn read(project: &std::path::Path) -> Self {
+        const FILE: &str = "dlss.json";
+        let Ok(text) = std::fs::read_to_string(project.join(FILE)) else {
+            return Self::default();
+        };
+        serde_json::from_str(&text).unwrap_or_else(|error| {
+            eprintln!("{FILE}:{error}; DLSS goes by its defaults");
+            Self::default()
+        })
+    }
+
+    pub fn id(&self) -> dlss::DlssProjectId {
+        dlss::DlssProjectId(self.project)
+    }
 }
 
 #[cfg(test)]
