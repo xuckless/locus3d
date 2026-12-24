@@ -12,6 +12,7 @@
 //! | Undo, Redo, NewScene, Open, Pose, Sculpt | yes | refused | refused |
 //! | edits | history | not history, gone at Stop | not history, gone at Stop |
 //! | Save | yes | writes the scene that Stop brings back | the same |
+//! | Live | yes | all but what the game moves | the same |
 //! | Hold | from the first tick of the game | from the next tick | from the next tick |
 //! | Scripts | builds and starts them, to check | what runs, and what went wrong | the same |
 //! | Connections | checks them | the same | the same |

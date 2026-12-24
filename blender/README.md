@@ -64,6 +64,17 @@ python3 blender/locus_blender/job.py [--blender <program>] tree.blend
 
 One line of JSON on stdout, with the files, their warnings and what was baked. Exit code 0: all files are up to date; 1: something failed; 2: wrong arguments.
 
+## Live link
+
+*Live Link* in the panel (Properties, Scene, locus3d) shows in the running engine what is moved in Blender, while it is dragged and before it is saved. It is off until it is ticked, for this session of Blender only.
+
+- What moves are the objects of files that were exported before: places, turns and sizes, also of lights. Cameras are not in the files. Meshes, materials and new objects come with the next save.
+- The engine shows how the open scene differs from the exported files, and the next export writes just that. Without a save it goes back to its files when the link is turned off, another .blend is opened or Blender ends.
+- In the engine it is no edit: nothing to undo, nothing unsaved. What a scene places itself stays where the scene has it.
+- An engine that plays shows it too. A `Static` or `Kinematic` body goes along and pushes nothing on its way. A `Dynamic` body stays with the physics until the game stops, and so does whatever the game, a script or an animation has moved since Play.
+- Bones, what hangs on a bone and meshes that bones move wait for the export.
+- It speaks to the newest engine that runs in the project's directory, over that engine's socket in your runtime directory; there is no network. With no engine it does nothing. Blender never waits for the engine: moves during an answer go out together.
+
 ## Components
 
 Properties, Object (or Bone), locus3d Components edits the engine's components by its own schemas. They are asked of the engine that runs in the project, and kept in `.locus/types.json`. Sizes are the engine's: Y is up.
@@ -102,7 +113,6 @@ Put the file on an entity: `{"Model": "models/tree.glb"}`. Its objects and bones
 ## Later steps
 
 - What more Blender's exporter can't express goes before it in `write` in `export.py`: it works on a copy that is thrown away.
-- Dragging live: `ask` in `project.py` speaks the engine's protocol; a drag would send `set` over a connection that is kept.
 
 ## Tests
 

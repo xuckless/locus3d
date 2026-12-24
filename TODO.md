@@ -42,7 +42,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] The engine's half: a new version of a model shows at once, also mid-game; components read from models, a model's nodes as entities, `Solid` from a mesh, animations by name
 - [x] Models in the editor: their nodes in the tree, their animations in the inspector
 - [ ] Which way a node faces: only the whole model is turned to the engine's forward (-Z); a script on a node goes forward along +Z
-- [ ] Live link: an object dragged in Blender moves in the running game
+- [x] Live link: an object dragged in Blender moves in the running game, by the command `live`; meshes and bones come with the save
 - [x] Cooker (`crates/cook`): tangents, BC7 and ASTC textures with mips, ordered meshes; in the background, or `locus cook`. Textured models load about five times faster. ASTC not tried on a phone
 - [ ] Cooked collision BVHs: a mesh `Solid` of 2 million triangles stops the main thread for 1.8 s. Zero-copy meshes, meshlets and bone matrices when a measurement asks for them (phase 4)
 - [x] Rigs from Blender: a Rigify character arrives as its deform bones, within 0.04 mm of Blender's; every action by name, shape keys, constraints baked

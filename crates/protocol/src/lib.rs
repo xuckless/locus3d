@@ -70,6 +70,16 @@ pub enum Command {
         #[serde(default)]
         seconds: f32,
     },
+    /// Show nodes of a model elsewhere than its file has them, wherever it stands in the scene: for a program such as Blender
+    /// in which they are just being moved. That lasts until the next `live` for this model or a new version of its file.
+    /// It is no edit: undo and `save` don't know of it. What the scene places itself stays there, and in a running game
+    /// also bodies that are Dynamic and what the game has moved. A name that is not in the file is left out.
+    Live {
+        /// As a `Model` names it, such as "models/tree.glb".
+        model: String,
+        /// By their names in the file. The others are where the file has them.
+        nodes: BTreeMap<String, Place>,
+    },
     /// List the animation graphs that entities use, by file, with what is wrong with each, and where. One that is wrong
     /// goes on as it was before, or does nothing.
     Graphs {},
@@ -292,6 +302,16 @@ pub enum PointerButton {
     Left,
     Middle,
     Right,
+}
+
+/// Where a node is, as its file says it: below its parent, and in glTF's axes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Place {
+    pub translation: [f32; 3],
+    /// A quaternion: x, y, z, w.
+    pub rotation: [f32; 4],
+    pub scale: [f32; 3],
 }
 
 /// What `sculpt` does to the ground.

@@ -271,6 +271,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             animation,
             seconds,
         } => done(pose::show(world, id, animation, seconds)),
+        Command::Live { model, nodes } => done(instance::show_live(world, &model, &nodes)),
         Command::Graphs {} => Ok(Reply::Graphs(graph::list(world))),
         Command::Materials { id } => material::list(world, id).map(Reply::Materials),
         Command::Preview { file } => preview::take(world, &file).map(Reply::Picture),
@@ -374,6 +375,7 @@ fn only_looks(command: &Command) -> bool {
             | Command::Connections {}
             | Command::Animations { .. }
             | Command::Pose { .. }
+            | Command::Live { .. }
             | Command::Graphs {}
             | Command::Materials { .. }
             | Command::Preview { .. }
