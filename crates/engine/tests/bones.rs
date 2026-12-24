@@ -147,10 +147,14 @@ fn awake(engine: &mut Engine) -> Vec<String> {
 #[test]
 fn a_folded_bone_is_like_any_other() {
     let place = json!({"Transform": {"translation": [0, 3, 0]}});
-    // What is done to a bone while the game runs, and which are entities then.
-    let rows: [(&str, &str, Value, &[&str]); 10] = [
+    let keys = [(0.0, [0, 1, 0]), (0.5, [0, 2, 1])]
+        .map(|(seconds, to)| json!({"seconds": seconds, "value": {"Numbers": to}}));
+    let track =
+        json!({"entity": "BONE", "component": "Transform", "path": "translation", "keys": keys});
+    // What is done to a bone while the game runs, and which are entities then. `BONE` stands for its id.
+    let rows: [(&str, &str, Value, &[&str]); 11] = [
         ("nothing", "Head", json!({"do": "status"}), &[]),
-        ("read", "Head", json!({"do": "get"}), &[]),
+        ("read", "Head", json!({"do": "get", "id": "BONE"}), &[]),
         (
             "framed",
             "Head",
@@ -160,42 +164,53 @@ fn a_folded_bone_is_like_any_other() {
         (
             "moved",
             "Arm",
-            json!({"do": "insert", "components": place}),
+            json!({"do": "insert", "id": "BONE", "components": place}),
             &["Root", "Hips", "Arm"],
         ),
         (
             "lit",
             "Hand",
-            json!({"do": "insert", "components": {"PointLight": {}}}),
+            json!({"do": "insert", "id": "BONE", "components": {"PointLight": {}}}),
             &["Root", "Hips", "Arm", "Hand"],
         ),
-        ("chosen", "Hips", json!({"do": "select"}), &["Root", "Hips"]),
+        (
+            "chosen",
+            "Hips",
+            json!({"do": "select", "ids": ["BONE"]}),
+            &["Root", "Hips"],
+        ),
         (
             "hidden",
             "Head",
-            json!({"do": "set", "component": "Visibility", "path": "", "value": "Hidden"}),
+            json!({"do": "set", "id": "BONE", "component": "Visibility", "path": "", "value": "Hidden"}),
             &["Root", "Hips", "Head"],
         ),
         (
             "taken away",
             "Head",
-            json!({"do": "despawn"}),
+            json!({"do": "despawn", "id": "BONE"}),
             &["Root", "Hips"],
         ),
         (
             "hung elsewhere",
             "Arm",
-            json!({"do": "reparent", "parent": null}),
+            json!({"do": "reparent", "id": "BONE", "parent": null}),
             &["Root", "Hips", "Arm", "Hand", "Thumb"],
         ),
         (
             "held to",
             "Hat",
-            json!({"do": "spawn", "components": {"Name": "Feather"}}),
+            json!({"do": "spawn", "parent": "BONE", "components": {"Name": "Feather"}}),
+            &["Root", "Hips", "Head", "Hat"],
+        ),
+        (
+            "moved by a timeline",
+            "Hat",
+            json!({"do": "spawn", "components": {"Timeline": {"playing": true, "tracks": [track]}}}),
             &["Root", "Hips", "Head", "Hat"],
         ),
     ];
-    for (label, bone, mut command, expected) in rows {
+    for (label, bone, command, expected) in rows {
         let dir = tempfile::tempdir().unwrap();
         model::put(dir.path(), "lively.glb", &lively());
         let runs =
@@ -211,12 +226,8 @@ fn a_folded_bone_is_like_any_other() {
                     "Transform": {"translation": [5, 0, 0], "rotation": [0, 0.6, 0, 0.8]},
                 }));
                 let id = engine.named(bone);
-                match command["do"].as_str().unwrap() {
-                    "select" => command["ids"] = json!([id]),
-                    "spawn" => command["parent"] = json!(id),
-                    "status" | "query" => {}
-                    _ => command["id"] = json!(id),
-                }
+                let command = command.to_string().replace("\"BONE\"", &id.0.to_string());
+                let command: Value = serde_json::from_str(&command).unwrap();
                 let mut seen = Vec::new();
                 engine.call(json!({"do": "pause"}));
                 for doing in [None, Some(&command), None] {
