@@ -1,7 +1,7 @@
 //! The pictures of terrains, as files that others change and as drafts that sculpting changes. A draft takes the place of its
 //! file for every terrain that names it, until the scene is saved and it is the file. History holds squares of drafts.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
@@ -9,8 +9,10 @@ use std::time::SystemTime;
 use bevy::prelude::*;
 use locus_protocol::CommandError;
 use rayon::prelude::*;
+use serde_json::Value;
 
 use super::{Lands, Terrain, field, renew, spread};
+use crate::edit::Record;
 use crate::scene::{file_error, write_whole};
 use crate::script::Project;
 
@@ -124,8 +126,7 @@ impl Files {
         Some(&self.drafts.get(file)?.raster)
     }
 
-    pub fn begin_draft(&mut self, file: &str, raster: Raster) {
-        let is_new = false;
+    pub fn begin_draft(&mut self, file: &str, raster: Raster, is_new: bool) {
         self.drafts.insert(file.into(), Draft { raster, is_new });
     }
 
@@ -191,19 +192,23 @@ pub fn put(world: &mut World, squares: &Squares) {
     spread(world, &there);
 }
 
-/// Writes the drafts to their files.
-pub fn save(world: &mut World) -> Result<(), CommandError> {
+/// Writes the drafts to their files, of those that the scene names.
+pub fn save<'a>(
+    world: &mut World,
+    scene: impl Iterator<Item = &'a Record>,
+) -> Result<(), CommandError> {
     let assets = world.resource::<Project>().0.join("assets");
-    let mut terrains = world.query::<&Terrain>();
-    let named: Vec<String> = (terrains.iter(world))
-        .flat_map(|terrain| [terrain.heights.clone(), terrain.weights.clone()])
+    let terrains = scene.filter_map(|record| record.components.get("Terrain"));
+    let named: BTreeSet<&str> = terrains
+        .flat_map(|terrain| [&terrain["heights"], &terrain["weights"]])
+        .filter_map(Value::as_str)
         .collect();
     world.resource_scope(|world, mut files: Mut<Files>| {
         let Files { known, drafts } = &mut *files;
         for (file, draft) in drafts.iter_mut().filter(|(_, draft)| draft.is_new) {
             let path = assets.join(file);
             // One made by a stroke that was undone.
-            if !named.contains(file) && !path.exists() {
+            if !named.contains(&**file) && !path.exists() {
                 continue;
             }
             let bytes = draft.raster.write(file);

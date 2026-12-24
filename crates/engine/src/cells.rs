@@ -212,6 +212,15 @@ impl Cell {
 }
 
 impl Store {
+    /// All that is in cells which are not as in their files.
+    pub fn in_memory(&self) -> impl Iterator<Item = &Option<Saved>> {
+        let cells = self.cells.values().filter_map(|known| match &known.source {
+            Source::Memory(records) => Some(records),
+            Source::File => None,
+        });
+        cells.flat_map(|records| records.values())
+    }
+
     /// The cells of a scene's file, with the first id that none in them has.
     pub fn of(scene: &Path) -> Result<(Self, u64), String> {
         let directory = scene.with_extension("cells");

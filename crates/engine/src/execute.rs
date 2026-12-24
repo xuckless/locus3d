@@ -184,7 +184,9 @@ fn waits(world: &mut World, command: &Command) -> bool {
         Command::Preview { file } => !preview::ready(world, file),
         // Else the same question would have another answer a moment later.
         Command::Query { .. } => cells::are_coming(world),
-        Command::Sculpt { id, .. } => brush::waits(world) || terrain::waits(world, *id),
+        Command::Sculpt { id, .. } | Command::SplitTerrain { id, .. } => {
+            brush::waits(world) || terrain::waits(world, *id)
+        }
         // What was done by hand before it comes first.
         _ => !only_looks(command) && brush::waits(world),
     }
@@ -370,6 +372,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         | Command::Revert { .. }
         | Command::Reparent { .. }
         | Command::Batch { .. } => edit::perform(world, &command, gesture),
+        Command::SplitTerrain { id, across } => terrain::split(world, id, across),
         Command::Sculpt {
             id,
             brush,

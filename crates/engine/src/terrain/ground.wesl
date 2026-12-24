@@ -22,6 +22,8 @@ import bevy_pbr::render::{
 struct Ground {
     // Colour, and what the roughness is multiplied by.
     tints: array<vec4<f32>, 4>,
+    // Where in its pictures a tile of a land begins, along X and Z: as they are, and as the large ones over them.
+    starts: array<vec4<f32>, 4>,
     // Metres that a picture covers.
     tiles: vec4<f32>,
     // Of the whole, in metres.
@@ -71,12 +73,14 @@ fn vertex(in: Vertex) -> VertexOutput {
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
     let seen = in_world(world_from_local, place, height);
 
-    // The sun, which looks straight, has no place to measure from; it takes the grid as it is.
-    let looks_straight = view.clip_from_view[3].w == 1.0;
-    if level + 1u < ground.levels && !looks_straight {
+    // Light measures from the camera too, or the ground that throws a shadow would lie above the ground that is seen. The
+    // sun is told where that is in place of colours, which it has no use for (`sun.rs`).
+    let sun = view.color_grading;
+    let eye = select(view.lod_view_world_position, sun.saturation, sun.gamma.x < 0.0);
+    if level + 1u < ground.levels {
         let end = ground.reach * f32(step) - ground.room;
         let start = select(0.5 * ground.reach * f32(step) + ground.room, end * 0.5, level == 0u);
-        let part = saturate((distance(view.world_position, seen.xyz) - start) / (end - start));
+        let part = saturate((distance(eye, seen.xyz) - start) / (end - start));
         // Corners that the wider grid has not go all the way to one that it has. In the middle of its edges they would, by
         // rounding, leave holes of a pixel.
         let goal = at - ((at / step) & vec2(1)) * step;
@@ -122,14 +126,15 @@ struct Look {
 @if(!PREPASS_PIPELINE)
 fn side(
     layer: u32, at: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, far: f32,
-    right: vec3<f32>, up: vec3<f32>, normal: vec3<f32>,
+    right: vec3<f32>, up: vec3<f32>, normal: vec3<f32>, start: vec2<f32>, wide_start: vec2<f32>,
 ) -> Look {
-    let near_color = textureSampleGrad(colors, colors_sampler, at, layer, dx, dy);
+    let own = at + start;
+    let near_color = textureSampleGrad(colors, colors_sampler, own, layer, dx, dy);
     // From afar one sees that a picture repeats. A larger one of the same over it hides that.
-    let turned = vec2(at.y, -at.x) * 0.137;
+    let turned = vec2(at.y, -at.x) * 0.137 + wide_start;
     let wide = textureSampleGrad(colors, colors_sampler, turned, layer, dx * 0.137, dy * 0.137);
     let color = mix(near_color, wide, far * 0.5);
-    let read = textureSampleGrad(normals, colors_sampler, at, layer, dx, dy);
+    let read = textureSampleGrad(normals, colors_sampler, own, layer, dx, dy);
     let bent = read.xyz * 2.0 - 1.0;
     var look: Look;
     look.color = color.rgb;
@@ -156,7 +161,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     sides = max(sides / (sides.x + sides.y + sides.z) - 0.02, vec3(0.0));
     sides /= sides.x + sides.y + sides.z;
 
-    var parts = textureSample(weights, weights_sampler, in.uv);
+    // As heights, the first and the last lie on the border, where the tile beside has the same.
+    let count = vec2<f32>(textureDimensions(weights));
+    var parts = textureSample(weights, weights_sampler, (in.uv * (count - 1.0) + 0.5) / count);
     var color = vec3(0.0);
     var roughness = 0.0;
     var bent = vec3(0.0);
@@ -168,10 +175,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             continue;
         }
         let scale = 1.0 / ground.tiles[layer];
+        let start = ground.starts[layer];
         var look: Look;
         if sides.y > 0.0 {
             let above = side(layer, place.xz * scale, dx.xz * scale, dy.xz * scale, far,
-                vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0), normal);
+                vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, -1.0), normal,
+                start.xy, vec2(start.w, -start.z));
             look.color += above.color * sides.y;
             look.roughness += above.roughness * sides.y;
             look.open += above.open * sides.y;
@@ -180,7 +189,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if sides.x > 0.0 {
             let flip = vec2(scale, -scale);
             let beside = side(layer, place.zy * flip, dx.zy * flip, dy.zy * flip, far,
-                vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), normal);
+                vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0), normal,
+                vec2(start.y, 0.0), vec2(0.0, -start.w));
             look.color += beside.color * sides.x;
             look.roughness += beside.roughness * sides.x;
             look.open += beside.open * sides.x;
@@ -189,7 +199,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if sides.z > 0.0 {
             let flip = vec2(scale, -scale);
             let ahead = side(layer, place.xy * flip, dx.xy * flip, dy.xy * flip, far,
-                vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), normal);
+                vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), normal,
+                vec2(start.x, 0.0), vec2(0.0, -start.z));
             look.color += ahead.color * sides.z;
             look.roughness += ahead.roughness * sides.z;
             look.open += ahead.open * sides.z;

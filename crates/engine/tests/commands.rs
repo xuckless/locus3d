@@ -104,6 +104,7 @@ fn every_command_in_every_mode() {
             json!({"do": "sculpt", "id": 0, "brush": "raise", "along": [[0, 0, 0]], "radius": 5, "strength": 1}),
             EDIT,
         ),
+        (json!({"do": "split_terrain", "id": 0, "across": 2}), EDIT),
         (
             json!({"do": "set_material", "file": "a.material.json", "value": {}}),
             EDIT,
