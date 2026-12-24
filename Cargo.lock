@@ -6022,6 +6022,7 @@ dependencies = [
  "image",
  "ktx2",
  "meshopt",
+ "parry3d",
  "rayon",
  "serde",
  "serde_json",

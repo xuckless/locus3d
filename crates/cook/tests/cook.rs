@@ -1,5 +1,11 @@
 //! What is cooked holds what its source holds, in the form it should have, and is made anew exactly when it should be.
 
+#[path = "../../engine/tests/common/model.rs"]
+#[allow(dead_code)]
+mod model;
+#[path = "../../engine/tests/common/puppet.rs"]
+mod puppet;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Cursor;
@@ -453,4 +459,136 @@ fn the_strength_of_bumps_and_occlusion_is_worked_in() {
     // It leans a quarter as far.
     near(bumps(0), [152, 95, 248]);
     near(bumps(1), [189, 46, 204]);
+}
+
+/// The corners of a primitive, each as its place and the nodes that move it, those with no weight left out.
+fn moved(node: &gltf::Node, buffer: &[u8]) -> Vec<([u32; 3], Vec<(usize, u32)>)> {
+    let primitive = node.mesh().unwrap().primitives().next().unwrap();
+    let bones: Vec<usize> = node
+        .skin()
+        .unwrap()
+        .joints()
+        .map(|bone| bone.index())
+        .collect();
+    let reader = primitive.reader(|_| Some(buffer));
+    let hung = reader.read_joints(0).unwrap().into_u16();
+    let hung = hung.zip(reader.read_weights(0).unwrap().into_f32());
+    let corners = reader.read_positions().unwrap().zip(hung);
+    (corners.map(|(place, (joints, weights))| {
+        let hung = joints
+            .into_iter()
+            .zip(weights)
+            .filter(|(_, weight)| *weight > 0.0);
+        let hung = hung.map(|(bone, weight)| (bones[usize::from(bone)], weight.to_bits()));
+        (place.map(f32::to_bits), hung.collect())
+    }))
+    .collect()
+}
+
+#[test]
+fn a_figure_has_fewer_triangles_and_only_the_bones_it_needs_far_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let (json, bin) = puppet::puppet();
+    model::put(dir.path(), "puppet.glb", &model::pack(&json, &bin));
+    let Did::Cooked { cooked, .. } = cook(dir.path(), "assets/puppet.glb", Format::Bc7).did else {
+        panic!("it can be cooked");
+    };
+    let (source, source_buffer) = read(&dir.path().join("assets/puppet.glb"));
+    let (cooked, buffer) = read(&dir.path().join(cooked));
+    let said = |extras: &gltf::json::Extras| -> Value {
+        let extras: Value = serde_json::from_str(extras.as_ref().unwrap().get()).unwrap();
+        extras["locus"].clone()
+    };
+    let count = |primitive: &gltf::Primitive| primitive.indices().unwrap().count() / 3;
+    let all: Vec<gltf::Node> = cooked.nodes().collect();
+
+    for (at, bones) in [(0, vec![3]), (1, vec![4, 5])] {
+        let own = moved(&source.nodes().nth(at).unwrap(), &source_buffer);
+        let node = &all[at];
+        let skin = node.skin().unwrap();
+        assert_eq!(
+            skin.joints().map(|bone| bone.index()).collect::<Vec<_>>(),
+            bones
+        );
+        let matrices = skin
+            .reader(|_| Some(&buffer))
+            .read_inverse_bind_matrices()
+            .unwrap();
+        // The bones are numbered by their heights, after two others.
+        for (bone, matrix) in bones.iter().zip(matrices) {
+            assert_eq!(matrix[3][1], 2.0 - *bone as f32);
+        }
+        assert!(
+            moved(node, &buffer)
+                .iter()
+                .all(|corner| own.contains(corner))
+        );
+
+        let primitive = node.mesh().unwrap().primitives().next().unwrap();
+        assert_eq!(count(&primitive), puppet::TRIANGLES);
+        let levels = said(primitive.extras());
+        let levels = levels["levels"].as_array().unwrap();
+        assert!(levels.len() >= 2, "{levels:?}");
+        let mut last = (puppet::TRIANGLES, 0.0);
+        for level in levels {
+            let mesh = level[0].as_u64().unwrap() as usize;
+            // It has a node in no scene, or its bones would not be read.
+            let node = all
+                .iter()
+                .find(|node| node.mesh().is_some_and(|own| own.index() == mesh));
+            let node = node.unwrap();
+            assert_eq!(node.skin().unwrap().index(), skin.index());
+            let primitive = node.mesh().unwrap().primitives().next().unwrap();
+            let now = (count(&primitive), level[1].as_f64().unwrap());
+            assert!(
+                now.0 * 2 < last.0 && now.1 >= last.1,
+                "{now:?} after {last:?}"
+            );
+            assert!(now.1 < 0.2, "a ball of a metre: {now:?}");
+            assert!(
+                moved(node, &buffer)
+                    .iter()
+                    .all(|corner| own.contains(corner))
+            );
+            last = now;
+        }
+    }
+    // The shape that was said by one corner is there for all, and moves that one still.
+    let below = all[0].mesh().unwrap().primitives().next().unwrap();
+    let reader = below.reader(|_| Some(&buffer));
+    let (places, _, _) = reader.read_morph_targets().next().unwrap();
+    let moved_most: f32 = places.unwrap().map(|by| by[1]).sum();
+    assert_eq!(moved_most, 1.0);
+
+    let shown: Vec<usize> = cooked
+        .scenes()
+        .next()
+        .unwrap()
+        .nodes()
+        .map(|node| node.index())
+        .collect();
+    let [0, 1, 2, far] = shown[..] else {
+        panic!("one node more: {shown:?}");
+    };
+    let far = &all[far];
+    let about = said(far.extras());
+    assert_eq!(about["stands_for"], json!([0, 1]));
+    assert!((0.0..0.2).contains(&about["far"].as_f64().unwrap()));
+    // What the hat moves is too little to count, and the head does it.
+    let bones: Vec<usize> = far
+        .skin()
+        .unwrap()
+        .joints()
+        .map(|bone| bone.index())
+        .collect();
+    assert_eq!(bones, [3, 4]);
+    let primitive = far.mesh().unwrap().primitives().next().unwrap();
+    assert!((500..=3000).contains(&count(&primitive)));
+    let reader = primitive.reader(|_| Some(&buffer));
+    let colors = reader.read_colors(0).unwrap().into_rgb_f32();
+    let mut colors = reader.read_positions().unwrap().zip(colors);
+    assert!(colors.all(|(place, color)| match place[1] < 1.45 {
+        true => color == [1.0, 0.0, 0.0],
+        false => place[1] < 1.55 || color == [0.0, 0.0, 1.0],
+    }));
 }
