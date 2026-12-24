@@ -137,6 +137,8 @@ impl World {
                 selected: Vec::new(),
                 tool: Tool::Select,
                 brush: Default::default(),
+                steps: Default::default(),
+                through: None,
             },
             types: types(),
         };

@@ -258,13 +258,16 @@ fn tend(
     is_all
 }
 
-/// Where a line meets a copy first, whether that is shown by itself or not.
-pub fn first_hit(world: &mut World, ray: Ray3d) -> Option<Hit> {
+/// Where a line meets a copy first, whether that is shown by itself or not, but for those of some entities and of what is
+/// below them.
+pub fn first_hit(world: &mut World, ray: Ray3d, but: &[Entity]) -> Option<Hit> {
     let mut scatters = world.query::<(Entity, &SceneId, &Sown, &InheritedVisibility)>();
     let meshes = world.resource::<Assets<Mesh>>();
     let mut first: Option<Hit> = None;
     for (entity, id, sown, visible) in scatters.iter(world) {
-        if !visible.get() {
+        let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
+        let mut line = std::iter::successors(Some(entity), above);
+        if !visible.get() || line.any(|entity| but.contains(&entity)) {
             continue;
         }
         let place = place(world, entity).affine();

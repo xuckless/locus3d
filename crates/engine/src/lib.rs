@@ -25,7 +25,9 @@ mod graph;
 mod ids;
 mod input;
 pub mod instance;
-mod levels;
+pub mod jiggle;
+pub mod kit;
+pub mod levels;
 mod look;
 pub mod material;
 pub mod mind;
@@ -39,12 +41,15 @@ pub mod preview;
 pub mod ragdoll;
 #[cfg(not(target_os = "android"))]
 mod rays;
+mod replay;
+mod saves;
 pub mod scene;
 mod schema;
 pub mod script;
 pub mod senses;
 pub mod server;
 pub mod shape;
+pub mod shots;
 pub mod signal;
 mod solids;
 pub mod sound;
@@ -83,6 +88,8 @@ use feet::{Feet, Footing};
 use follow::{Follow, Orbit};
 use graph::AnimationGraph;
 use instance::Instance;
+use jiggle::Jiggle;
+use kit::Socket;
 use material::Material;
 use mind::{Dialogue, Persona};
 use model::Model;
@@ -92,6 +99,7 @@ use ragdoll::Ragdoll;
 use script::{Project, Script};
 use senses::{Noticed, Presence, Senses};
 use shape::{Joint, Lens, Mass, Shape, Solid, Surface, Trigger};
+use shots::{Shots, Showing};
 use signal::Connections;
 use sound::Sound;
 use terrain::Terrain;
@@ -208,13 +216,19 @@ impl Plugin for EnginePlugin {
             .init_resource::<look::Selection>()
             .init_resource::<scene::SceneFile>()
             .init_resource::<execute::Using>()
+            .init_resource::<kit::Stepping>()
             .add_plugins((
                 mode::plugin,
                 (input::plugin, catch::plugin, touch::plugin),
                 action::plugin,
                 (shape::plugin, solids::plugin),
                 character::plugin,
-                (cameras::plugin, environment::plugin, terrain::plugin),
+                (
+                    cameras::plugin,
+                    shots::plugin,
+                    environment::plugin,
+                    terrain::plugin,
+                ),
                 picture::plugin,
                 (gizmo::plugin, brush::plugin),
                 (
@@ -225,17 +239,17 @@ impl Plugin for EnginePlugin {
                     mind::plugin,
                 ),
                 execute::plugin,
-                script::plugin,
+                (script::plugin, saves::plugin, replay::plugin),
                 signal::plugin,
                 (instance::plugin, cells::plugin),
                 (
                     (model::plugin, levels::plugin),
                     material::plugin,
                     animation::plugin,
-                    animation::pose::plugin,
+                    (animation::pose::plugin, animation::posing::plugin),
                     feet::plugin,
                     preview::plugin,
-                    ragdoll::plugin,
+                    (ragdoll::plugin, jiggle::plugin),
                     (effect::plugin, sound::plugin),
                 ),
                 server::plugin,
@@ -272,6 +286,7 @@ impl Plugin for EnginePlugin {
             .author::<AnimationState>()
             .author_checked::<Feet>(feet::check_feet)
             .author::<Footing>()
+            .author_checked::<Jiggle>(jiggle::check_jiggle)
             .author_checked::<Ragdoll>(ragdoll::check_ragdoll)
             .author_checked::<Character>(character::check_character)
             .author::<Steer>()
@@ -289,6 +304,9 @@ impl Plugin for EnginePlugin {
             .author::<Orbit>()
             .author_checked::<Script>(script::check_script)
             .author::<Connections>()
+            .author::<Socket>()
+            .author_checked::<Shots>(shots::check_shots)
+            .author::<Showing>()
             .author_checked::<Instance>(instance::check_instance)
             .author_checked::<Cells>(cells::check_cells)
             .author::<Cell>();

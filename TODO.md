@@ -107,10 +107,11 @@ Begun: terrain and sky (branch `world`).
 
 ## Phase 5: Simulation and effects
 
-- [ ] GPU solver (XPBD), in ticks, with the CPU as its measure in tests: distance, bend, volume and pins; the same input settles in the same way
+- [x] GPU solver (XPBD), in ticks, with the CPU as its measure in tests: distance, bend, volume and pins; the same input settles in the same way (`crates/soft`)
 - [ ] Cloth: capes, skirts, flags; pinned by a vertex mask from Blender; against bone colliders, the world and itself; wind; torn when asked
 - [ ] Hair: strands from Blender's hair curves, guides simulated and the rest following; drawn as strands with their own light, as cards or a mesh far away and on Android
-- [ ] Jiggle: chains of bones for ponytails, tails and straps, on the CPU, for any rig
+- [x] Jiggle: chains of bones for ponytails, tails, ears and scarves, by the component `Jiggle`, on the CPU, for any rig; they keep off the body and the ground
+- [ ] Jiggle asleep when it is still or nobody sees it, and set up in the editor by a click on a bone
 - [ ] All three: set up in the editor and by commands, asleep when still or unseen, whole after a teleport, and together with the ragdoll
 - [x] Particles as files (`.effect.json`, on Hanabi): sparks, dust, smoke, fire and the trail of a weapon, by the component `Effect` or once by `burst`; on the ground, lit by the sun and the sky; the same in every run, but for the order in which clouds cover each other
 - [ ] Particles that point lights and shadow maps light, that haze covers, and that walls stop as well as the ground
@@ -126,7 +127,8 @@ Begun: terrain and sky (branch `world`).
 - [ ] Hearing, from the sounds that play
 - [x] Behaviour as files: trees and utility scores, with actions and conditions in scripts; what an NPC thinks can be read by a command and seen in the editor; the same in every run
 - [ ] Local models, in a process of their own, never waited for by a tick: dialogue as a stream, choosing among actions that exist, vision; answers recorded, so that a playtest repeats without a model; works without any model, and none is shipped or fetched unasked. Built and tested with a stand-in that answers from a file, and llama.cpp's server as far as it goes without a model (b13683: it starts, takes our key only, and says why a file is no model). Not tested, as no model is there: that a real one loads and streams, keeps to the grammar of its choices, takes a picture, stops when nobody listens, and what it takes of memory beside a game. On Android there are only recorded answers yet
-- [ ] Staging tools from ArtCraft: posing, kitbashing, camera blocking
+- [x] Staging, after ArtCraft's idea and without its code, which is for Three.js: limbs that reach, poses as files, mirrored and in part; sockets where the pieces of a kit meet, steps for the gizmo, things put down on what is below, a scene file made of what was put together; looking through a camera, framing by the kind of shot, and `Shots` that cut between cameras. In the editor and by commands
+- [ ] Staging, further: cameras that glide from shot to shot, and a timeline with keys
 - [ ] Text or image to 3D mesh and textures through the cooker, behind a provider interface
 
 ## Phase 7: Ship 1.0
@@ -134,7 +136,7 @@ Begun: terrain and sky (branch `world`).
 A game made on the engine is not part of this for now. Each feature is proved by a test and an example instead.
 
 - [ ] Game UI and HUD, localisation (Fluent), controller focus
-- [ ] Saves, versioned serialisation, replays
+- [x] Saved games: a game as how it differs from its scene, so an old one goes on in a newer scene; cells that are away are in it; a script keeps its variables by `saving` and `loading`. Replays: what went into each tick, played again and compared entity by entity. The ways of walkers and the steps of behaviours begin anew after a load; particles are not kept
 - [ ] Profiler: CPU flamegraph, GPU pass timers, memory, physics wireframes
 - [ ] Ask before a project that came from elsewhere may build or start anything, in the editor and for `locus`: cargo runs the `build.rs` and the macros of its Rust scripts as soon as it is opened
 - [ ] Packaging for Linux, Windows and Android; asset bundles, pipeline precompilation; the licence notices of everything built in, made by a tool (V8 brings libraries of its own)

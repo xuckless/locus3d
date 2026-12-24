@@ -338,3 +338,45 @@ fn what_falls_strikes_and_is_heard() {
     // Put down gently it strikes nothing.
     assert_eq!(fall(0.02, 3.0).0, Vec::<Value>::new());
 }
+
+#[test]
+fn what_plays_goes_on_in_a_loaded_game() {
+    let (mut engine, dir) = engine();
+    let at = |sound: Value| json!({"Sound": sound, "Transform": {"translation": [0, 0, -2]}});
+    // The first is looped, the second plays once and is over soon, the third waits.
+    engine.spawn(at(json!({"file": TONE, "looped": true, "chance": 0.5})));
+    engine.spawn(at(json!({"file": TONE, "pitch": 4})));
+    engine.spawn(at(json!({"file": TONE, "when": "rang"})));
+    engine.call(json!({"do": "save", "path": dir.path().join("main.bsn")}));
+    let music = json!({"do": "set_volume", "bus": "Music", "volume": 0.5});
+    let replay = dir.path().join("a.replay.jsonl");
+    engine.call(json!({"do": "record", "path": replay}));
+    step(&mut engine, 12);
+    engine.call(music);
+    engine.call(json!({"do": "play_sound", "file": TONE, "at": [3, 0, 0]}));
+    step(&mut engine, 3);
+    engine.call(json!({"do": "save_game", "name": "a"}));
+    let saved = sounds(&mut engine);
+    assert_eq!(saved.playing.len(), 2);
+    step(&mut engine, 10);
+    let later = sounds(&mut engine);
+    step(&mut engine, 40);
+    assert_eq!(sounds(&mut engine).playing.len(), 1);
+
+    engine.call(json!({"do": "record_sound", "path": dir.path().join("a.wav")}));
+    engine.call(json!({"do": "load_game", "name": "a"}));
+    assert_eq!(sounds(&mut engine), saved);
+    step(&mut engine, 10);
+    assert_eq!(sounds(&mut engine), later);
+    engine.call(json!({"do": "record_sound"}));
+    let wav = WavReader::open(dir.path().join("a.wav")).unwrap();
+    assert_eq!(wav.duration(), 48_000 / 60 * 10, "ten ticks, and no gap");
+
+    engine.call(json!({"do": "stop"}));
+    let replayed = engine.call(json!({"do": "replay", "path": replay}));
+    assert!(
+        matches!(&replayed, Reply::Replayed(replayed) if replayed.same == Some(true)),
+        "{replayed:?}"
+    );
+    assert_eq!(sounds(&mut engine), later);
+}

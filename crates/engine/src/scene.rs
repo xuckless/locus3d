@@ -117,6 +117,23 @@ pub fn open(world: &mut World, path: &Path) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// Reads the files of the instances and models that records name, and that no other has named yet.
+pub fn need(world: &mut World, records: &Records) -> Result<(), String> {
+    world.resource_scope(|world, mut templates: Mut<Templates>| {
+        let registry = world.resource::<AppTypeRegistry>().read();
+        let Project(project) = world.resource();
+        let source = Source {
+            project,
+            kinds: world.resource(),
+            registry: &registry,
+            assets: world.resource(),
+        };
+        let scene = world.resource::<SceneFile>().0.as_ref();
+        let scene = scene.and_then(|scene| instance::name_in(project, scene));
+        templates.need_all(records, scene.as_deref(), source)
+    })
+}
+
 pub fn save(world: &mut World, path: Option<&Path>) -> Result<(), CommandError> {
     let path = path
         .or(world.resource::<SceneFile>().0.as_deref())

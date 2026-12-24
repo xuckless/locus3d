@@ -15,7 +15,8 @@ use crate::ids::{Ids, owner};
 use crate::origin::{self, Origin};
 use crate::script::Project;
 use crate::{
-    action, animation, behaviour, cameras, edit, effect, graph, input, mind, shape, signal, sound,
+    action, animation, behaviour, cameras, edit, effect, graph, input, mind, saves, shape, signal,
+    sound,
 };
 
 wasmtime::component::bindgen!({
@@ -161,7 +162,8 @@ impl wit::entities::Host for Host {
                 if kind.name == "Behaviour" {
                     behaviour::check_given(world, &normal)?;
                 }
-                if ["Animation", "AnimationGraph", "Feet", "Ragdoll"].contains(&kind.name) {
+                if ["Animation", "AnimationGraph", "Feet", "Jiggle", "Ragdoll"].contains(&kind.name)
+                {
                     let mut all = kinds.capture(&registry, world.entity(entity));
                     all.insert(kind.name.into(), normal);
                     animation::check(world.resource(), &world.resource::<Project>().0, &all)?;
@@ -429,6 +431,25 @@ impl wit::signals::Host for Host {
     fn emit(&mut self, id: u64, signal: String, data: String) -> Outcome<()> {
         let data: Value = serde_json::from_str(&data).map_err(|error| error.to_string())?;
         signal::emit(self.world()?, Id(id), &signal, |_| data).map_err(told)
+    }
+}
+
+impl wit::saves::Host for Host {
+    fn save_game(&mut self, name: String, about: String) -> Outcome<()> {
+        let about: Value = serde_json::from_str(&about).map_err(|error| error.to_string())?;
+        saves::ask_to_save(self.world()?, name, about).map_err(told)
+    }
+
+    fn load_game(&mut self, name: String) -> Outcome<()> {
+        saves::ask_to_load(self.world()?, name).map_err(told)
+    }
+
+    fn delete_game(&mut self, name: String) -> Outcome<()> {
+        saves::delete(self.world()?, &name).map_err(told)
+    }
+
+    fn saved_games(&mut self) -> Outcome<String> {
+        serde_json::to_string(&saves::list(self.world()?)).map_err(|error| error.to_string())
     }
 }
 

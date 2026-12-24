@@ -481,6 +481,46 @@ fn a_cell_that_is_away_is_seen_as_one_mesh() {
 }
 
 #[test]
+fn a_loaded_game_shows_nothing_afar_that_is_not_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let mut engine = Engine::with(move |app| {
+        app.insert_resource(Project(path))
+            .insert_resource(Screen::Editor);
+    });
+    engine.call(json!({"do": "new_scene"}));
+    let camera = engine.spawn(json!({"Camera3d": {}}));
+    let cells = engine.spawn(json!({"Cells": {"size": 50, "reach": 60}}));
+    let tower = |height: f32| json!({"Shape": {"Cuboid": {"size": [4, height, 4]}}});
+    let near = put(&mut engine, cells, "Changes", 200.0, tower(20.0));
+    put(&mut engine, cells, "Stays", 400.0, tower(20.0));
+    engine.call(json!({"do": "save", "path": dir.path().join("a.bsn")}));
+    engine.enter(Mode::Paused);
+    let seen = |x: f32, top: f32| (vec3(x - 2.0, -top, -2.0), vec3(x + 2.0, top, 2.0), true);
+    until_seen(&mut engine, &[seen(200.0, 10.0), seen(400.0, 10.0)]);
+    let go = |engine: &mut Engine, x: f32| {
+        engine.call(json!({"do": "set", "id": camera, "component": "Transform", "path": "translation.x", "value": x}));
+        engine.call(json!({"do": "step", "ticks": 2}));
+    };
+    engine.call(json!({"do": "save_game", "name": "before"}));
+    go(&mut engine, 200.0);
+    engine.call(
+        json!({"do": "set", "id": near, "component": "Shape", "path": "size.y", "value": 40}),
+    );
+    go(&mut engine, 0.0);
+    until_seen(&mut engine, &[seen(200.0, 20.0), seen(400.0, 10.0)]);
+    engine.call(json!({"do": "save_game", "name": "after"}));
+
+    // At once what has changed is not seen, and the other cell is still.
+    for (name, top) in [("before", 10.0), ("after", 20.0)] {
+        engine.call(json!({"do": "load_game", "name": name}));
+        assert!(!seen_afar(&mut engine).contains(&seen(200.0, 30.0 - top)));
+        assert!(seen_afar(&mut engine).contains(&seen(400.0, 10.0)));
+        until_seen(&mut engine, &[seen(200.0, top), seen(400.0, 10.0)]);
+    }
+}
+
+#[test]
 fn land_goes_on_where_its_cells_are_away() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_path_buf();

@@ -20,6 +20,9 @@
 //! | SetVolume | refused | until the game ends | the same |
 //! | Emit | refused | called at the end of the next tick | the same |
 //! | UseContext | refused | until the game ends | the same |
+//! | SaveGame | refused | yes | yes |
+//! | LoadGame | starts the game, held where that was | goes on from there | held there |
+//! | Record, Replay | start the game, held | refused | refused |
 //! | the rest | yes | yes | yes |
 //!
 //! No tick runs before the scripts in use are built (`script`): Playing stands still until then, and a Step waits while
@@ -39,7 +42,8 @@ use locus_protocol::{Command, CommandError, Mode};
 
 use crate::cells::{self, Store};
 use crate::edit::{self, Records};
-use crate::{TICK_HZ, action, behaviour, effect, input, mind, nav, script, sound};
+use crate::ids::Ids;
+use crate::{TICK_HZ, action, behaviour, effect, input, mind, nav, replay, saves, script, sound};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
@@ -78,9 +82,19 @@ pub fn edit_only(command: &Command) -> bool {
             | Command::NewScene {}
             | Command::Open { .. }
             | Command::Pose { .. }
+            | Command::Reach { .. }
+            | Command::UsePose { .. }
+            | Command::SavePose { .. }
+            | Command::UseCamera { .. }
+            | Command::Frame { .. }
+            | Command::Join { .. }
+            | Command::PutDown { .. }
+            | Command::Pack { .. }
             | Command::Sculpt { .. }
             | Command::SplitTerrain { .. }
             | Command::SetMaterial { .. }
+            | Command::Record { .. }
+            | Command::Replay { .. }
             | Command::UseAnswers { .. }
     )
 }
@@ -91,7 +105,13 @@ pub struct Run {
     /// The scene that Stop brings back, and its cells.
     before: Records,
     cells: Store,
+    /// The next new id then. Those of a game are its own, so that they are the same each time it is played, and are never
+    /// one that a later version of the scene has.
+    next: u64,
 }
+
+/// The first id of what games make.
+const FIRST_OF_GAME: u64 = 1_000_000_000;
 
 #[derive(Resource, Default)]
 pub enum Game {
@@ -144,7 +164,15 @@ pub fn plugin(app: &mut App) {
         .init_schedule(TickStart)
         .add_systems(
             TickStart,
-            (cells::tick, count, input::deliver, action::feed).chain(),
+            (
+                cells::tick,
+                count,
+                saves::give_back,
+                mind::hear,
+                input::deliver,
+                action::feed,
+            )
+                .chain(),
         )
         // A command that stops the clock does so when this frame's time has already been measured.
         .configure_sets(
@@ -184,6 +212,9 @@ pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
     if next == mode {
         return Ok(());
     }
+    if next == Mode::Edit {
+        replay::end(world);
+    }
     let run = match std::mem::take(&mut *world.resource_mut::<Game>()) {
         Game::Playing(run) | Game::Paused(run) => run,
         Game::Edit => begin(world),
@@ -199,6 +230,8 @@ pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
             action::reset(world);
             mind::end(world);
             cells::show(world, &run.before, run.cells);
+            saves::forget(world);
+            world.resource_mut::<Ids>().next = run.next;
             Game::Edit
         }
     };
@@ -227,26 +260,39 @@ pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
 fn begin(world: &mut World) -> Run {
     let before = edit::read_all(world);
     let cells = cells::store(world);
-    world.insert_resource(Time::<Fixed>::from_hz(TICK_HZ));
-    world.insert_resource(Time::<Physics>::default());
-    world.insert_resource(Time::new_with(Substeps));
     input::forget(world);
-    action::reset(world);
     // The cells around the game's own camera, not around who edits.
     world.insert_resource(Game::Paused(Run {
         tick: 0,
         before: default(),
         cells: default(),
+        next: 0,
     }));
-    cells::show(world, &before, cells.clone());
-    nav::begin(world);
-    behaviour::begin(world);
+    go_on_from(world, &before, cells.clone(), 0);
+    let mut ids = world.resource_mut::<Ids>();
+    let next = ids.next;
+    ids.next = next.max(FIRST_OF_GAME);
     mind::begin(world);
     Run {
         tick: 0,
         before,
         cells,
+        next,
     }
+}
+
+/// Puts another state of the scene in place of the one that is there, and has the game go on with it.
+pub fn go_on_from(world: &mut World, records: &Records, cells: Store, tick: u64) {
+    world.insert_resource(Time::<Fixed>::from_hz(TICK_HZ));
+    world.insert_resource(Time::<Physics>::default());
+    world.insert_resource(Time::new_with(Substeps));
+    action::reset(world);
+    if let Game::Playing(run) | Game::Paused(run) = &mut *world.resource_mut::<Game>() {
+        run.tick = tick;
+    }
+    cells::show(world, records, cells);
+    nav::begin(world);
+    behaviour::begin(world);
 }
 
 /// Runs one tick now, whatever the time. The world is left showing its end.

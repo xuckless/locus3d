@@ -46,6 +46,11 @@ export const setVolume = (bus, volume) => host.set_volume(bus, volume);
 
 export const emit = (entity, signal, data = null) => host.emit(entity, signal, json(data));
 
+export const saveGame = (name, about = null) => host.save_game(name, json(about));
+export const loadGame = (name) => host.load_game(name);
+export const deleteGame = (name) => host.delete_game(name);
+export const savedGames = () => JSON.parse(host.saved_games());
+
 export const ask = (entity, question) => host.ask(entity, json(question));
 
 export const velocity = (entity) => host.get_velocity(entity);

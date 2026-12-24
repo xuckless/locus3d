@@ -32,6 +32,7 @@ use crate::{
     scene::ScenePanel,
     shell::{Desk, Opening, Shell},
     source::Spot,
+    staging,
     text::{Text, TextEvent},
     viewport::{self, Viewport},
 };
@@ -280,6 +281,25 @@ impl Editor {
             },
             Act::Duplicate => self.model.update(cx, |model, cx| model.duplicate(cx)),
             Act::Rename => self.scene.update(cx, |scene, cx| scene.rename(window, cx)),
+            Act::Pack => {
+                let ids = self.model.read(cx).known.selected_roots();
+                self.new_file(
+                    ("scenes", "piece", ".bsn"),
+                    move |file| Command::Pack { ids, file },
+                    window,
+                    cx,
+                );
+            }
+            Act::SavePose => {
+                if let Some(id) = self.model.read(cx).known.posed() {
+                    self.new_file(
+                        ("poses", "pose", ".pose.json"),
+                        move |file| Command::SavePose { id, file },
+                        window,
+                        cx,
+                    );
+                }
+            }
             Act::Palette => self.find_action(window, cx),
             Act::Left | Act::Below | Act::Right => {
                 for (_, at) in SIDES.iter().filter(|(side, _)| *side == act) {
@@ -300,6 +320,10 @@ impl Editor {
             | Act::Rotate
             | Act::Scale
             | Act::Sculpt
+            | Act::Pose
+            | Act::PutDown
+            | Act::Join
+            | Act::Through
             | Act::Narrower
             | Act::Wider
             | Act::Play
@@ -551,6 +575,40 @@ impl Editor {
             Some(_) => self.save_to(None, after, window, cx),
             None => self.save_as(after, window, cx),
         }
+    }
+
+    /// Asks for a file of the project that is to be made, in a folder, with a name to begin with and its ending, and for the
+    /// command that makes it.
+    fn new_file(
+        &mut self,
+        (folder, name, ending): (&str, &str, &'static str),
+        make: impl FnOnce(String) -> Command + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let project = self.model.read(cx).project.clone();
+        // The dialog begins only in one that is there.
+        let folder = project.join(folder);
+        let folder = if folder.is_dir() {
+            folder
+        } else {
+            project.clone()
+        };
+        let name = format!("{name}{ending}");
+        let chosen = cx.prompt_for_new_path(&folder, Some(&name));
+        cx.spawn_in(window, async move |editor, cx| {
+            let chosen = chosen.await;
+            editor.update_in(cx, |editor, window, cx| match chosen {
+                Ok(Ok(Some(path))) => match staging::within(&project, &path, ending) {
+                    Ok(file) => (editor.model).update(cx, |model, cx| model.tell(make(file), cx)),
+                    Err(why) => warn(&why, window, cx),
+                },
+                Ok(Err(error)) => warn(&format!("No file dialog: {error}"), window, cx),
+                // Cancelled.
+                Ok(Ok(None)) | Err(_) => {}
+            })
+        })
+        .detach();
     }
 
     fn save_as(&mut self, after: Option<After>, window: &mut Window, cx: &mut Context<Self>) {

@@ -43,6 +43,8 @@ crates/engine    the Bevy app that carries commands out
 crates/editor    the Parallax app; starts an engine process
 crates/mcp       MCP server: one tool a command, made from the schema; and the `locus` command line
 crates/cook      turns the glTF files of a project into ones that are quick to load, in its `.locus/`. No Bevy; its README has the measurements
+crates/soft      cloth, hair and jelly as particles that are held together: one solver on the GPU, and a plain one on the CPU that is its
+                 measure in tests, which need a Vulkan driver. No Bevy
 crates/project   makes a new project, for `locus new` and the editor. No Bevy. Its scene and playtest are those of `examples/runner`
 spikes/    phase 0 experiments, each its own cargo workspace with a README holding its result; not production code
 ```

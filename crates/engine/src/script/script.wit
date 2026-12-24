@@ -1,7 +1,7 @@
 /// Everything a script can do. Both hosts (V8 for TypeScript, Wasmtime for components) implement this one file, and
 /// `locus.js` and `sdk.rs` give it the form that scripts see. All of it but `log` works only while an export runs.
 /// An error is a sentence that says what would have worked.
-package locus:script@0.6.0;
+package locus:script@0.8.0;
 
 interface entities {
     /// An entity's lasting id, the one commands use.
@@ -112,6 +112,17 @@ interface signals {
     emit: func(entity: entity, signal: string, data: string) -> result<_, string>;
 }
 
+/// What is done after this tick, but for the list.
+interface saves {
+    /// Keeps the game under a name. `about` is JSON for a menu to show.
+    save-game: func(name: string, about: string) -> result<_, string>;
+    /// Goes on from a saved game.
+    load-game: func(name: string) -> result<_, string>;
+    delete-game: func(name: string) -> result<_, string>;
+    /// As the command `saved_games` answers, in JSON.
+    saved-games: func() -> result<string, string>;
+}
+
 interface minds {
     use entities.{entity};
 
@@ -138,6 +149,7 @@ world script {
     import effects;
     import sounds;
     import signals;
+    import saves;
     import minds;
     import logging;
 

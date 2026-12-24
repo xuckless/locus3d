@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{PipelineCache, TextureFormat, TextureUsages};
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::render::{Render, RenderApp, RenderSystems};
-use locus_protocol::{CommandError, Reply, Viewpoint};
+use locus_protocol::{CommandError, Id, Reply, Viewpoint};
 
 use crate::cameras::Shutter;
 use crate::environment::Rays;
@@ -71,8 +71,9 @@ impl Picture {
         world: &mut World,
         path: PathBuf,
         from: Option<Viewpoint>,
+        camera: Option<Id>,
     ) -> Result<Self, CommandError> {
-        let sight = Sight::new(world, from)?;
+        let sight = Sight::new(world, from, camera)?;
         Self::of(world, path, sight)
     }
 

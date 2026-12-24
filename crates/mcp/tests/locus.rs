@@ -53,7 +53,7 @@ fn single_commands() {
     let _other = stand_in(desk.dir.path().join("other.sock"));
     let rows: &[(&[&str], bool, &str)] = &[
         (&["tools"], true, "batch (edits)"),
-        (&["tools"], true, "screenshot (from?, path)"),
+        (&["tools"], true, "screenshot (camera?, path, from?)"),
         (&["do", r#"{"do": "spawn"}"#], true, r#""value":7"#),
         (&["do", r#"{"do": "undo"}"#], false, "nothing to undo"),
         (&["do", r#"{"do": "fly"}"#], false, "not a command"),

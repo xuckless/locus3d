@@ -219,7 +219,11 @@ fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
     if let Run::Picture(path) = run {
         inbox.push(
             ENGINE,
-            Command::Screenshot { path, from: None },
+            Command::Screenshot {
+                path,
+                from: None,
+                camera: None,
+            },
             None,
             Box::new(|answer| {
                 if let Err(error) = answer {

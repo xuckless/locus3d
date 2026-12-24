@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, VecDeque};
 use avian3d::prelude::{ContactGraph, PhysicsSystems};
 use bevy::prelude::*;
 use locus_protocol::{CommandError, Components, Id, Level};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::character::Near;
@@ -52,7 +53,7 @@ pub struct Connection {
 }
 
 /// A function that is to be called.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Call {
     pub from: Id,
     pub signal: String,
@@ -61,6 +62,7 @@ pub struct Call {
     /// JSON.
     pub data: String,
     /// The call, of those in `Signals::made`, that emitted the signal.
+    #[serde(skip)]
     cause: Option<usize>,
 }
 
@@ -115,19 +117,30 @@ pub fn plugin(app: &mut App) {
 
 /// An instance's file names entities by its own ids; these are the ones they have where it stands.
 pub fn move_targets(components: &mut Components, instance: Id) {
+    map_targets(components, |target| inner_id(instance, target));
+}
+
+/// Gives every entity that these components name another id.
+pub fn map_targets(components: &mut Components, mut to: impl FnMut(Id) -> Id) {
+    let mut change = |target: &mut Value| {
+        *target = json!(to(Id(target.as_u64().expect("normalised"))));
+    };
     let connections = components.get_mut("Connections");
     let connections = connections.and_then(Value::as_array_mut);
     for connection in connections.into_iter().flatten() {
-        let target = connection["target"].as_u64().expect("normalised");
-        connection["target"] = json!(inner_id(instance, Id(target)));
+        change(&mut connection["target"]);
     }
     if let Some(follow) = components.get_mut("Follow") {
-        let target = follow["target"].as_u64().expect("normalised");
-        follow["target"] = json!(inner_id(instance, Id(target)));
+        change(&mut follow["target"]);
+    }
+    let shots = components.get_mut("Shots");
+    let shots = shots.and_then(|shots| shots["list"].as_array_mut());
+    for shot in shots.into_iter().flatten() {
+        change(&mut shot["camera"]);
     }
     let navigator = components.get_mut("Navigator");
     if let Some(goal) = navigator.and_then(|navigator| navigator.pointer_mut("/goal/Entity")) {
-        *goal = json!(inner_id(instance, Id(goal.as_u64().expect("normalised"))));
+        change(goal);
     }
     let behaviour = components.get_mut("Behaviour");
     let marks = behaviour.and_then(|behaviour| behaviour["marks"].as_object_mut());
@@ -136,7 +149,7 @@ pub fn move_targets(components: &mut Components, instance: Id) {
         .flatten()
         .filter_map(|(_, all)| all.as_array_mut());
     for mark in marks.flatten() {
-        *mark = json!(inner_id(instance, Id(mark.as_u64().expect("normalised"))));
+        change(mark);
     }
 }
 
@@ -181,6 +194,26 @@ pub fn emit(
 /// The pairs that touched at the end of the last tick, the lower id first.
 pub fn touching(world: &World) -> &[(Id, Id)] {
     &world.resource::<Signals>().touching
+}
+
+/// The calls that later ticks make, between two of them.
+pub fn to_come(world: &World) -> Vec<Call> {
+    let Signals {
+        waiting,
+        later,
+        away,
+        ..
+    } = world.resource();
+    waiting.iter().chain(later).chain(away).cloned().collect()
+}
+
+/// For a saved game that goes on.
+pub fn resume(world: &mut World, touching: Vec<(Id, Id)>, calls: Vec<Call>) {
+    world.insert_resource(Signals {
+        waiting: calls.into(),
+        touching,
+        ..default()
+    });
 }
 
 /// Emits what bodies do to each other. An entity's parts, such as a model's, are one with it.

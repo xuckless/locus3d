@@ -385,3 +385,93 @@ fn a_recorded_game_repeats_without_the_model() {
         "{steps}"
     );
 }
+
+/// The stand-in, and one who is asked, in a saved scene.
+fn saved_stage(answers: Value) -> (Stage, Id) {
+    let mut stage = Stage::new(Some(answers));
+    let ada = stage.person("Ada", json!({}));
+    let scene = stage.project.join("main.bsn");
+    stage.engine.call(json!({"do": "save", "path": scene}));
+    (stage, ada)
+}
+
+#[test]
+fn a_replay_has_the_answers_and_needs_no_model() {
+    let (mut stage, ada) = saved_stage(json!({"answers": [
+        {"to": "hello", "say": "Good day to you."},
+        {"to": "fight", "say": "flee"}
+    ]}));
+    let replay = stage.project.join("talk.replay.jsonl");
+    // One of the project's own, which a replay leaves as it is.
+    let from = json!({"record": "talk.answers.jsonl"});
+    stage
+        .engine
+        .call(json!({"do": "use_answers", "from": from}));
+    stage.engine.call(json!({"do": "record", "path": replay}));
+    stage.step(2);
+    for question in [
+        json!({"text": "Hello", "by": "player"}),
+        json!({"text": "Fight?", "choices": ["fight", "flee"]}),
+        json!({"text": "What?"}),
+    ] {
+        stage.ask(ada, question);
+        stage.step(3);
+        stage.answers();
+        stage.step(5);
+    }
+    let ended = stage.engine.scene();
+    let heard = stage.ear.heard(&mut stage.engine);
+    assert_eq!(
+        heard,
+        "answered:Good day to you. chose:flee speechless:the stand-in has no answer to this"
+    );
+    stage.engine.call(json!({"do": "stop"}));
+    let answers = fs::read(stage.project.join("talk.answers.jsonl")).unwrap();
+    fs::remove_file(stage.project.join("mind.json")).unwrap();
+
+    let replayed = stage.engine.call(json!({"do": "replay", "path": replay}));
+    let Reply::Replayed(replayed) = replayed else {
+        panic!("{replayed:?}");
+    };
+    assert_eq!(
+        (replayed.same, &replayed.differs[..]),
+        (Some(true), &[][..])
+    );
+    assert_eq!(stage.engine.scene(), ended);
+    let after = fs::read(stage.project.join("talk.answers.jsonl")).unwrap();
+    assert_eq!(after, answers);
+}
+
+#[test]
+fn a_question_that_was_open_is_asked_again_when_the_game_is_loaded() {
+    let (mut stage, ada) = saved_stage(json!({"pause": 0.2, "answers": [{"say": "One day."}]}));
+    stage.engine.call(json!({"do": "pause"}));
+    stage.ask(ada, json!({"text": "When?", "by": "player"}));
+    stage.step(1);
+    stage
+        .engine
+        .call(json!({"do": "save_game", "name": "asked"}));
+    stage.answers();
+    let answered = "Silent player:When? Ada:One day.//";
+    assert_eq!(stage.dialogue(ada), answered);
+    stage
+        .engine
+        .call(json!({"do": "save_game", "name": "answered"}));
+
+    stage
+        .engine
+        .call(json!({"do": "load_game", "name": "asked"}));
+    assert_eq!(stage.dialogue(ada), "Thinking player:When?//");
+    assert_eq!(stage.questions().open.len(), 1);
+    stage.answers();
+    assert_eq!(stage.dialogue(ada), answered);
+    stage.step(1);
+    assert_eq!(stage.ear.heard(&mut stage.engine), "answered:One day.");
+
+    stage.engine.call(json!({"do": "stop"}));
+    stage
+        .engine
+        .call(json!({"do": "load_game", "name": "answered"}));
+    assert_eq!(stage.dialogue(ada), answered);
+    assert_eq!(stage.questions().open, []);
+}
