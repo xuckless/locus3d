@@ -6322,6 +6322,7 @@ dependencies = [
  "lewton",
  "locus-cook",
  "locus-protocol",
+ "locus-soft",
  "locus-view",
  "navmesh-rs",
  "pulseaudio",

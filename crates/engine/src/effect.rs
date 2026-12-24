@@ -5,7 +5,7 @@
 //! An effect goes on by the game's ticks. While they are stepped, each tick is a frame of its own (`execute`), so that the
 //! same seed and the same ticks give the same particles.
 
-mod ground;
+pub mod ground;
 mod look;
 
 use std::any::TypeId;

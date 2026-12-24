@@ -10,13 +10,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec3, Vec4};
+use glam::{Quat, Vec3, Vec4};
 
 /// Holds two particles as far apart as they were made.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct Link {
     pub ends: [u32; 2],
+    /// Below 0 once it is torn.
     pub length: f32,
     /// How far it gives way, in metres a newton. 0 not at all.
     pub give: f32,
@@ -55,41 +56,120 @@ impl Goal {
     };
 }
 
-/// Something that particles stay out of: all that is as near as this to the line between two points, which moves in a tick.
+/// Something that particles stay out of, and that goes from one place to another in a tick: a box, or with a radius all that
+/// is as near as this to one. A box without a width or a depth makes a capsule, one without any size a ball.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct Capsule {
-    /// Its ends before the tick, with the radius, and after it.
-    pub from: [Vec4; 2],
-    pub to: [Vec4; 2],
+pub struct Block {
+    from: Vec3,
+    radius: f32,
+    from_turn: Quat,
+    to: Vec3,
+    unused: f32,
+    to_turn: Quat,
+    /// From its middle to its sides.
+    half: Vec3,
+    unused_too: f32,
 }
 
-impl Capsule {
-    pub fn still(ends: [Vec3; 2], radius: f32) -> Self {
-        let ends = ends.map(|end| end.extend(radius));
+impl Block {
+    pub fn new([from, to]: [Pose; 2], half: Vec3, radius: f32) -> Self {
+        // The shorter way round.
+        let is_far = from.turn.dot(to.turn) < 0.0;
         Self {
-            from: ends,
-            to: ends,
+            from: from.at,
+            radius,
+            from_turn: from.turn,
+            to: to.at,
+            to_turn: if is_far { -to.turn } else { to.turn },
+            half,
+            ..Self::default()
         }
     }
 }
 
-/// What is the same for all particles in a tick.
+/// Where something is and how it is turned.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pose {
+    pub at: Vec3,
+    pub turn: Quat,
+}
+
+/// Heights to a side of a `Ground`.
+pub const PATCH: usize = 16;
+
+/// What is below, as a square of heights.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ground {
+    /// Its corner. The first height is half a cell from there along X and Z, the next ones follow along X.
+    pub corner: Vec3,
+    /// How far they are from each other.
+    pub cell: f32,
+    /// Above the corner, `PATCH` times `PATCH`.
+    pub heights: Vec<f32>,
+}
+
+/// How a thing gets into a tick.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Start {
+    /// Not at all: it stays as it is.
+    Asleep,
+    #[default]
+    Goes,
+    /// It lies where its goals are, and rests.
+    Anew,
+}
+
+/// What is around one thing in a tick, and what it is like.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Around {
+    pub start: Start,
+    /// By this all of it was moved since the last tick, as someone who is put somewhere else takes his cape along.
+    pub carried: Pose,
+    pub gravity: Vec3,
+    pub wind: Vec3,
+    /// How much the wind against its face moves a particle, a metre: by this times the square of how fast that is.
+    pub drag: f32,
+    /// How much of its speed it loses in a second.
+    pub calm: f32,
+    /// How much of the way along a block that carries it, from 0 to 1.
+    pub friction: f32,
+    /// How far particles stay away from what they stay out of, in metres.
+    pub thick: f32,
+    /// How far they stay away from each other. With 0 they don't.
+    pub apart: f32,
+    /// A link that is so many times as long as it was made is torn. With 0 none ever is.
+    pub tears: f32,
+    pub blocks: Vec<Block>,
+    pub ground: Option<Ground>,
+}
+
+impl Default for Around {
+    fn default() -> Self {
+        Self {
+            start: Start::Goes,
+            carried: Pose::default(),
+            gravity: Vec3::Y * -9.81,
+            wind: Vec3::ZERO,
+            drag: 0.5,
+            calm: 0.2,
+            friction: 0.3,
+            thick: 0.005,
+            apart: 0.0,
+            tears: 0.0,
+            blocks: Vec::new(),
+            ground: None,
+        }
+    }
+}
+
+/// How long a tick is, for all things.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tick {
     pub seconds: f32,
     /// Into how many small steps it is parted. More is stiffer.
     pub steps: u32,
-    pub gravity: Vec3,
-    pub wind: Vec3,
-    /// How much of the wind against its face a particle takes over in a second.
-    pub drag: f32,
-    /// How much of its speed it loses in a second.
-    pub calm: f32,
-    /// How much of the way along a capsule that carries it, from 0 to 1.
-    pub friction: f32,
-    /// How far particles stay away from what they stay out of, in metres.
-    pub thick: f32,
 }
 
 impl Default for Tick {
@@ -97,48 +177,6 @@ impl Default for Tick {
         Self {
             seconds: 1.0 / 60.0,
             steps: 8,
-            gravity: Vec3::Y * -9.81,
-            wind: Vec3::ZERO,
-            drag: 0.5,
-            calm: 0.2,
-            friction: 0.3,
-            thick: 0.005,
-        }
-    }
-}
-
-/// One of the small steps, as both solvers take it.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-struct Step {
-    gravity: Vec3,
-    seconds: f32,
-    wind: Vec3,
-    drag: f32,
-    calm: f32,
-    friction: f32,
-    thick: f32,
-    /// How much of the tick is over before it, and after it.
-    from: f32,
-    to: f32,
-    capsules: u32,
-    unused: [u32; 2],
-}
-
-impl Tick {
-    fn step(&self, index: u32, capsules: usize) -> Step {
-        Step {
-            gravity: self.gravity,
-            seconds: self.seconds / self.steps as f32,
-            wind: self.wind,
-            drag: self.drag,
-            calm: self.calm,
-            friction: self.friction,
-            thick: self.thick,
-            from: index as f32 / self.steps as f32,
-            to: (index + 1) as f32 / self.steps as f32,
-            capsules: capsules as u32,
-            unused: [0; 2],
         }
     }
 }
@@ -180,7 +218,7 @@ impl<T: Copy> Groups<T> {
     }
 }
 
-/// How a thing is made. It does not change while it moves.
+/// How a thing is made. It does not change while it moves, but for links that tear.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shape {
     /// Where the particles begin, with how light each is: one by its mass in kilograms, or 0 for one that only its goal

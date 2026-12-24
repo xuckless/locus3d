@@ -43,7 +43,9 @@ use locus_protocol::{Command, CommandError, Mode};
 use crate::cells::{self, Store};
 use crate::edit::{self, Records};
 use crate::ids::Ids;
-use crate::{TICK_HZ, action, behaviour, effect, input, mind, nav, replay, saves, script, sound};
+use crate::{
+    TICK_HZ, action, behaviour, cloth, effect, input, mind, nav, replay, saves, script, sound,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
@@ -249,6 +251,7 @@ pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
         (_, Mode::Edit) => {
             script::end(world);
             effect::end(world);
+            cloth::end(world);
             sound::end(world);
         }
         _ => {}

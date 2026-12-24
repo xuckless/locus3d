@@ -26,6 +26,7 @@ jackdaw_bsn.workspace = true
 lewton.workspace = true
 locus-cook.workspace = true
 locus-protocol.workspace = true
+locus-soft.workspace = true
 locus-view.workspace = true
 navmesh-rs.workspace = true
 rayon.workspace = true

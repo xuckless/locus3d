@@ -158,14 +158,13 @@ pub fn move_by(world: &mut World, by: Vec3) {
 }
 
 struct Job {
-    id: Id,
     entity: Entity,
     swinging: Swinging,
     /// How its bones are turned now.
     turned: Vec<(Entity, Quat)>,
 }
 
-fn swing(world: &mut World, space: &mut SystemState<SpatialQuery>) {
+pub fn swing(world: &mut World, space: &mut SystemState<SpatialQuery>) {
     let mut all = world.query_filtered::<(&SceneId, Entity), With<Jiggle>>();
     let mut all: Vec<(Id, Entity)> = (all.iter(world))
         .map(|(id, entity)| (id.0, entity))
@@ -181,7 +180,6 @@ fn swing(world: &mut World, space: &mut SystemState<SpatialQuery>) {
         // Else its model is not there yet.
         if !swinging.links.is_empty() {
             jobs.push(Job {
-                id,
                 entity,
                 swinging,
                 turned: Vec::new(),
