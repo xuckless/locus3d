@@ -1,0 +1,510 @@
+//! Models: an entity with a `Model` stands for a glTF file, whose nodes appear below it as entities, as those of an
+//! `Instance` do (`instance`). What the nodes are is read here, at once and from the file alone, so it never depends on
+//! what is loaded when. Bevy's loader then brings what they look like, and that hangs on them as parts without an id.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+
+use bevy::asset::{AssetLoadFailedEvent, AssetPath, AssetTrackingSystems, LoadContext};
+use bevy::ecs::entity::EntityHashMap;
+use bevy::gltf::extensions::{
+    ErasedGltfExtensionHandler, GltfExtensionHandler, GltfExtensionHandlers,
+};
+use bevy::gltf::{Gltf, GltfLoaderSettings, gltf};
+use bevy::prelude::*;
+use bevy::world_serialization::WorldAsset;
+use locus_protocol::{Components, Id};
+use serde_json::{Value, json};
+
+use crate::edit::{Record, Records, Saved, complete};
+use crate::execute;
+use crate::ids::SceneId;
+use crate::instance::{self, Inner, Source};
+use crate::script::{Project, inside};
+
+/// A glTF file shown below this entity, by its path in the project's `assets` directory, such as "models/tree.glb". Its
+/// first scene, unless the path names another: "models/tree.glb#Scene1".
+#[derive(Component, Reflect, Clone, Debug, Default)]
+#[reflect(Component, Default)]
+#[type_path = "locus"]
+#[require(Transform, Visibility)]
+pub struct Model(pub String);
+
+/// Where models are, in the project.
+const ASSETS: &str = "assets/";
+/// The object in a node's extras that holds the engine's components, as the Blender add-on writes it.
+const COMPONENTS: &str = "locus";
+/// What a node says by itself.
+const OF_THE_NODE: [&str; 2] = ["Name", "Transform"];
+
+/// The model's look is still being loaded. It is asked of `settle` only.
+#[derive(Component)]
+struct Loading;
+
+#[derive(Component)]
+struct Look(Handle<Gltf>);
+
+/// Something a node looks like: a mesh with one material, or a light.
+#[derive(Component)]
+struct Part;
+
+#[derive(Resource, Default)]
+pub struct Looks {
+    /// The files of which a newer version is on its way.
+    reloading: HashSet<AssetId<Gltf>>,
+    /// Grows whenever a model gets its look: Bevy has yet to work out where its parts are.
+    pub given: u64,
+}
+
+/// The file of a path and the scene it names.
+fn split(path: &str) -> Option<(&str, usize)> {
+    match path.split_once('#') {
+        None => Some((path, 0)),
+        Some((file, label)) => Some((file, label.strip_prefix("Scene")?.parse().ok()?)),
+    }
+}
+
+pub fn check_model(Model(path): &mut Model) -> Result<(), String> {
+    let fits = split(path).is_some_and(|(file, _)| {
+        inside(Path::new(file)) && (file.ends_with(".glb") || file.ends_with(".gltf"))
+    });
+    // None yet: someone is about to choose it.
+    if path.is_empty() || fits {
+        return Ok(());
+    }
+    Err("a model is a file's path inside the project's assets directory, such as \"models/tree.glb\" or \"models/tree.glb#Scene1\"".into())
+}
+
+/// What `instance` calls the file of a `Model`.
+pub fn name_of(path: &str) -> String {
+    format!("{ASSETS}{path}")
+}
+
+/// Whether `instance` calls a model by this name, and not a scene.
+pub fn is_model(name: &str) -> bool {
+    !name.ends_with(".bsn")
+}
+
+/// What is read of a file without loading it.
+pub struct Read {
+    pub records: Records,
+    /// The files it needs beside it, by their paths in the project.
+    pub beside: Vec<String>,
+    pub look: Handle<Gltf>,
+}
+
+pub fn read(name: &str, source: Source) -> Result<Read, String> {
+    let (file, scene) = split(name).ok_or("no scene of a model")?;
+    let path = source.project.join(file);
+    let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+    let gltf = gltf::Gltf::from_slice(&bytes).map_err(|error| error.to_string())?;
+    let mut beside = Vec::new();
+    for buffer in gltf.buffers() {
+        match buffer.source() {
+            gltf::buffer::Source::Bin => {
+                let there = gltf.blob.as_ref().map_or(0, Vec::len);
+                if there < buffer.length() {
+                    return Err("the file ends too early".into());
+                }
+            }
+            gltf::buffer::Source::Uri(uri) => beside.push(uri),
+        }
+    }
+    beside.extend(gltf.images().filter_map(|image| match image.source() {
+        gltf::image::Source::Uri { uri, .. } => Some(uri),
+        gltf::image::Source::View { .. } => None,
+    }));
+    let directory = file.rsplit_once('/').map_or("", |(directory, _)| directory);
+    let beside = (beside.into_iter())
+        .filter(|uri| !uri.starts_with("data:"))
+        .map(|uri| format!("{directory}/{uri}"))
+        .collect();
+    let count = gltf.scenes().count();
+    let scene = (gltf.scenes().nth(scene))
+        .ok_or_else(|| format!("it has no Scene{scene}; the number of its scenes is {count}"))?;
+    let kind = |name: &str| source.kinds.find(name).expect("authored");
+    let mut records = Records::new();
+    let mut add = |id, parent, mut components: Components| {
+        complete(&mut components, source.kinds, source.registry);
+        // Without it nothing below would be seen.
+        (components.entry("Visibility".into()))
+            .or_insert_with(|| kind("Visibility").default_json(source.registry));
+        records.insert(id, Some(Saved::Own(Record { parent, components })));
+    };
+    // glTF looks along +Z and the engine along -Z. The turn is where Bevy's GltfConvertCoordinates::rotate_scene_entity has
+    // it, on one entity above all nodes, because animations set the places of the nodes themselves.
+    let root = Components::from([
+        ("Name".into(), json!(scene.name().unwrap_or("Scene"))),
+        (
+            "Transform".into(),
+            normal(source, "Transform", &json!({"rotation": [0, 1, 0, 0]}))?,
+        ),
+    ]);
+    add(ROOT, None, root);
+    for Node { node, key, parent } in nodes(&scene)? {
+        let (translation, rotation, scale) = node.transform().decomposed();
+        let place = json!({"translation": translation, "rotation": rotation, "scale": scale});
+        let mut components = Components::from([
+            ("Name".into(), json!(name_of_node(&node))),
+            ("Transform".into(), normal(source, "Transform", &place)?),
+        ]);
+        for (component, value) in given(&node) {
+            let value = match OF_THE_NODE.contains(&component.as_str()) {
+                true => Err("the node itself says that".into()),
+                false => normal(source, &component, &value),
+            };
+            match value {
+                Ok(value) => {
+                    let component = kind(&component).name.into();
+                    components.insert(component, value);
+                }
+                Err(error) => error!(
+                    "{file}: the {component} of the node {:?} is left out: {error}",
+                    name_of_node(&node)
+                ),
+            }
+        }
+        add(key, Some(parent), components);
+    }
+    Ok(Read {
+        records,
+        beside,
+        look: load(source.assets, source.project, file),
+    })
+}
+
+fn normal(source: Source, component: &str, value: &Value) -> Result<Value, String> {
+    let kind = source.kinds.find(component);
+    kind.and_then(|kind| kind.normalise(source.registry, value))
+        .map_err(|error| error.to_string())
+}
+
+/// The engine's components that a node's extras hold.
+fn given(node: &gltf::Node) -> serde_json::Map<String, Value> {
+    let extras = node.extras().as_ref();
+    let extras: Option<Value> = extras.and_then(|raw| serde_json::from_str(raw.get()).ok());
+    match extras.and_then(|mut extras| Some(extras.get_mut(COMPONENTS)?.take())) {
+        None => serde_json::Map::new(),
+        Some(Value::Object(components)) => components,
+        Some(other) => {
+            error!(
+                "the components of the node {:?} are left out: {other} is no object",
+                name_of_node(node)
+            );
+            serde_json::Map::new()
+        }
+    }
+}
+
+struct Node<'a> {
+    node: gltf::Node<'a>,
+    /// Its id in the file, worked out from its name.
+    key: Id,
+    parent: Id,
+}
+
+/// The id in the file of what stands above its nodes.
+const ROOT: Id = key("");
+
+/// FNV-1a. Scene files hold what follows from it: this function must never change.
+const fn key(name: &str) -> Id {
+    let bytes = name.as_bytes();
+    let (mut hash, mut index) = (0xcbf2_9ce4_8422_2325_u64, 0);
+    while index < bytes.len() {
+        hash = (hash ^ bytes[index] as u64).wrapping_mul(0x0100_0000_01b3);
+        index += 1;
+    }
+    Id(hash)
+}
+
+fn name_of_node(node: &gltf::Node) -> String {
+    let name = node.name().filter(|name| !name.is_empty());
+    name.map_or_else(|| format!("Node{}", node.index()), str::to_owned)
+}
+
+/// The nodes of a scene, each after its parent. Names tell them apart, as in Blender; where another program gave one name
+/// to several, so does their order.
+fn nodes<'a>(scene: &gltf::Scene<'a>) -> Result<Vec<Node<'a>>, String> {
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+    let mut names: HashMap<String, u32> = HashMap::new();
+    let mut next: Vec<_> = scene.nodes().map(|node| (node, ROOT)).collect();
+    next.reverse();
+    while let Some((node, parent)) = next.pop() {
+        let name = name_of_node(&node);
+        if !seen.insert(node.index()) {
+            return Err(format!("the node {name:?} is in two places"));
+        }
+        let count = names.entry(name.clone()).or_default();
+        *count += 1;
+        let key = match count {
+            1 => key(&name),
+            _ => key(&format!("{name}\0{count}")),
+        };
+        let children = next.len();
+        next.extend(node.children().map(|child| (child, key)));
+        next[children..].reverse();
+        found.push(Node { node, key, parent });
+    }
+    Ok(found)
+}
+
+pub fn plugin(app: &mut App) {
+    app.world()
+        .resource::<GltfExtensionHandlers>()
+        .0
+        .write_blocking()
+        .push(Box::new(Keys));
+    app.init_resource::<Looks>()
+        .add_observer(show)
+        .add_observer(|model: On<Remove<Model>>, mut commands: Commands| {
+            commands
+                .entity(model.entity)
+                .try_remove::<(Look, Loading)>();
+        })
+        .add_systems(
+            PreUpdate,
+            (hear, instance::refresh, |world: &mut World| {
+                settle(world);
+            })
+                .chain()
+                .after(AssetTrackingSystems)
+                .before(execute::work),
+        );
+}
+
+fn load(assets: &AssetServer, project: &Path, file: &str) -> Handle<Gltf> {
+    // The project may be another directory than the one Bevy takes assets from.
+    let load = assets.load_builder().override_unapproved();
+    // The game has cameras of its own.
+    load.with_settings(|settings: &mut GltfLoaderSettings| settings.load_cameras = false)
+        .load(AssetPath::from_path_buf(project.join(file)))
+}
+
+fn show(
+    model: On<Insert<Model>>,
+    models: Query<&Model>,
+    assets: Res<AssetServer>,
+    project: Res<Project>,
+    mut commands: Commands,
+) {
+    let Ok(Model(path)) = models.get(model.entity) else {
+        return;
+    };
+    let mut entity = commands.entity(model.entity);
+    match split(path).filter(|(file, _)| !file.is_empty()) {
+        Some((file, _)) => {
+            entity.try_insert((Look(load(&assets, &project.0, &name_of(file))), Loading))
+        }
+        None => entity.try_remove::<(Look, Loading)>(),
+    };
+}
+
+/// Loads the newest version of a file. Until it is there, its models have the old look.
+pub fn reload(world: &mut World, name: &str) {
+    let (file, _) = split(name).expect("it has been read");
+    let assets = world.resource::<AssetServer>().clone();
+    let project = &world.resource::<Project>().0;
+    let (look, path) = (
+        load(&assets, project, file),
+        AssetPath::from_path_buf(project.join(file)),
+    );
+    world.resource_mut::<Looks>().reloading.insert(look.id());
+    let mut models = world.query::<(&SceneId, Entity, &Look)>();
+    let using: Vec<(Id, Entity)> = (models.iter(world))
+        .filter(|(.., Look(used))| *used == look)
+        .map(|(id, entity, _)| (id.0, entity))
+        .collect();
+    for (id, entity) in using {
+        world.entity_mut(entity).insert(Loading);
+        dress(world, id, entity, &look);
+    }
+    assets.reload(path);
+}
+
+fn hear(
+    mut loaded: MessageReader<AssetEvent<Gltf>>,
+    mut failed: MessageReader<AssetLoadFailedEvent<Gltf>>,
+    mut looks: ResMut<Looks>,
+    models: Query<(Entity, &Look)>,
+    mut commands: Commands,
+) {
+    for event in failed.read() {
+        looks.reloading.remove(&event.id);
+    }
+    for event in loaded.read() {
+        let AssetEvent::LoadedWithDependencies { id } = event else {
+            continue;
+        };
+        looks.reloading.remove(id);
+        for (entity, _) in models.iter().filter(|(_, Look(look))| look.id() == *id) {
+            commands.entity(entity).insert(Loading);
+        }
+    }
+}
+
+/// Dresses the models whose files are there. Whether none is left; what depends on how models look waits for that. All are
+/// dressed at once and in the order of their ids, so that no run depends on which file came first.
+pub fn settle(world: &mut World) -> bool {
+    let mut models = world.query_filtered::<(&SceneId, Entity, &Look), With<Loading>>();
+    let mut loading: Vec<(Id, Entity, Handle<Gltf>)> = (models.iter(world))
+        .map(|(id, entity, look)| (id.0, entity, look.0.clone()))
+        .collect();
+    let (assets, looks) = (world.resource::<AssetServer>(), world.resource::<Looks>());
+    let is_there = |look: &Handle<Gltf>| {
+        // One that can't be loaded has been reported in the log; nothing is to wait for it.
+        let done = assets.is_loaded_with_dependencies(look)
+            || assets.load_state(look).is_failed()
+            || assets.recursive_dependency_load_state(look).is_failed();
+        done && !looks.reloading.contains(&look.id())
+    };
+    if !loading.iter().all(|(.., look)| is_there(look)) {
+        return false;
+    }
+    loading.sort_unstable_by_key(|(id, ..)| *id);
+    for (id, entity, look) in loading {
+        dress(world, id, entity, &look);
+        world.entity_mut(entity).remove::<Loading>();
+        world.resource_mut::<Looks>().given += 1;
+    }
+    true
+}
+
+/// Hangs what the loader made on the nodes of a model, in place of what hung there.
+fn dress(world: &mut World, model: Id, entity: Entity, look: &Handle<Gltf>) {
+    let Some(Model(path)) = world.get(entity) else {
+        return;
+    };
+    let scene = split(path).map_or(0, |(_, scene)| scene);
+    let Some(scene) = (world.resource::<Assets<Gltf>>().get(look))
+        .and_then(|gltf| gltf.scenes.get(scene).cloned())
+    else {
+        return;
+    };
+    let mut nodes: BTreeMap<Id, Entity> = BTreeMap::new();
+    let mut old = Vec::new();
+    let mut below = vec![entity];
+    while let Some(entity) = below.pop() {
+        for child in world.get::<Children>(entity).into_iter().flatten() {
+            if world.get::<Part>(*child).is_some() {
+                old.push(*child);
+                continue;
+            }
+            below.push(*child);
+            if let Some(node) = world.get::<Inner>(*child).and_then(|inner| inner.node)
+                && node.model == Some(model)
+            {
+                nodes.insert(node.key, *child);
+            }
+        }
+    }
+    for part in old {
+        world.despawn(part);
+    }
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    world.resource_scope(|world, scenes: Mut<Assets<WorldAsset>>| {
+        let Some(WorldAsset { world: made }) = scenes.get(&scene) else {
+            return;
+        };
+        let (Some(mut keys), Some(mut parts)) = (
+            made.try_query::<(Entity, &Key)>(),
+            made.try_query::<(Entity, &PartOf)>(),
+        ) else {
+            return;
+        };
+        let mut map = EntityHashMap::default();
+        // Nodes that the game took away, or that only the other of two versions has.
+        let mut strays = Vec::new();
+        for (node, Key(key)) in keys.iter(made) {
+            let live = nodes.get(key).copied().unwrap_or_else(|| {
+                let stray = world.spawn_empty().id();
+                strays.push(stray);
+                stray
+            });
+            map.insert(node, live);
+        }
+        let scene = scenes.get(&scene).expect("there above");
+        if let Err(error) = scene.write_to_world_with(world, &mut map, &registry) {
+            error!("the model of entity {} can't be shown: {error}", model.0);
+        }
+        for (part, PartOf(node)) in parts.iter(made) {
+            if let (Some(part), Some(node)) = (map.get(&part), map.get(node)) {
+                world.entity_mut(*part).insert((Part, ChildOf(*node)));
+            }
+        }
+        for stray in strays {
+            world.despawn(stray);
+        }
+    });
+    world.flush();
+}
+
+/// In the loader's world: the index of a node, then its id in the file.
+#[derive(Component)]
+#[component(clone_behavior = Ignore)]
+struct Index(usize);
+
+#[derive(Component)]
+#[component(clone_behavior = Ignore)]
+struct Key(Id);
+
+/// In the loader's world, on a part: its node.
+#[derive(Component)]
+#[component(clone_behavior = Ignore)]
+struct PartOf(Entity);
+
+/// Makes the loader's scenes such that they can be laid over the engine's own entities for the nodes.
+struct Keys;
+
+impl GltfExtensionHandler for Keys {
+    fn dyn_clone(&self) -> Box<dyn ErasedGltfExtensionHandler> {
+        Box::new(Self)
+    }
+
+    fn on_gltf_node(
+        &mut self,
+        _: &mut LoadContext<'_>,
+        node: &gltf::Node,
+        entity: &mut EntityWorldMut,
+    ) {
+        entity.insert(Index(node.index()));
+    }
+
+    fn on_scene_completed(
+        &mut self,
+        _: &mut LoadContext<'_>,
+        scene: &gltf::Scene,
+        root: Entity,
+        world: &mut World,
+    ) {
+        // Refused by `read`, which says why.
+        let keys: HashMap<usize, Id> = (nodes(scene).into_iter().flatten())
+            .map(|node| (node.node.index(), node.key))
+            .collect();
+        let found: Vec<(Entity, usize)> = (world.query::<(Entity, &Index)>().iter(world))
+            .map(|(entity, index)| (entity, index.0))
+            .collect();
+        for (node, _) in &found {
+            let children: Vec<Entity> = (world.get::<Children>(*node).into_iter().flatten())
+                .copied()
+                .collect();
+            for child in children {
+                let mut child = world.entity_mut(child);
+                child.remove::<ChildOf>();
+                if !child.contains::<Index>() {
+                    child.insert(PartOf(*node));
+                }
+            }
+        }
+        for (node, index) in found {
+            // The records say these, and a person or a game may have changed them.
+            world
+                .entity_mut(node)
+                .remove::<(ChildOf, Name, Transform, GlobalTransform)>()
+                .remove::<(Visibility, InheritedVisibility, ViewVisibility)>()
+                .insert(Key(keys[&index]));
+        }
+        world.despawn(root);
+    }
+}

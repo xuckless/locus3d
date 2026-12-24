@@ -78,6 +78,7 @@ pub fn open(world: &mut World, path: &Path) -> Result<(), CommandError> {
         project,
         kinds: world.resource(),
         registry: &registry,
+        assets: world.resource(),
     };
     // The files as they are now. Those of the scene before went with its history.
     let mut templates = Templates::default();
@@ -345,6 +346,7 @@ impl Reader<'_> {
             complete(&mut components, self.kinds, self.registry);
             components.retain(|name, _| !without.contains(name));
         }
+        instance::check_one(&components)?;
         let this = match id {
             Some(id) => {
                 let parent = match parent {

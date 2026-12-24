@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::author::{Authored, component_of};
 use crate::ids::{Ids, SceneId};
-use crate::instance::{self, Inner, Instance, Placed, Source, Templates};
+use crate::instance::{self, Inner, Placed, Source, Templates};
 use crate::look::Selection;
 use crate::mode::Game;
 use crate::scene::SceneFile;
@@ -163,11 +163,10 @@ impl Draft<'_> {
     /// Refuses what the difference to a file can't hold.
     fn part_of_scene(&self, inner: &Inner) -> CommandError {
         let ids = self.world.resource::<Ids>();
-        let instance =
-            (ids.get(inner.instance)).and_then(|entity| self.world.get::<Instance>(entity));
+        let file = (ids.get(inner.instance)).and_then(|of| instance::file_at(self.world, of));
         CommandError::PartOfScene {
             instance: inner.instance,
-            scene: instance.cloned().unwrap_or_default().0,
+            scene: file.unwrap_or_default(),
         }
     }
 
@@ -196,6 +195,7 @@ impl Draft<'_> {
     }
 
     fn put(&mut self, id: Id, record: Record) -> Result<(), CommandError> {
+        instance::check_one(&record.components).map_err(CommandError::BadValue)?;
         let was = self.record(id).ok();
         let file = instance::file_of(&record.components);
         if file
@@ -214,8 +214,9 @@ impl Draft<'_> {
                     project,
                     kinds: self.kinds,
                     registry: self.registry,
+                    assets: self.world.resource(),
                 };
-                (self.templates.need(file, scene.as_deref(), source))
+                (self.templates.need(&file, scene.as_deref(), source))
                     .map_err(CommandError::File)?;
             }
             for child in self.children(id) {
@@ -545,20 +546,30 @@ pub fn read_all(world: &World) -> Records {
 
 /// Makes the entities in the world what the records say.
 pub fn apply(world: &mut World, records: &Records) {
-    let registry = world.resource::<AppTypeRegistry>().clone();
-    let registry = registry.read();
     let live = |id: Id| world.resource::<Ids>().get(id);
     let made = world.resource::<Templates>().place(
         records,
         |id| world.get::<Inner>(live(id)?).cloned(),
         |id, file| {
-            let instance = live(id).and_then(|entity| world.get::<Instance>(entity));
-            instance.is_some_and(|instance| instance.0 == file)
+            let now = live(id).and_then(|entity| instance::file_at(world, entity));
+            now.is_some_and(|now| now == file)
         },
     );
     let outgrown = instance::outgrown(world, records);
+    realise(world, records, &made, outgrown);
+}
+
+/// Puts what was worked out from the records into the world, and takes out what is outgrown.
+pub fn realise(
+    world: &mut World,
+    records: &Records,
+    made: &BTreeMap<Id, Placed>,
+    outgrown: Vec<Entity>,
+) {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
     world.resource_scope(|world, kinds: Mut<Authored>| {
-        for (id, Placed { inner, .. }) in &made {
+        for (id, Placed { inner, .. }) in made {
             let entity = match world.resource::<Ids>().get(*id) {
                 Some(entity) => entity,
                 None => world.spawn(SceneId(*id)).id(),
@@ -568,7 +579,7 @@ pub fn apply(world: &mut World, records: &Records) {
             }
         }
         // Now that every parent exists.
-        for (id, Placed { record, .. }) in &made {
+        for (id, Placed { record, .. }) in made {
             let ids = world.resource::<Ids>();
             let entity = ids.get(*id).expect("made above");
             // An undone edit may be of one below an entity that is gone from its instance's file since.

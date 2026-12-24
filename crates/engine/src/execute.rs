@@ -15,8 +15,7 @@ use crate::mode::{self, Game, Order};
 use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
-use crate::shape::Loading;
-use crate::{TICK_HZ, action, gizmo, input, pointer, script, signal};
+use crate::{TICK_HZ, action, gizmo, input, model, pointer, script, signal};
 
 pub type Answer = Result<Reply, CommandError>;
 /// Where an answer goes.
@@ -108,7 +107,7 @@ enum Progress {
 struct Desk {
     job: Option<(Job, u64, Caller)>,
     /// The `moment` of the world for which Bevy has worked out what follows from it. It does that late in each frame.
-    settled: Option<(u64, u64)>,
+    settled: Option<(u64, u64, u64)>,
 }
 
 pub fn plugin(app: &mut App) {
@@ -162,22 +161,23 @@ pub fn work(world: &mut World) {
     }
 }
 
-/// Whether a command has to wait for scripts that are being built.
+/// Whether a command has to wait for scripts that are being built, or models that are being loaded.
 fn waits(world: &mut World, command: &Command) -> bool {
     match command {
         Command::Step { .. } => {
-            world.resource::<Game>().mode() == Mode::Paused && !script::built(world)
+            world.resource::<Game>().mode() == Mode::Paused && !script::ready(world)
         }
         Command::Scripts {} | Command::Connections {} => !script::checked(world),
         _ => false,
     }
 }
 
-/// Differs whenever the scene does.
-fn moment(world: &World) -> (u64, u64) {
+/// Differs whenever the scene does, or what its models look like.
+fn moment(world: &World) -> (u64, u64, u64) {
     (
         world.resource::<History>().revision,
         world.resource::<Game>().tick(),
+        world.resource::<model::Looks>().given,
     )
 }
 
@@ -203,7 +203,7 @@ fn step(world: &mut World, ticks: u32) -> Progress {
             return Progress::Later(Job::Stepping { left: ticks - done });
         }
         // One may have come into use in the last tick.
-        if !script::built(world) {
+        if !script::ready(world) {
             mode::finish_easing(world);
             let ticks = ticks - done;
             return Progress::Again(Command::Step { ticks });
@@ -216,9 +216,8 @@ fn step(world: &mut World, ticks: u32) -> Progress {
 
 /// Answers a command that depends on where things are seen, once that is settled.
 fn observe(world: &mut World, command: Command) -> Progress {
-    let mut loading = world.query_filtered::<(), With<Loading>>();
     let settled = world.resource::<Desk>().settled == Some(moment(world));
-    if !settled || loading.iter(world).next().is_some() {
+    if !model::settle(world) || !settled {
         return Progress::Later(Job::Settling(command));
     }
     Progress::Done(match command {

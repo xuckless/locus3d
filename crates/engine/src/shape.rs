@@ -1,9 +1,7 @@
 //! What people and agents say about an entity's look and body, and the Bevy and Avian components derived from it.
 
 use avian3d::prelude::Collider;
-use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
-use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 
 /// The form of an entity, seen and, with a `Solid`, felt. Sizes are in metres.
 #[derive(Component, Reflect, Clone, Debug)]
@@ -107,18 +105,6 @@ impl From<&Lens> for Projection {
     }
 }
 
-/// A glTF file shown as a part of this entity, by its path in the project's `assets` directory, such as
-/// "models/tree.glb". Its first scene, unless the path names another: "models/tree.glb#Scene1".
-#[derive(Component, Reflect, Clone, Debug, Default)]
-#[reflect(Component, Default)]
-#[type_path = "locus"]
-#[require(Transform, Visibility)]
-pub struct Model(pub String);
-
-/// The entity's model file is still being read.
-#[derive(Component)]
-pub struct Loading;
-
 pub fn check_shape(shape: &mut Shape) -> Result<(), String> {
     let sizes = match *shape {
         Shape::Cuboid { size } => size,
@@ -178,17 +164,7 @@ pub fn plugin(app: &mut App) {
                         .try_insert(Projection::from(lens));
                 }
             },
-        )
-        .add_observer(show_model)
-        .add_observer(|model: On<Remove<Model>>, mut commands: Commands| {
-            commands
-                .entity(model.entity)
-                .try_remove::<(WorldAssetRoot, Loading)>();
-        })
-        .add_observer(|ready: On<WorldInstanceReady>, mut commands: Commands| {
-            commands.entity(ready.entity).try_remove::<Loading>();
-        })
-        .add_systems(Update, give_up_loading);
+        );
 }
 
 fn material(surface: Option<&Surface>) -> StandardMaterial {
@@ -289,39 +265,5 @@ fn hide_surface(
         commands
             .entity(surface.entity)
             .try_insert(MeshMaterial3d(material));
-    }
-}
-
-fn show_model(
-    model: On<Insert<Model>>,
-    models: Query<&Model>,
-    assets: Res<AssetServer>,
-    mut commands: Commands,
-) {
-    let Ok(Model(path)) = models.get(model.entity) else {
-        return;
-    };
-    let mut entity = commands.entity(model.entity);
-    if path.is_empty() {
-        entity.try_remove::<(WorldAssetRoot, Loading)>();
-        return;
-    }
-    let scene = match path.contains('#') {
-        true => assets.load(path),
-        false => assets.load(GltfAssetLabel::Scene(0).from_asset(path.clone())),
-    };
-    entity.try_insert((WorldAssetRoot(scene), Loading));
-}
-
-/// A file that can't be read has been reported in the log; nothing is to wait for it.
-fn give_up_loading(
-    loading: Query<(Entity, &WorldAssetRoot), With<Loading>>,
-    assets: Res<AssetServer>,
-    mut commands: Commands,
-) {
-    for (entity, scene) in &loading {
-        if assets.load_state(&scene.0).is_failed() {
-            commands.entity(entity).try_remove::<Loading>();
-        }
     }
 }

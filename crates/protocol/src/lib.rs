@@ -22,11 +22,11 @@ pub use wire::{engine_socket, find_engines, read_message, write_message};
 pub struct Id(pub u64);
 
 impl Id {
-    /// From here on, the ids of entities that an `Instance` brings: worked out from the instance's id and the one the
-    /// entity has in its own file. Below 2^53, so that JavaScript holds them.
+    /// From here on, the ids of entities that an `Instance` or a `Model` brings: worked out from the id of the entity with
+    /// it and the one they have in their own file. Below 2^53, so that JavaScript holds them.
     pub const FIRST_INNER: Self = Self(1 << 52);
 
-    /// Whether the entity comes from a scene that stands in this one.
+    /// Whether the entity comes from a scene or a model that stands in this one.
     pub fn is_inner(self) -> bool {
         self >= Self::FIRST_INNER
     }
@@ -74,14 +74,17 @@ pub enum Command {
     /// as {"Instance": "scenes/tree.bsn"}. What is in the file appears below the entity, as often as you do it, and
     /// follows every change of the file. Find it with `query` or `look`; its ids are large and lasting. You can set,
     /// insert and remove components there and put entities below: this scene keeps only those differences.
+    ///
+    /// A glTF file in the project's assets directory goes in the same way, by the component Model, such as
+    /// {"Model": "models/tree.glb"}. Its nodes are the entities, with the components they were given in Blender.
     Spawn {
         #[serde(default)]
         components: Components,
         #[serde(default)]
         parent: Option<Id>,
     },
-    /// Delete an entity and its children. Can be undone. What an instance brings can't be deleted one by one while
-    /// editing: open its own file for that, or set its Visibility to "Hidden" here.
+    /// Delete an entity and its children. Can be undone. What an instance or a model brings can't be deleted one by
+    /// one while editing: change its own file for that, or set its Visibility to "Hidden" here.
     Despawn { id: Id },
     /// Put components on an entity, replacing the ones it has. Fields left out get their default. Can be undone.
     Insert { id: Id, components: Components },
@@ -95,7 +98,7 @@ pub enum Command {
         value: Value,
     },
     /// Move an entity under another, or to the top with no parent. Its local Transform stays. Can be undone. What an
-    /// instance brings stays where its own file has it while editing.
+    /// instance or a model brings stays where its own file has it while editing.
     Reparent {
         id: Id,
         #[serde(default)]
@@ -492,10 +495,10 @@ pub enum CommandError {
     NotAnEdit(String),
     #[error("an entity can't be moved under itself or its own child")]
     ParentLoop,
-    /// The change would take more than a difference to that file can say.
+    /// The change would take more than a difference to that file, a scene or a model, can say.
     #[error(
-        "it is part of {scene}, which entity {} is an instance of: open that file to delete or move it or to change \
-         its Instance; here its components can be changed, and Visibility \"Hidden\" hides it", .instance.0
+        "it is part of {scene}, which entity {} shows: change that file to delete or move it or to change its \
+         Instance or Model; here its components can be changed, and Visibility \"Hidden\" hides it", .instance.0
     )]
     PartOfScene { instance: Id, scene: String },
     #[error("nothing to undo or redo")]

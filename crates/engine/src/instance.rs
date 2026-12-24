@@ -1,4 +1,5 @@
-//! Scenes in scenes: an entity with an `Instance` stands for a scene file, whose entities appear below it.
+//! Files in scenes: an entity with an `Instance` stands for a scene file, whose entities appear below it, and one with a
+//! `Model` for a glTF file, whose nodes do.
 //!
 //! They are entities like any other to look at, query and change. Yet a scene file, the undo history and what Stop brings
 //! back hold only how they differ from their own file (`Saved::Changed`): a change to that file shows wherever it stands.
@@ -7,20 +8,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Component as Part, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use bevy::gltf::Gltf;
 use bevy::prelude::*;
 use bevy::reflect::TypeRegistry;
 use locus_protocol::{Components, Id, Mode};
 
 use crate::author::Authored;
-use crate::edit::{self, Record, Records, Saved};
-use crate::execute;
-use crate::ids::Ids;
-use crate::mode::Game;
+use crate::edit::{self, History, Record, Records, Saved};
+use crate::ids::{Ids, SceneId};
+use crate::mode::{self, Game};
+use crate::model::{self, Model};
 use crate::scene;
-use crate::script::Project;
+use crate::script::{Project, inside};
 use crate::signal;
 
 /// A scene file of the project shown below this entity, by its path in the project, such as "scenes/tree.bsn".
@@ -33,10 +35,20 @@ pub struct Instance(pub String);
 /// On an entity that an instance brought: what its file says of it.
 #[derive(Component, Clone, Debug)]
 pub struct Inner {
-    /// The entity with the `Instance`. With scenes in scenes in scenes, the outermost.
+    /// The entity with the `Instance` or the `Model`. With scenes in scenes in scenes, the outermost.
     pub instance: Id,
     pub parent: Id,
     pub components: Components,
+    pub node: Option<Node>,
+}
+
+/// Which node of which model an entity is.
+#[derive(Clone, Copy, Debug)]
+pub struct Node {
+    /// The entity with the `Model`; `None` for the one that stands for this file.
+    pub model: Option<Id>,
+    /// Its id in the model's file.
+    pub key: Id,
 }
 
 impl Inner {
@@ -57,20 +69,41 @@ impl Inner {
 
 pub fn check_instance(Instance(file): &mut Instance) -> Result<(), String> {
     let path = Path::new(file);
-    let inside = path
-        .components()
-        .all(|part| matches!(part, Part::Normal(_)));
     // None yet: someone is about to choose it.
-    if file.is_empty() || inside && path.extension().is_some_and(|extension| extension == "bsn") {
+    if file.is_empty()
+        || inside(path) && path.extension().is_some_and(|extension| extension == "bsn")
+    {
         return Ok(());
     }
     Err("an instance is a scene file's path inside the project, such as \"scenes/tree.bsn\"".into())
 }
 
-/// The scene file a record stands for.
-pub fn file_of(components: &Components) -> Option<&str> {
-    let file = components.get("Instance")?.as_str()?;
-    (!file.is_empty()).then_some(file)
+/// The file a record stands for, by its path in the project. A model's may go on with the scene it means.
+pub fn file_of(components: &Components) -> Option<String> {
+    let path = |name| components.get(name).and_then(|value| value.as_str());
+    file(path("Instance"), path("Model"))
+}
+
+/// The same of an entity in the world.
+pub fn file_at(world: &World, entity: Entity) -> Option<String> {
+    let scene = world.get(entity).map(|Instance(file)| file.as_str());
+    file(scene, world.get(entity).map(|Model(path)| path.as_str()))
+}
+
+fn file(scene: Option<&str>, model: Option<&str>) -> Option<String> {
+    let scene = scene.filter(|file| !file.is_empty()).map(str::to_owned);
+    scene.or_else(|| model.filter(|path| !path.is_empty()).map(model::name_of))
+}
+
+/// Refuses an entity that would stand for two files.
+pub fn check_one(components: &Components) -> Result<(), String> {
+    let shows = |name| (components.get(name)).is_some_and(|value| value.as_str() != Some(""));
+    match shows("Instance") && shows("Model") {
+        true => Err(
+            "an entity shows an Instance or a Model, not both: put one of them on a child".into(),
+        ),
+        false => Ok(()),
+    }
 }
 
 /// The id, in the scene it stands in, of an entity of an instance's file. Worked out and never stored, so it is the same in
@@ -87,21 +120,24 @@ pub fn inner_id(instance: Id, id: Id) -> Id {
 pub type Stamp = Option<(SystemTime, u64)>;
 
 pub fn stamp(project: &Path, file: &str) -> Stamp {
+    let file = file.split_once('#').map_or(file, |(file, _)| file);
     let about = fs::metadata(project.join(file)).ok()?;
     Some((about.modified().ok()?, about.len()))
 }
 
 #[derive(Clone)]
 struct Template {
-    /// Every entity in full, with those of the scenes that stand in it.
-    records: BTreeMap<Id, Record>,
-    /// Itself and all that stand in it.
+    /// Every entity in full, with those of the files that stand in it.
+    records: BTreeMap<Id, (Record, Option<Node>)>,
+    /// Itself and all that stand in it, or that a model needs beside it.
     files: BTreeSet<String>,
+    /// Keeps what a model looks like loaded while the scene may need it.
+    _look: Option<Handle<Gltf>>,
     /// Why its newest version can't be read. What stands in the scene is still the last good one.
     trouble: Option<String>,
 }
 
-/// The scene files that are or were used as instances since the scene was opened.
+/// The files that are or were used in the scene since it was opened.
 #[derive(Resource, Clone, Default)]
 pub struct Templates {
     read: BTreeMap<String, Template>,
@@ -114,6 +150,7 @@ pub struct Source<'a> {
     pub project: &'a Path,
     pub kinds: &'a Authored,
     pub registry: &'a TypeRegistry,
+    pub assets: &'a AssetServer,
 }
 
 impl Templates {
@@ -143,7 +180,7 @@ impl Templates {
         });
         own.collect::<BTreeSet<_>>()
             .into_iter()
-            .try_for_each(|file| self.need(file, scene, source))
+            .try_for_each(|file| self.need(&file, scene, source))
     }
 
     /// `above` are the files being read, each standing in the one before.
@@ -159,24 +196,46 @@ impl Templates {
         if !self.read.contains_key(file) {
             // Before the text, so that a change in between is seen as one.
             self.stamps.insert(file.into(), stamp(source.project, file));
-            let text =
-                fs::read_to_string(source.project.join(file)).map_err(|error| error.to_string());
-            let records = text
-                .and_then(|text| scene::from_text(&text, source.kinds, source.registry, 0))
-                .map_err(|error| format!("{}: {error}", above.join(" > ")))?;
+            let within = |error| format!("{}: {error}", above.join(" > "));
             let mut files = BTreeSet::from([file.to_owned()]);
+            let (records, look) = if model::is_model(file) {
+                let model = model::read(file, source).map_err(within)?;
+                for beside in model.beside {
+                    let stamp = stamp(source.project, &beside);
+                    self.stamps.insert(beside.clone(), stamp);
+                    files.insert(beside);
+                }
+                (model.records, Some(model.look))
+            } else {
+                let text = fs::read_to_string(source.project.join(file));
+                let records = (text.map_err(|error| error.to_string()))
+                    .and_then(|text| scene::from_text(&text, source.kinds, source.registry, 0))
+                    .map_err(within)?;
+                (records, None)
+            };
             for saved in records.values() {
                 if let Some(Saved::Own(record)) = saved
                     && let Some(part) = file_of(&record.components)
                 {
-                    self.read(part, source, above)?;
-                    files.extend(self.read[part].files.iter().cloned());
+                    self.read(&part, source, above)?;
+                    files.extend(self.read[&part].files.iter().cloned());
                 }
             }
+            let part = |(id, Placed { record, inner })| {
+                let node = match inner {
+                    Some(inner) => inner.node,
+                    None => look.is_some().then_some(Node {
+                        model: None,
+                        key: id,
+                    }),
+                };
+                (id, (record, node))
+            };
             let placed = self.place(&records, |_| None, |_, _| false).into_iter();
             let template = Template {
-                records: placed.map(|(id, placed)| (id, placed.record)).collect(),
+                records: placed.map(part).collect(),
                 files,
+                _look: look.clone(),
                 trouble: None,
             };
             self.read.insert(file.into(), template);
@@ -189,7 +248,7 @@ impl Templates {
     pub fn stands_in(&self, scene: &str, records: &Records) -> bool {
         records.values().any(|saved| match saved {
             Some(Saved::Own(record)) => (file_of(&record.components))
-                .and_then(|file| self.read.get(file))
+                .and_then(|file| self.read.get(&file))
                 .is_some_and(|template| template.files.contains(scene)),
             _ => false,
         })
@@ -209,7 +268,7 @@ impl Templates {
                 continue;
             };
             let file = file_of(&record.components).filter(|file| !stays(*id, file));
-            for (inner, record) in file.iter().flat_map(|file| &self.read[*file].records) {
+            for (inner, (record, node)) in file.iter().flat_map(|file| &self.read[file].records) {
                 let parent = record.parent.map_or(*id, |parent| inner_id(*id, parent));
                 let mut components = record.components.clone();
                 signal::move_targets(&mut components, *id);
@@ -219,6 +278,10 @@ impl Templates {
                         instance: *id,
                         parent,
                         components,
+                        node: node.map(|node| Node {
+                            model: Some(node.model.map_or(*id, |model| inner_id(*id, model))),
+                            key: node.key,
+                        }),
                     },
                 );
                 placed.insert(inner.0, Placed::inner(inner.1));
@@ -242,9 +305,16 @@ impl Templates {
             };
             let Some(mut entity) = placed.remove(id).or_else(|| live(*id).map(Placed::inner))
             else {
+                let stands = (records.get(instance)).and_then(|saved| match saved {
+                    Some(Saved::Own(record)) => file_of(&record.components),
+                    _ => None,
+                });
+                let changed: Vec<&String> = components.keys().chain(without).collect();
                 warn!(
-                    "the file of the instance {} no longer has the entity {}: what was changed on it is dropped",
-                    instance.0, id.0
+                    "{} no longer has the entity {} below entity {}, or has it by another name: what was changed on it here is dropped, {changed:?}. The scene's file keeps it until the scene is saved",
+                    stands.unwrap_or_default(),
+                    id.0,
+                    instance.0
                 );
                 continue;
             };
@@ -291,8 +361,8 @@ impl Placed {
 }
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Templates>()
-        .add_systems(PreUpdate, refresh.before(execute::work));
+    // `model` says when `refresh` runs.
+    app.init_resource::<Templates>();
 }
 
 /// The scene called by its path in the project, as instances name it; `None` for one outside.
@@ -304,14 +374,13 @@ pub fn name_in(project: &Path, scene: &Path) -> Option<String> {
     Some(name.to_str()?.to_owned())
 }
 
-/// Shows the new versions of the files that changed. While a game runs it waits for the end.
+/// Shows the new versions of the files that changed. While a game runs scenes wait for its end, and models don't.
 pub fn refresh(world: &mut World) {
-    if world.resource::<Game>().mode() != Mode::Edit {
-        return;
-    }
+    let editing = world.resource::<Game>().mode() == Mode::Edit;
     let project = world.resource::<Project>().0.clone();
-    let mut templates = world.resource::<Templates>().clone_if_changed(&project);
-    let Some((templates, changed)) = &mut templates else {
+    let shows = |file: &str| editing || model::is_model(file);
+    let templates = (world.resource::<Templates>()).clone_if_changed(&project, shows);
+    let Some((mut templates, changed)) = templates else {
         return;
     };
     let old = world.resource::<Templates>();
@@ -320,31 +389,86 @@ pub fn refresh(world: &mut World) {
         project: &project,
         kinds: world.resource(),
         registry: &registry,
+        assets: world.resource(),
     };
-    for file in changed.iter() {
-        if let Err(trouble) = templates.read(file, source, &mut Vec::new()) {
-            error!("the scene {file} stays as it was: {trouble}");
-            let last = Template {
-                trouble: Some(trouble),
-                ..old.read[file].clone()
-            };
-            templates.read.insert(file.clone(), last);
+    let mut renewed = Vec::new();
+    for file in changed {
+        match templates.read(&file, source, &mut Vec::new()) {
+            Ok(()) => renewed.push(file),
+            Err(trouble) => {
+                let last = old.read[&file].clone();
+                if last.trouble.as_ref() != Some(&trouble) {
+                    error!("{file} stays as it was: {trouble}");
+                }
+                let trouble = Some(trouble);
+                templates.read.insert(file, Template { trouble, ..last });
+            }
         }
     }
     drop(registry);
     // How the entities differ from the old version is asked before the new one is there.
-    let records = edit::read_all(world);
-    world.insert_resource(std::mem::take(templates));
-    edit::replace_all(world, &records);
+    let records = editing.then(|| edit::read_all(world));
+    let old = std::mem::replace(&mut *world.resource_mut::<Templates>(), templates);
+    if renewed.is_empty() {
+        return;
+    }
+    match records {
+        Some(records) => edit::replace_all(world, &records),
+        None => renew(world, &old, &renewed),
+    }
+    for file in renewed.iter().filter(|file| model::is_model(file)) {
+        model::reload(world, file);
+    }
+}
+
+/// Brings new versions of files into a running game. What the game or its scripts changed stays, and what they took away
+/// stays away.
+fn renew(world: &mut World, old: &Templates, renewed: &[String]) {
+    mode::finish_easing(world);
+    for id in world.resource::<Ids>().all() {
+        let live = |id: Id| world.resource::<Ids>().get(id);
+        let inner = |id: Id| world.get::<Inner>(live(id)?);
+        let Some(entity) = live(id).filter(|_| inner(id).is_none()) else {
+            continue;
+        };
+        let Some(file) = file_at(world, entity).filter(|file| renewed.contains(file)) else {
+            continue;
+        };
+        let before: BTreeSet<Id> = (old.read[&file].records.keys())
+            .map(|part| inner_id(id, *part))
+            .collect();
+        let there: Vec<Id> = (before.iter().copied())
+            .filter(|part| inner(*part).is_some())
+            .collect();
+        let records: Records = (there.iter().chain([&id]))
+            .map(|part| (*part, edit::save(world, *part)))
+            .collect();
+        let mut made = (world.resource::<Templates>()).place(&records, |_| None, |_, _| false);
+        made.retain(|part, _| !before.contains(part) || there.contains(part));
+        let gone = there.iter().filter(|part| !made.contains_key(part));
+        let gone: Vec<Entity> = gone.filter_map(|part| live(*part)).collect();
+        for entity in &gone {
+            world.entity_mut(*entity).remove::<SceneId>();
+        }
+        edit::realise(world, &records, &made, gone);
+    }
+    world.resource_mut::<History>().revision += 1;
 }
 
 impl Templates {
-    /// Without what is to be read anew, and that by name; `None` if nothing is.
-    fn clone_if_changed(&self, project: &Path) -> Option<(Self, Vec<String>)> {
-        let mut stamps = self.stamps.iter();
+    /// Without what is to be read anew, and that by name; `None` if nothing is. Only of files that `shows` lets through.
+    fn clone_if_changed(
+        &self,
+        project: &Path,
+        shows: impl Fn(&str) -> bool,
+    ) -> Option<(Self, Vec<String>)> {
+        let mut stamps = self.stamps.iter().filter(|(file, _)| shows(file));
         stamps.find(|(file, was)| stamp(project, file) != **was)?;
-        let now: BTreeMap<String, Stamp> = (self.stamps.keys())
-            .map(|file| (file.clone(), stamp(project, file)))
+        let now: BTreeMap<String, Stamp> = (self.stamps.iter())
+            .map(|(file, was)| match shows(file) {
+                true => (file.clone(), stamp(project, file)),
+                false => (file.clone(), *was),
+            })
             .collect();
         let is_changed = |template: &Template| {
             template
@@ -352,10 +476,9 @@ impl Templates {
                 .iter()
                 .any(|file| now.get(file) != self.stamps.get(file))
         };
-        let changed = self
-            .read
-            .iter()
-            .filter(|(_, template)| is_changed(template) || template.trouble.is_some());
+        let changed = self.read.iter().filter(|(file, template)| {
+            is_changed(template) || template.trouble.is_some() && shows(file)
+        });
         let changed: Vec<String> = changed.map(|(file, _)| file.clone()).collect();
         let mut kept = self.clone();
         kept.read.retain(|file, _| !changed.contains(file));
@@ -373,8 +496,9 @@ pub fn outgrown(world: &mut World, records: &Records) -> Vec<Entity> {
             continue;
         };
         if let Some(Saved::Own(record)) = saved
-            && let Some(Instance(now)) = world.get(entity)
-            && Some(now.as_str()) != file_of(&record.components)
+            && let now = file_at(world, entity)
+            && now.is_some()
+            && now != file_of(&record.components)
         {
             let children = world.get::<Children>(entity).into_iter().flatten();
             old.extend(children.filter(|child| world.get::<Inner>(**child).is_some()));

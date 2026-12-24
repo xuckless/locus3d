@@ -28,7 +28,7 @@ pub use host::wit::input::Moment;
 use crate::ids::{Ids, SceneId};
 use crate::mode::Game;
 use crate::signal::{self, Call, Connections, Signals};
-use crate::{execute, server};
+use crate::{execute, model, server};
 use build::{Artifact, LANGUAGES, unplaced};
 use wasm::Wasm;
 
@@ -83,18 +83,21 @@ struct Scripts {
     wasm: Wasm,
 }
 
-/// Whether the clock stands still until the scripts are built.
+/// Whether the clock stands still until the scripts are built and the models loaded.
 #[derive(Resource, Default)]
 pub struct Waiting(pub bool);
 
+/// Whether a path leads to somewhere below where it starts.
+pub fn inside(path: &Path) -> bool {
+    path.components()
+        .all(|part| matches!(part, Part::Normal(_)))
+}
+
 pub fn check_script(script: &mut Script) -> Result<(), String> {
     let path = Path::new(&script.file);
-    let inside = path
-        .components()
-        .all(|part| matches!(part, Part::Normal(_)));
     let extension = path.extension().and_then(|extension| extension.to_str());
     let known = LANGUAGES.map(|(extension, _)| extension);
-    let fits = inside && extension.is_some_and(|extension| known.contains(&extension));
+    let fits = inside(path) && extension.is_some_and(|extension| known.contains(&extension));
     // None yet: someone is about to choose it.
     if script.file.is_empty() || fits {
         return Ok(());
@@ -114,7 +117,7 @@ pub fn plugin(app: &mut App) {
 /// Once a frame, after the commands and before the ticks.
 fn watch(world: &mut World) {
     refresh(world);
-    let waits = world.resource::<Game>().mode() == Mode::Playing && !built(world);
+    let waits = world.resource::<Game>().mode() == Mode::Playing && !ready(world);
     world.resource_mut::<Waiting>().0 = waits;
 }
 
@@ -322,9 +325,9 @@ fn all(world: &mut World, fits: fn(&File) -> bool) -> bool {
     (used.keys()).all(|file| scripts.files.get(file).is_some_and(fits))
 }
 
-/// Whether the next tick can run.
-pub fn built(world: &mut World) -> bool {
-    all(world, |file| !file.is_awaited())
+/// Whether the next tick can run: it needs the scripts, and the models that rays may hit.
+pub fn ready(world: &mut World) -> bool {
+    model::settle(world) && all(world, |file| !file.is_awaited())
 }
 
 /// Whether `list` knows about the files as they are now.

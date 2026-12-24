@@ -11,6 +11,7 @@ mod input;
 pub mod instance;
 mod look;
 mod mode;
+pub mod model;
 mod picture;
 mod pointer;
 pub mod scene;
@@ -25,6 +26,7 @@ use std::time::{Duration, Instant};
 
 use avian3d::prelude::{PhysicsInterpolationPlugin, PhysicsPlugins, RigidBody};
 use bevy::app::PluginsState;
+use bevy::asset::UnapprovedPathMode;
 use bevy::camera::RenderTarget;
 use bevy::gilrs::GilrsPlugin;
 use bevy::log::LogPlugin;
@@ -38,8 +40,9 @@ use bevy::winit::WinitPlugin;
 use author::{Author, Authored};
 use execute::Inbox;
 use instance::Instance;
+use model::Model;
 use script::{Project, Script};
-use shape::{Lens, Model, Shape, Solid, Surface};
+use shape::{Lens, Shape, Solid, Surface};
 use signal::Connections;
 
 /// Simulation ticks per second; rendering runs at its own rate.
@@ -87,6 +90,8 @@ impl Plugin for EnginePlugin {
             })
             .set(AssetPlugin {
                 file_path: project.join("assets").to_string_lossy().into_owned(),
+                // Models are named by their whole path, and only `model` asks for that.
+                unapproved_path_mode: UnapprovedPathMode::Deny,
                 ..default()
             })
             .set(LogPlugin {
@@ -157,6 +162,7 @@ impl Plugin for EnginePlugin {
                 script::plugin,
                 signal::plugin,
                 instance::plugin,
+                model::plugin,
                 server::plugin,
             ));
         app.author::<Name>()
@@ -171,7 +177,7 @@ impl Plugin for EnginePlugin {
             .author_checked::<Solid>(shape::check_solid)
             .author_checked::<Shape>(shape::check_shape)
             .author::<Surface>()
-            .author::<Model>()
+            .author_checked::<Model>(model::check_model)
             .author_checked::<Script>(script::check_script)
             .author::<Connections>()
             .author_checked::<Instance>(instance::check_instance);
