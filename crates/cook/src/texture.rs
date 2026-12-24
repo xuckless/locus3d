@@ -186,9 +186,11 @@ pub fn role(materials: &Value, texture: usize) -> Role {
 pub fn cook(mut image: RgbaImage, role: Role, format: Option<Format>) -> Result<Vec<u8>, String> {
     let (width, height) = image.dimensions();
     match role {
-        // Also at a scale of 1: what is painted between the islands is no direction.
+        // At a scale of 1 only what is painted between the islands, which is no direction.
         Role::Normal { scale } => {
-            (image.pixels_mut()).for_each(|texel| texel.0 = normal(texel.0, scale));
+            let texels = image.pixels_mut();
+            (texels.filter(|texel| scale != 1.0 || texel.0[2] < 128))
+                .for_each(|texel| texel.0 = normal(texel.0, scale));
         }
         Role::Occlusion { strength } if strength != 1.0 => {
             for texel in image.pixels_mut() {
