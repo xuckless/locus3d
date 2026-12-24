@@ -102,6 +102,7 @@ declare module "locus" {
     "Animation": Animation;
     "AnimationGraph": AnimationGraph;
     "AnimationState": AnimationState;
+    "Behaviour": Behaviour;
     "Camera3d": Camera3d;
     "Cell": Cell;
     "Cells": Cells;
@@ -140,6 +141,7 @@ declare module "locus" {
     "Steer": Steer;
     "Surface": Surface;
     "Terrain": Terrain;
+    "Thoughts": Thoughts;
     "Transform": Transform;
     "Trigger": Trigger;
     "Visibility": Visibility;
@@ -149,6 +151,8 @@ declare module "locus" {
   export type Animation = { name: string; speed: number; looped: boolean; fade: number; root_motion: RootMotion };
   export type AnimationGraph = { file: string; parameters: { [name: string]: number } };
   export type AnimationState = { layers: Array<LayerState>; velocity: Vec3; turn: number };
+  export type Answer = "Failed" | "Done" | "Running" | "Passed";
+  export type Behaviour = { file: string; values: { [name: string]: number }; marks: { [name: string]: Array<number> } };
   export type Blow = { bone: string; impulse: Vec3; at: null | Vec3 };
   export type Camera3d = { depth_load_op: Camera3dDepthLoadOp; depth_texture_usages: number };
   export type Camera3dDepthLoadOp = { Clear: number } | "Load";
@@ -186,7 +190,7 @@ declare module "locus" {
   export type NavLink = { to: Vec3; both_ways: boolean; by: Crossing; width: number; cost: number; open: boolean };
   export type Navigator = { goal: Goal; speed: number; distance: number };
   export type Navmesh = { size: Vec3; radius: number; height: number; step_height: number; steepest_slope: number; cell: number };
-  export type Notice = { entity: number; state: NoticeState; by: Sense; certainty: number; place: Vec3; velocity: Vec3; age: number };
+  export type Notice = { entity: number; side: string; state: NoticeState; by: Sense; certainty: number; place: Vec3; velocity: Vec3; age: number };
   export type NoticeState = "Suspected" | "Present" | "Remembered";
   export type Noticed = Array<Notice>;
   export type Okhsla = { hue: number; saturation: number; lightness: number; alpha: number };
@@ -219,6 +223,8 @@ declare module "locus" {
   export type Steer = { go: Vec2; heading: number; jump: boolean; crouch: boolean; drive: null | Drive };
   export type Surface = { base_color: Color; metallic: number; roughness: number; emissive: LinearRgba };
   export type Terrain = { heights: string; size: Vec2; height: number; depth: number; surfaces: Array<Layer>; weights: string };
+  export type Thought = { depth: number; what: string; answer: Answer; why: string; score: null | number };
+  export type Thoughts = { home: null | Vec3; noticed: null | number; steps: Array<Thought> };
   export type Tone = "Natural" | "Film" | "Soft";
   export type Transform = { translation: Vec3; rotation: Quat; scale: Vec3 };
   export type Trigger = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };

@@ -40,7 +40,7 @@ use crate::{
 };
 
 /// These stand first; the others follow by name.
-const FIRST: [&str; 2] = ["Name", "Transform"];
+const FIRST: [&str; 4] = ["Name", "Transform", "Behaviour", "Thoughts"];
 /// How long after one look at a running game comes the next.
 const FOLLOW: Duration = Duration::from_millis(200);
 /// How far the pointer goes before a press on a number is a drag.
@@ -797,13 +797,15 @@ impl Inspector {
                 let known = &self.model.read(cx).known;
                 let there = value.as_object().into_iter().flatten();
                 let mut names: Vec<&String> = there.map(|(name, _)| name).collect();
-                if place.component == "Material" {
-                    let own = known.materials.iter().flat_map(|all| &all.named);
-                    names.extend(own.filter(|own| !names.contains(own)).collect::<Vec<_>>());
-                }
+                let named = known.materials.iter().flat_map(|all| &all.named);
+                let named = named.filter(|_| place.component == "Material");
+                let usual = known.names(place);
+                let own = named.chain(usual.into_iter().flat_map(|names| names.keys()));
+                names.extend(own.filter(|own| !names.contains(own)).collect::<Vec<_>>());
                 let blank = schema::blank(item);
                 let rows = names.into_iter().flat_map(|name| {
-                    let inside = value.get(name).unwrap_or(&blank);
+                    let usual = || usual.and_then(|usual| usual.get(name));
+                    let inside = value.get(name).or_else(usual).unwrap_or(&blank);
                     self.rows(name, item, &place.inside(name), inside, depth + 1, cx)
                 });
                 let mut rows: Vec<_> = rows.collect();
@@ -1019,6 +1021,7 @@ impl Inspector {
             }));
         let mut rows = match (folded, self.kinds.get(name)) {
             (true, _) => Vec::new(),
+            _ if name == "Thoughts" => self.thoughts(value, cx),
             (false, Some(kind)) => self.rows("Value", kind, &Place::component(name), value, 0, cx),
             // A type the engine shows and doesn't let anyone edit.
             (false, None) => vec![row("Value", 0, raw(value, cx), cx)],
@@ -1045,6 +1048,62 @@ impl Inspector {
                 this.child(div().flex().flex_col().gap_1().pb_2().px_2().children(rows))
             })
             .into_any_element()
+    }
+
+    /// What somebody with a Behaviour was asked and answered, as the tree that it is.
+    fn thoughts(&self, value: &Value, cx: &App) -> Vec<AnyElement> {
+        let known = &self.model.read(cx).known;
+        let quiet = Tone::Quiet.of(cx);
+        let about = value["noticed"].as_u64().map(|id| {
+            let entity = known.entities.iter().find(|entity| entity.id == Id(id));
+            let name = entity.map_or_else(|| format!("Entity {id}"), label);
+            row("About", 0, name.into_any_element(), cx)
+        });
+        let steps = value["steps"].as_array().into_iter().flatten();
+        let steps = steps.map(|step| {
+            let text = |field: &str| step[field].as_str().unwrap_or_default().to_string();
+            let (image, tone, words) = match step["answer"].as_str() {
+                Some("Running") => ("play", Tone::Accent, Tone::Text),
+                Some("Done") => ("check", Tone::Quiet, Tone::Text),
+                Some("Passed") => ("minus", Tone::Quiet, Tone::Quiet),
+                _ => ("x", Tone::Quiet, Tone::Quiet),
+            };
+            let depth = step["depth"].as_u64().unwrap_or_default() as f32;
+            let score = step["score"].as_f64();
+            div()
+                .flex()
+                .gap_1p5()
+                .pl(ICON * depth)
+                .text_xs()
+                .child(
+                    div()
+                        .flex_none()
+                        .pt_0p5()
+                        .child(icon(image).size(SMALL_ICON).color(tone.of(cx))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(words.of(cx))
+                        .child(text("what"))
+                        .when(!text("why").is_empty(), |this| {
+                            this.child(div().text_color(quiet).child(text("why")))
+                        }),
+                )
+                .children(score.map(|score| {
+                    div()
+                        .flex_none()
+                        .text_color(quiet)
+                        .child(format!("{score:.2}"))
+                }))
+                .into_any_element()
+        });
+        let mut rows: Vec<AnyElement> = about.into_iter().chain(steps).collect();
+        if rows.is_empty() {
+            rows.push(row("Nothing yet", 0, div().into_any_element(), cx));
+        }
+        rows
     }
 
     /// Whether the scene has it otherwise than the file that the entity comes from. In a game nearly all is.

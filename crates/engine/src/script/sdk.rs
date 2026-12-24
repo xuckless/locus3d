@@ -111,8 +111,15 @@ pub fn data<T: DeserializeOwned>(json: &str) -> T {
     serde_json::from_str(json).unwrap_or_else(|error| panic!("the signal's data {json}: {error}"))
 }
 
+/// What a function gives back to a Behaviour.
+#[doc(hidden)]
+pub fn answer(answer: impl Serialize) -> String {
+    text(answer).unwrap_or_else(|error| panic!("the answer can't be written as JSON: {error}"))
+}
+
 /// Exports `$tick: fn(&[Id], f32)` as the script, and after it the functions that signals call, each a
-/// `fn(this: Id, data: T, from: Id)` with any `T` that serde reads, such as `Value`.
+/// `fn(this: Id, data: T, from: Id)` with any `T` that serde reads, such as `Value`. For a Behaviour they may give something
+/// back.
 #[macro_export]
 macro_rules! script {
     ($tick:path $(, $function:ident)* $(,)?) => {
@@ -125,10 +132,10 @@ macro_rules! script {
             fn functions() -> Vec<String> {
                 vec![$(stringify!($function).into()),*]
             }
-            fn receive(function: String, _this: $crate::Id, _data: String, _from: $crate::Id) {
+            fn receive(function: String, _this: $crate::Id, _data: String, _from: $crate::Id) -> String {
                 $crate::tell_panics();
                 match function.as_str() {
-                    $(stringify!($function) => $function(_this, $crate::data(&_data), _from),)*
+                    $(stringify!($function) => $crate::answer($function(_this, $crate::data(&_data), _from)),)*
                     _ => unreachable!("the engine calls only what `functions` names"),
                 }
             }

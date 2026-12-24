@@ -3,21 +3,17 @@
 //! `animation` plays it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
-use std::sync::Arc;
 
 use bevy::prelude::*;
-use locus_protocol::{Id, Level, ScriptError};
+use locus_protocol::{Components, Id, ScriptError};
 use serde::Deserialize;
+use serde_json::json;
 
 use crate::animation::{self, RootMotion};
 use crate::character::Stance;
-use crate::edit;
-use crate::ids::SceneId;
-use crate::instance::{Stamp, Templates, stamp};
-use crate::script::{Project, inside};
-use crate::server;
+use crate::data_file::{DataFile, get, is_path};
+use crate::edit::Record;
 
 /// Plays the entity's `Model` by an animation graph while the game runs: a file of the project that says which states
 /// there are and what leads from one to the next. `AnimationState` tells where it is.
@@ -32,17 +28,10 @@ pub struct AnimationGraph {
 }
 
 pub fn check_component(graph: &mut AnimationGraph) -> Result<(), String> {
-    let path = Path::new(&graph.file);
-    // None yet: someone is about to choose it.
-    if graph.file.is_empty()
-        || inside(path)
-            && path
-                .extension()
-                .is_some_and(|extension| extension == "json")
-    {
-        return Ok(());
+    match is_path(&graph.file, ".json") {
+        true => Ok(()),
+        false => Err("an animation graph is a file's path inside the project, such as \"animations/player.json\"".into()),
     }
-    Err("an animation graph is a file's path inside the project, such as \"animations/player.json\"".into())
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -330,19 +319,33 @@ impl State {
     }
 }
 
-/// The graphs in use, by file, each in the last version that made sense.
-#[derive(Resource, Default)]
-pub struct Graphs(BTreeMap<String, (Stamp, Arc<Graph>)>);
+/// As JSON has them.
+pub fn numbers(numbers: &BTreeMap<String, f32>) -> Components {
+    let numbers = numbers.iter();
+    numbers
+        .map(|(name, number)| (name.clone(), json!(number)))
+        .collect()
+}
 
-pub fn read(project: &Path, file: &str) -> Result<Arc<Graph>, String> {
-    if file.is_empty() {
-        return Err("the AnimationGraph names no file yet".into());
+impl DataFile for Graph {
+    type User = AnimationGraph;
+
+    fn name(user: &AnimationGraph) -> &str {
+        &user.file
     }
-    let text =
-        fs::read_to_string(project.join(file)).map_err(|error| format!("{file}: {error}"))?;
-    match parse(&text) {
-        Ok(graph) => Ok(Arc::new(graph)),
-        Err(error) => Err(told(file, &error)),
+
+    fn parse(text: &str) -> Result<Self, ScriptError> {
+        let graph: Self = serde_json::from_str(text).map_err(|error| misread(&error))?;
+        graph.check().map_err(|error| placed(text, error))?;
+        Ok(graph)
+    }
+
+    fn names(&self) -> BTreeMap<String, Components> {
+        [("parameters".into(), numbers(&self.parameters))].into()
+    }
+
+    fn suits(world: &World, project: &Path, _: Id, record: &Record) -> Result<(), String> {
+        animation::check(world.resource(), project, &record.components)
     }
 }
 
@@ -362,15 +365,9 @@ pub fn misread(error: &serde_json::Error) -> ScriptError {
     }
 }
 
-fn parse(text: &str) -> Result<Graph, ScriptError> {
-    let graph: Graph = serde_json::from_str(text).map_err(|error| misread(&error))?;
-    graph.check().map_err(|error| placed(text, error))?;
-    Ok(graph)
-}
-
 /// Finds where in a file an error is that names what is wrong from the outside in: layer "Body": state "Walk": … . Behind
 /// a semicolon it says what would be right.
-fn placed(text: &str, error: String) -> ScriptError {
+pub fn placed(text: &str, error: String) -> ScriptError {
     let named = error.split(';').next().unwrap_or_default();
     let names = named.split('"').skip(1).step_by(2);
     let at = names.fold(None, |at, name| {
@@ -389,82 +386,6 @@ fn placed(text: &str, error: String) -> ScriptError {
     }
 }
 
-/// The files in use, each with what is wrong with it now.
-pub fn list(world: &mut World) -> Vec<locus_protocol::Graph> {
-    let mut found = world.query::<(&SceneId, &AnimationGraph)>();
-    let mut users: BTreeMap<String, Vec<Id>> = BTreeMap::new();
-    for (id, graph) in (found.iter(world)).filter(|(_, graph)| !graph.file.is_empty()) {
-        users.entry(graph.file.clone()).or_default().push(id.0);
-    }
-    let project = &world.resource::<Project>().0;
-    let templates = world.resource::<Templates>();
-    let wrong = |file: &str, entities: &[Id]| {
-        let text = match fs::read_to_string(project.join(file)) {
-            Ok(text) => text,
-            Err(error) => return Some(placed("", error.to_string())),
-        };
-        parse(&text).err().or_else(|| {
-            let records = entities.iter().filter_map(|id| edit::read(world, *id));
-            let mut checked = records
-                .map(|record| animation::check(templates, project, &record.components))
-                .filter_map(Result::err);
-            Some(placed(&text, checked.next()?))
-        })
-    };
-    (users.into_iter())
-        .map(|(file, mut entities)| {
-            entities.sort_unstable();
-            locus_protocol::Graph {
-                error: wrong(&file, &entities),
-                file,
-                entities,
-            }
-        })
-        .collect()
-}
-
-/// The graph of a file: the one in use, or as it is on the disk.
-pub fn get(world: &World, file: &str) -> Result<Arc<Graph>, String> {
-    match world.resource::<Graphs>().0.get(file) {
-        Some((_, graph)) => Ok(graph.clone()),
-        None => read(&world.resource::<Project>().0, file),
-    }
-}
-
-/// Reads the files anew that changed, and those that came into use.
-pub fn refresh(world: &mut World) {
-    let mut users = world.query::<&AnimationGraph>();
-    let used: BTreeSet<String> = (users.iter(world).map(|graph| graph.file.clone()))
-        .filter(|file| !file.is_empty())
-        .collect();
-    let project = world.resource::<Project>().0.clone();
-    let mut graphs = world.resource_mut::<Graphs>();
-    graphs.0.retain(|file, _| used.contains(file));
-    let mut said = Vec::new();
-    for file in used {
-        let now = stamp(&project, &file);
-        let old = graphs.0.get_mut(&file);
-        if old.as_ref().is_some_and(|(stamp, _)| *stamp == now) {
-            continue;
-        }
-        match (read(&project, &file), old) {
-            (Ok(graph), _) => drop(graphs.0.insert(file, (now, graph))),
-            (Err(trouble), Some((stamp, _))) => {
-                *stamp = now;
-                said.push((file, format!("{trouble}. It stays as it was")));
-            }
-            // Refused when it was put there; gone or broken since.
-            (Err(trouble), None) => {
-                graphs.0.insert(file.clone(), (now, Arc::default()));
-                said.push((file, format!("{trouble}. It does nothing")));
-            }
-        }
-    }
-    for (file, trouble) in said {
-        server::say(world, Level::Error, &file, trouble);
-    }
-}
-
 /// Sets parameters of an entity's graph, straight in the world.
 pub fn animate(
     world: &mut World,
@@ -473,7 +394,7 @@ pub fn animate(
 ) -> Result<(), String> {
     let graph = world.get::<AnimationGraph>(entity);
     let file = &graph.ok_or("the entity has no AnimationGraph")?.file;
-    let graph = get(world, file)?;
+    let graph = get::<Graph>(world, file)?;
     (parameters.keys()).try_for_each(|name| graph.check_parameter(name))?;
     let mut graph = world
         .get_mut::<AnimationGraph>(entity)

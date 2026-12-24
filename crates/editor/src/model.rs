@@ -398,7 +398,7 @@ impl Model {
         .detach();
     }
 
-    /// Reads what the scripts and graphs are like. Apart from the scene, as one answer waits until the scripts are built.
+    /// Reads what the scripts, graphs and behaviours are like. Apart from the scene, as one answer waits until the scripts are built.
     fn read_files(&mut self, cx: &mut Context<Self>) {
         if self.known.types.is_empty() {
             return;
@@ -415,6 +415,7 @@ impl Model {
             async move { answer?.await?.ok() }
         };
         let graphs = read(Command::Graphs {}, "AnimationGraph");
+        let behaviours = read(Command::Behaviours {}, "Behaviour");
         let scripts = read(Command::Scripts {}, "Script");
         let run = self.run;
         cx.spawn(async move |model, cx| {
@@ -428,7 +429,7 @@ impl Model {
                     cx.notify();
                 }
             })?;
-            let scripts = scripts.await;
+            let (scripts, behaviours) = (scripts.await, behaviours.await);
             model.update(cx, |model, cx| {
                 if run != model.run {
                     return;
@@ -437,6 +438,12 @@ impl Model {
                     && model.known.scripts != scripts
                 {
                     model.known.scripts = scripts;
+                    cx.notify();
+                }
+                if let Some(Reply::Behaviours(behaviours)) = behaviours
+                    && model.known.behaviours != behaviours
+                {
+                    model.known.behaviours = behaviours;
                     cx.notify();
                 }
                 let reading = std::mem::replace(&mut model.reading_files, Reading::Idle);

@@ -98,6 +98,8 @@ pub struct Noticed(pub Vec<Notice>);
 pub struct Notice {
     /// The other's id.
     pub entity: u64,
+    /// That of its `Presence`.
+    pub side: String,
     pub state: NoticeState,
     /// The last sense that told of it.
     pub by: Sense,
@@ -111,7 +113,7 @@ pub struct Notice {
     pub age: f32,
 }
 
-#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 #[reflect(Default)]
 #[type_path = "locus"]
 pub enum NoticeState {
@@ -316,6 +318,7 @@ fn sense(world: &World, space: &SpatialQuery, watcher: &Watcher, all: &[Seen]) -
             _ => (notice.certainty + gain).min(1.0),
         };
         notice.by = by;
+        notice.side.clone_from(&seen.presence.side);
         notice.place = seen.middle.as_vec3();
         notice.velocity = seen.velocity;
         notice.age = 0.0;

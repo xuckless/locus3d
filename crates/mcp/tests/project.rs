@@ -105,9 +105,13 @@ fn all_that_the_guide_shows_works() {
         assert_eq!(
             kinds,
             [
-                "sh", "sh", "bsn", "json", "json", "json", extension, "sh", "jsonl"
+                "sh", "sh", "bsn", "json", "json", "json", "json", extension, "sh", "jsonl"
             ]
         );
+        let behaviour = blocks.iter().find(|(_, code)| code.contains("\"do\": {"));
+        fs::create_dir(game.join("behaviours")).unwrap();
+        let guard = game.join("behaviours/guard.behaviour.json");
+        fs::write(guard, behaviour.unwrap().1).unwrap();
         for (kind, code) in blocks {
             match kind {
                 "sh" => {
@@ -123,7 +127,7 @@ fn all_that_the_guide_shows_works() {
                     );
                 }
                 "jsonl" => desk.plays(code),
-                // The engine's own tests take them: they need a model and pictures.
+                // The engine's own tests take them, as they need a model and pictures, and a behaviour goes with a script.
                 "json" => {}
                 _ => {
                     for function in read("locus.d.ts").split("export function ").skip(1) {
@@ -158,6 +162,14 @@ fn all_that_the_guide_shows_works() {
 {{"do": "step", "ticks": 2}}
 {{"command": {{"do": "scripts"}}, "expect": {{"value": [{{"state": "running"}}, {{"file": "{file}", "state": "running", "error": null}}, {{"state": "running"}}]}}}}
 {{"command": {{"do": "connections"}}, "expect": {{"value": [{{"error": null}}, {{"error": null}}]}}}}"#
+                    ));
+                    desk.plays(&format!(
+                        r#"{{"do": "open", "path": "scenes/main.bsn"}}
+{{"do": "insert", "id": 1, "components": {{"Script": {{"file": "{file}"}}, "Navigator": {{}}, "Senses": {{}}, "Behaviour": {{"file": "behaviours/guard.behaviour.json", "marks": {{"round": [0]}}}}}}}}
+{{"command": {{"do": "behaviours"}}, "expect": {{"value": [{{"entities": [1], "error": null}}]}}}}
+{{"do": "pause"}}
+{{"do": "step", "ticks": 6}}
+{{"command": {{"do": "get", "id": 1}}, "expect": {{"value": {{"components": {{"Thoughts": {{"noticed": null}}}}}}}}}}"#
                     ));
                 }
             }
