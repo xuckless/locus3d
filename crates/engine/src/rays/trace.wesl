@@ -1,4 +1,4 @@
-// From every second pixel both ways: what light comes to it from a random side, and what it mirrors if it is smooth.
+// From every pixel or every second one both ways, by how large its pictures are: what light comes to it from a random side, and what it mirrors if it is smooth.
 // `rays.rs` says what is there to be met.
 
 import bevy_pbr::deferred::types::unpack_24bit_normal;
@@ -165,7 +165,8 @@ fn bounded(light: vec3<f32>) -> vec3<f32> {
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = vec2<u32>(view.main_pass_viewport.zw);
-    let pixel = id.xy * 2u;
+    let every = vec2<u32>(round(vec2<f32>(size) / vec2<f32>(textureDimensions(sides))));
+    let pixel = id.xy * every;
     if any(pixel >= size) {
         return;
     }
