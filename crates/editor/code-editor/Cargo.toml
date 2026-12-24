@@ -1,0 +1,53 @@
+# Parallax's code editor without the fault that keeps every window from opening: see lib.rs.
+[package]
+name = "parallax-code-editor"
+version = "0.10.1"
+edition.workspace = true
+license = "Apache-2.0"
+repository = "https://github.com/xuckless/parallax"
+publish = false
+build = "../../../../parallax-locus3d/plugins/code-editor/build.rs"
+
+[lib]
+path = "lib.rs"
+# The plugin's tests run in Parallax.
+test = false
+doctest = false
+
+[lints.rust]
+# Its tests ask for grammars that are not here.
+unexpected_cfgs = "allow"
+
+[features]
+default = ["tree-sitter"]
+tree-sitter = []
+# The plugin's code asks for these two by name.
+syntect = []
+test-support = []
+
+# As in the plugin's own Cargo.toml.
+[dependencies]
+parallax.workspace = true
+parallax-kit-base.workspace = true
+# The grammars it colours texts by; JSON's comes with any of them.
+parallax-syntax-highlighting = { version = "0.10.1", path = "../../../../parallax-locus3d/plugins/syntax-highlighting", features = ["tree-sitter-javascript", "tree-sitter-rust", "tree-sitter-toml", "tree-sitter-typescript"] }
+parallax-rich-text = { version = "0.10.1", path = "../../../../parallax-locus3d/plugins/rich-text", features = ["tree-sitter"] }
+anyhow = "1"
+ropey = { version = "=2.0.0-beta.1", features = ["metric_chars", "metric_lines_lf", "metric_utf16"] }
+lsp-types = { version = "0.97.0", features = ["proposed"] }
+gpui_sum_tree = "=0.3.0"
+regex = "1"
+smallvec = "1"
+serde.workspace = true
+serde_json.workspace = true
+serde_repr = "0.1"
+schemars.workspace = true
+tracing = "0.1"
+tree-sitter = "0.27.2"
+unicode-bidi = "0.3.18"
+unicode-segmentation = "1"
+unicode-width = "0.2"
+unicode-linebreak = "0.1.5"
+aho-corasick = "1.1.3"
+itertools = "0.14"
+web-time = "1"

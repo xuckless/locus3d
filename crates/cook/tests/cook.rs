@@ -375,3 +375,31 @@ fn colours_are_srgb_and_all_else_is_linear_with_every_mip() {
         }
     }
 }
+
+/// A model from a stranger must not have the engine read what is not the project's.
+#[test]
+fn a_model_names_only_files_of_the_project() {
+    let rows = [
+        ("a.png", Some("assets/models/a.png")),
+        ("./a%20b.png", Some("assets/models/a b.png")),
+        ("../textures/a.png", Some("assets/textures/a.png")),
+        ("../../a.png", Some("a.png")),
+        ("../../../a.png", None),
+        ("%2e%2e/../../a.png", None),
+        ("b/../../../../a.png", None),
+        ("/etc/a.png", None),
+        ("file:///etc/a.png", None),
+        ("..\\..\\..\\a.png", None),
+        ("C:/a.png", None),
+    ];
+    for (uri, expected) in rows {
+        for kind in ["images", "buffers"] {
+            let json = serde_json::json!({"asset": {"version": "2.0"}, kind: [{"uri": uri}]});
+            let found = locus_cook::beside("assets/models/tree.gltf", json.to_string().as_bytes());
+            match expected {
+                Some(path) => assert_eq!(found, Ok(vec![path.to_owned()]), "{uri}"),
+                None => assert!(found.unwrap_err().contains("not in the project"), "{uri}"),
+            }
+        }
+    }
+}

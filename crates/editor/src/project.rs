@@ -7,6 +7,8 @@ use std::{
 
 use serde_json::{Value, json};
 
+use crate::files;
+
 /// What a project keeps its files in. Neither has to be there.
 pub const ASSETS: &str = "assets";
 const SCENES: &str = "scenes";
@@ -111,10 +113,7 @@ impl Recent {
         let rows = (self.entries.iter())
             .map(|entry| json!({"project": entry.project, "scene": entry.scene}));
         fs::create_dir_all(self.file.parent().expect("it is a file in a directory"))?;
-        // In one step, so that a list half written is never read.
-        let new = self.file.with_extension("new");
-        fs::write(&new, Value::from_iter(rows).to_string())?;
-        fs::rename(new, &self.file)
+        files::write_whole(&self.file, &Value::from_iter(rows).to_string())
     }
 }
 

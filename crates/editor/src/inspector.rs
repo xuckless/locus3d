@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::{
     known::label,
-    model::Model,
+    model::{Model, ShowText},
     panel::{BOX, dock_panel, empty, small_field},
     schema::{self, Kind, Limits, Place},
     source,
@@ -789,7 +789,7 @@ impl Inspector {
                     }),
             )
             .on_click(move |_, _, cx| {
-                model.update(cx, |model, cx| model.open_text(&place, cx));
+                model.update(cx, |_, cx| cx.emit(ShowText(place.clone())));
             });
         Some(words.into_any_element())
     }

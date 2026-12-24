@@ -128,7 +128,13 @@ fn a_models_nodes_are_entities_that_keep_only_what_differs() {
         );
     }
 
+    let nosy = json!({"images": [{"uri": "../../private.png"}]});
+    put(dir.path(), "nosy.glb", &glb(self::yard(3.0), nosy));
     let rows = [
+        (
+            json!({"do": "spawn", "components": {"Model": "nosy.glb"}}),
+            "not in the project",
+        ),
         (
             json!({"do": "despawn", "id": lid}),
             "part of assets/yard.glb",

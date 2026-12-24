@@ -20,6 +20,10 @@ Code copied or ported into this repository is listed here with its source, versi
 
 The WIT files in `spikes/scripting/wasvy-probe/guest/wit/deps`, from https://crates.io/crates/wasvy_interface. MIT or Apache-2.0, at your choice.
 
+### Parallax bf147518
+
+`crates/editor/code-editor` from `plugins/code-editor` of https://github.com/xuckless/parallax, which ports GPUI Kit (https://github.com/longbridge/gpui-kit). Apache-2.0. Copyright 2026 Syed Ali (xuckless); copyright 2024 - 2026 Longbridge. The editor only; not in shipped games.
+
 ## In every shipped game: the script hosts
 
 | What | Version | Licence |

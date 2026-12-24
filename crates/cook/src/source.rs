@@ -50,18 +50,29 @@ fn names(json: &Value) -> impl Iterator<Item = (&str, String)> {
         })
 }
 
-/// Where a file's name for another one leads.
-fn from(file: &str, path: &str) -> String {
-    match file.rsplit_once('/') {
-        Some((directory, _)) => format!("{directory}/{path}"),
-        None => path.into(),
+/// Where a file's name for another one leads. Never out of the project: models come from strangers, and what they name is
+/// read, and copied into what is cooked.
+fn from(file: &str, path: &str) -> Result<String, String> {
+    let outside = || format!("it needs {path:?}, which is not in the project");
+    if path.starts_with('/') || path.contains(['\\', ':']) {
+        return Err(outside());
     }
+    let mut parts: Vec<&str> = file.split('/').collect();
+    parts.pop();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop().ok_or_else(outside)?),
+            part => parts.push(part),
+        }
+    }
+    Ok(parts.join("/"))
 }
 
 /// The files that a glTF file, by its path in the project, needs beside it.
 pub fn beside(file: &str, bytes: &[u8]) -> Result<Vec<String>, String> {
     let (json, _) = parts(bytes)?;
-    Ok(names(&json).map(|(_, path)| from(file, &path)).collect())
+    names(&json).map(|(_, path)| from(file, &path)).collect()
 }
 
 impl<'a> Source<'a> {
@@ -70,7 +81,7 @@ impl<'a> Source<'a> {
         let (json, blob) = parts(bytes)?;
         let mut beside = BTreeMap::new();
         for (uri, path) in names(&json) {
-            let path = from(file, &path);
+            let path = from(file, &path)?;
             let read = fs::read(project.join(&path)).map_err(|error| format!("{path}: {error}"))?;
             beside.insert(uri.to_owned(), read);
         }

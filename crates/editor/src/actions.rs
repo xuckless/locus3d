@@ -4,6 +4,8 @@
 use locus_protocol::{Command, Mode, Tool};
 use parallax::{gpui::Action, prelude::*};
 
+use parallax_code_editor::editor_view::{Redo, ShowCompletions};
+
 use crate::known::Known;
 
 /// The one GPUI action: which row to run.
@@ -17,6 +19,7 @@ pub enum Act {
     Open,
     Save,
     SaveAs,
+    External,
     OpenProject,
     CloseProject,
     Quit,
@@ -69,7 +72,7 @@ pub struct Row {
 }
 
 /// Keys follow Godot where it has one.
-pub const ACTIONS: [Row; 23] = [
+pub const ACTIONS: [Row; 24] = [
     row(
         Act::New,
         "New Scene",
@@ -90,7 +93,8 @@ pub const ACTIONS: [Row; 23] = [
     ),
     row(
         Act::Save,
-        "Save",
+        // Of a text while that has the keyboard (text.rs).
+        "Save Scene",
         "save",
         Menu::File,
         true,
@@ -99,12 +103,21 @@ pub const ACTIONS: [Row; 23] = [
     ),
     row(
         Act::SaveAs,
-        "Save As…",
+        "Save Scene As…",
         "save-all",
         Menu::File,
         false,
         Some("ctrl-shift-s"),
         Run::Editor(has_engine),
+    ),
+    row(
+        Act::External,
+        "Open in External Editor",
+        "external-link",
+        Menu::File,
+        true,
+        None,
+        Run::Editor(|_| true),
     ),
     row(
         Act::OpenProject,
@@ -368,15 +381,29 @@ pub fn steers_game(key: &str) -> bool {
     (ACTIONS.iter()).any(|row| row.menu == Menu::Game && row.key == Some(key))
 }
 
-/// Binds the table's keys. A plain key types while a text field has the focus.
+/// Whether a key means the same while the person writes a text. Plain letters type, and the edits are the text's own.
+fn holds_in_text(row: &Row) -> bool {
+    row.menu != Menu::Edit && row.key.is_some_and(|key| key.len() > 1)
+}
+
+/// Binds the table's keys. "Input" is what the code editor calls itself.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys(ACTIONS.iter().filter_map(|row| {
-        Some(KeyBinding::new(
-            row.key?,
-            Do(row.act),
-            Some("Editor && !TextField"),
-        ))
+        let place = match holds_in_text(row) {
+            true => "Editor && !TextField",
+            false => "Editor && !TextField && !Input",
+        };
+        Some(KeyBinding::new(row.key?, Do(row.act), Some(place)))
     }));
+    // Of the code editor's own actions, those it leaves without a key here.
+    cx.bind_keys([
+        KeyBinding::new(
+            "ctrl-space",
+            ShowCompletions,
+            Some("Input && mode == editor"),
+        ),
+        KeyBinding::new("ctrl-shift-z", Redo, Some("Input")),
+    ]);
 }
 
 #[cfg(test)]
@@ -406,6 +433,24 @@ mod tests {
         }
         // The last variant: with no act twice, every one has its row.
         assert_eq!(ACTIONS.len(), Act::Controls as usize + 1);
+    }
+
+    #[test]
+    fn keys_of_the_scene_are_not_heard_in_a_text() {
+        let heard = |act: Act| holds_in_text(act.row());
+        for act in [Act::Save, Act::Play, Act::Stop, Act::Palette, Act::Quit] {
+            assert!(heard(act), "{act:?}");
+        }
+        for act in [
+            Act::Undo,
+            Act::Redo,
+            Act::Delete,
+            Act::Duplicate,
+            Act::Move,
+            Act::Focus,
+        ] {
+            assert!(!heard(act), "{act:?}");
+        }
     }
 
     #[test]

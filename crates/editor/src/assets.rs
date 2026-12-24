@@ -14,16 +14,16 @@ use parallax::{
     icons::icon,
     prelude::*,
     widgets::{
-        ContextMenu, ControlSize, MenuItem, ScrollView,
+        ContextMenu, ControlSize, MenuItem, ScrollView, SearchBar, SearchBarPart,
         actions::Cancel,
-        text_field::{TextField, TextFieldEvent, TextFieldPart},
+        text_field::{TextField, TextFieldEvent},
     },
 };
 
 use crate::{
     actions::{Act, Do},
     files::{self, File, Kind, Listing},
-    model::{Model, Refused},
+    model::{Model, Refused, ShowText},
     panel::{BOX, carried, dock_panel, empty, small_field},
     project,
     source::Spot,
@@ -34,6 +34,8 @@ const LOOK: Duration = Duration::from_secs(1);
 /// The most pixels a thumbnail has on a side, for screens of twice the density.
 const THUMBNAIL: u32 = 112;
 const TILE: Pixels = px(92.);
+/// The row of a file's menu that only texts have.
+const EXTERNAL: &str = "Open in External Editor";
 
 /// A file on its way into the scene, and what the pointer carries.
 #[derive(Clone)]
@@ -55,6 +57,14 @@ impl Render for Asset {
 pub struct OpenScene(pub PathBuf);
 
 impl EventEmitter<OpenScene> for Assets {}
+
+/// A file or folder has another name now. Both from the project's directory.
+pub struct Renamed {
+    pub from: PathBuf,
+    pub to: PathBuf,
+}
+
+impl EventEmitter<Renamed> for Assets {}
 
 struct Renaming {
     path: PathBuf,
@@ -87,9 +97,6 @@ impl Assets {
             TextField::new("search-assets", cx)
                 .label("Search files")
                 .placeholder("Search")
-                .part(TextFieldPart::Field, |style| {
-                    style.h(BOX).min_h(BOX).px_1p5().py_0()
-                })
         });
         cx.subscribe(&search, |assets, _, event, cx| {
             if matches!(event, TextFieldEvent::Change) {
@@ -205,12 +212,8 @@ impl Assets {
             Kind::Folder => self.enter(file.path.clone(), window, cx),
             Kind::Scene => cx.emit(OpenScene(path)),
             Kind::Script | Kind::Text => {
-                let place = Spot {
-                    file: file.path.clone(),
-                    ..Spot::default()
-                };
-                self.model
-                    .update(cx, |model, cx| model.open_text(&place, cx));
+                let place = Spot::of_file(&file.path);
+                self.model.update(cx, |_, cx| cx.emit(ShowText(place)));
             }
             _ => cx.open_with_system(&path),
         }
@@ -238,8 +241,16 @@ impl Assets {
                 && assets.renaming.take().is_some()
             {
                 let name = field.read(cx).text().trim().to_string();
-                if let Err(error) = files::rename(&from, &name) {
-                    assets.refuse(error, cx);
+                match files::rename(&from, &name) {
+                    Ok(to) => {
+                        let project = &assets.model.read(cx).project;
+                        let within =
+                            |path: &Path| path.strip_prefix(project).map(Path::to_path_buf);
+                        if let (Ok(from), Ok(to)) = (within(&from), within(&to)) {
+                            cx.emit(Renamed { from, to });
+                        }
+                    }
+                    Err(error) => assets.refuse(error, cx),
                 }
                 assets.look(cx);
             }
@@ -308,9 +319,13 @@ impl Assets {
 
     fn menu(&self, file: &File, cx: &mut Context<Self>) -> Vec<MenuItem> {
         type Does = fn(&mut Assets, &File, &mut Window, &mut Context<Assets>);
-        let rows: [(&str, &str, Does); 5] = [
-            ("Open", "external-link", |assets, file, window, cx| {
+        let rows: [(&str, &str, Does); 6] = [
+            ("Open", "file-input", |assets, file, window, cx| {
                 assets.open(file, window, cx);
+            }),
+            (EXTERNAL, "external-link", |assets, file, _, cx| {
+                let place = Spot::of_file(&file.path);
+                (assets.model).update(cx, |model, cx| model.open_external(&place, cx));
             }),
             ("Rename", "pencil", |assets, file, window, cx| {
                 assets.rename(file.path.clone(), window, cx);
@@ -329,15 +344,18 @@ impl Assets {
                 assets.throw_away(&file.path, cx);
             }),
         ];
-        rows.map(|(title, image, does)| {
-            let (assets, file) = (cx.entity(), file.clone());
-            MenuItem::new(title)
-                .leading(move |_, _| icon(image).size(px(14.)))
-                .on_select(move |window, cx| {
-                    assets.update(cx, |assets, cx| does(assets, &file, window, cx));
-                })
-        })
-        .into()
+        let is_text = matches!(file.kind, Kind::Script | Kind::Text);
+        (rows.into_iter())
+            .filter(|(title, ..)| is_text || *title != EXTERNAL)
+            .map(|(title, image, does)| {
+                let (assets, file) = (cx.entity(), file.clone());
+                MenuItem::new(title)
+                    .leading(move |_, _| icon(image).size(px(14.)))
+                    .on_select(move |window, cx| {
+                        assets.update(cx, |assets, cx| does(assets, &file, window, cx));
+                    })
+            })
+            .collect()
     }
 
     fn tile(&self, file: &File, cx: &mut Context<Self>) -> AnyElement {
@@ -518,7 +536,16 @@ impl Render for Assets {
                     .size(ControlSize::Small)
                     .on_click(cx.listener(|assets, _, window, cx| assets.new_folder(window, cx))),
             )
-            .child(div().w(px(200.)).child(self.search.clone()));
+            .child(
+                // As high as the buttons beside it, not as a page's.
+                SearchBar::new("search", &self.search)
+                    .w(px(200.))
+                    .min_h(BOX)
+                    .px_2()
+                    .gap_1()
+                    .part(SearchBarPart::Leading, |style| style.size(px(14.)))
+                    .part(SearchBarPart::Input, |style| style.h(BOX).py_0()),
+            );
         let nothing = match words.trim().is_empty() {
             true => "This folder is empty",
             false => "No file here has that in its name",

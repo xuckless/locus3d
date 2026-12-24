@@ -11,6 +11,8 @@ use parallax::{
     prelude::*,
     widgets::{
         ControlSize, ScrollView,
+        list::{List, ListPart, ListRow, ListSection, Separators},
+        segmented::{SegmentItem, SegmentedControl},
         text_field::{TextField, TextFieldEvent},
     },
 };
@@ -106,51 +108,31 @@ impl Start {
         .detach();
     }
 
-    fn row(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let colors = cx.theme().colors;
+    fn row(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> ListRow {
         let (open, forgotten) = (entry.project.clone(), entry.project.clone());
-        div()
-            .id(("project", index))
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_3()
-            .py_2()
-            .rounded(px(8.))
-            .hover(|style| style.bg(colors.accent.opacity(0.6)))
+        let forget = Button::new(("forget", index))
+            .icon(icon("x").size(px(14.)))
+            .accessibility_label("Take off this list")
+            .variant(ButtonVariant::Ghost)
+            .size(ControlSize::Small)
+            .on_click(cx.listener(move |start, _, window, cx| {
+                cx.stop_propagation();
+                let forget = |shell: &mut Shell, cx: &mut Context<Shell>| {
+                    cx.notify();
+                    shell.recent.forget(&forgotten)
+                };
+                if let Err(error) = start.shell.update(cx, forget) {
+                    warn(&format!("The list was not saved: {error}"), window, cx);
+                }
+            }));
+        ListRow::new(("project", index))
+            .leading(icon("folder").size(px(18.)))
+            .title(project::name(&entry.project))
+            .subtitle(entry.project.display().to_string())
+            .part(ListPart::Subtitle, |style| style.truncate())
+            .trailing(forget)
             // It may be on a disk that is not there now.
-            .when(!entry.project.is_dir(), |this| this.opacity(0.45))
-            .child(icon("folder").size(px(18.)).color(colors.muted_foreground))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().child(project::name(&entry.project)))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(colors.muted_foreground)
-                            .child(entry.project.display().to_string()),
-                    ),
-            )
-            .child(
-                Button::new(("forget", index))
-                    .icon(icon("x").size(px(14.)))
-                    .accessibility_label("Take off this list")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ControlSize::Small)
-                    .on_click(cx.listener(move |start, _, window, cx| {
-                        cx.stop_propagation();
-                        let forget = |shell: &mut Shell, cx: &mut Context<Shell>| {
-                            cx.notify();
-                            shell.recent.forget(&forgotten)
-                        };
-                        if let Err(error) = start.shell.update(cx, forget) {
-                            warn(&format!("The list was not saved: {error}"), window, cx);
-                        }
-                    })),
-            )
+            .when(!entry.project.is_dir(), |row| row.opacity(0.45))
             .on_click(cx.listener(move |start, _, window, cx| {
                 start.start(open.clone(), window, cx);
             }))
@@ -186,25 +168,29 @@ impl Render for Start {
                 false => ScrollView::new("projects")
                     .flex_1()
                     .min_h_0()
-                    .child(div().flex().flex_col().gap_1().children(rows))
+                    .child(
+                        List::new("projects-list")
+                            .accessibility_label("Recent projects")
+                            .separators(Separators::None)
+                            .section(ListSection::new("recent").rows(rows)),
+                    )
                     .into_any_element(),
             });
         let place = match self.wanted(cx) {
             Some(project) => project.display().to_string(),
             None => self.within.display().to_string(),
         };
-        let languages = LANGUAGES.iter().enumerate().map(|(index, (name, _))| {
-            Button::new(*name)
-                .label(*name)
-                .variant(ButtonVariant::Ghost)
-                .size(ControlSize::Small)
-                .toggled(index == self.language)
-                .on_click(cx.listener(move |start, _, _, cx| {
+        let start = cx.entity();
+        let languages = SegmentedControl::new("language")
+            .accessibility_label("Language of the first script")
+            .segments(LANGUAGES.map(|(name, _)| SegmentItem::new(name)))
+            .selected(self.language)
+            .on_change(move |index, _, cx| {
+                start.update(cx, |start, cx| {
                     start.language = index;
                     cx.notify();
-                }))
-        });
-        let languages: Vec<_> = languages.collect();
+                });
+            });
         let new = div()
             .w(px(320.))
             .flex_none()
@@ -213,7 +199,7 @@ impl Render for Start {
             .gap_2()
             .child(head("New project"))
             .child(self.name.clone())
-            .child(div().flex().gap_1().children(languages))
+            .child(languages)
             .child(
                 div()
                     .flex()

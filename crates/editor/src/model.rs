@@ -105,6 +105,11 @@ impl From<CommandError> for Refused {
 
 impl EventEmitter<Refused> for Model {}
 
+/// A panel names a place in a text that the person wants to see. The editor has the texts.
+pub struct ShowText(pub Spot);
+
+impl EventEmitter<ShowText> for Model {}
+
 impl Model {
     pub fn new(
         binary: PathBuf,
@@ -401,7 +406,7 @@ impl Model {
     }
 
     /// Shows a text of the project in the person's own editor.
-    pub fn open_text(&self, place: &Spot, cx: &mut Context<Self>) {
+    pub fn open_external(&self, place: &Spot, cx: &mut Context<Self>) {
         if let Err(error) = source::open(&self.project, place) {
             cx.emit(Refused::Because(format!("No editor opened: {error}")));
         }
@@ -438,7 +443,7 @@ impl Model {
             Err(ClientError::Gone | ClientError::Slow(_)) => None,
             Err(ClientError::Refused(error)) => {
                 let tell = |model: &mut Self, cx: &mut Context<Self>| {
-                    cx.emit(error.into());
+                    cx.emit(Refused::from(error));
                     // The panels may already show what was asked for.
                     model.read(cx);
                 };
@@ -522,7 +527,7 @@ impl Model {
                 if let Some(Err(ClientError::Refused(error))) = answer {
                     if model.complained != gesture {
                         model.complained = gesture;
-                        cx.emit(error.into());
+                        cx.emit(Refused::from(error));
                     }
                     // The panels already show what was asked for.
                     model.read(cx);

@@ -135,6 +135,21 @@ impl Listing {
     }
 }
 
+/// Writes a file in one step: beside it first, so that nobody reads half of one, and a crash or a full disk leaves the old
+/// one whole.
+pub fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+    // Through a link, or the link itself would become the file.
+    let path = &fs::canonicalize(path).unwrap_or(path.into());
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    // Hidden, so the asset browser does not show it.
+    let beside = path.with_file_name(format!(".{name}.new"));
+    fs::write(&beside, text)?;
+    if let Ok(old) = fs::metadata(path) {
+        fs::set_permissions(&beside, old.permissions())?;
+    }
+    fs::rename(beside, path)
+}
+
 /// Gives a file or folder another name in its folder. Nothing is written over.
 pub fn rename(from: &Path, name: &str) -> io::Result<PathBuf> {
     let to = from.with_file_name(plain(name)?);
@@ -195,6 +210,32 @@ mod tests {
         }
         assert_eq!(Kind::of(Path::new("TREE.GLB")), Kind::Model);
         assert_eq!(Kind::of(Path::new("LICENSE")), Kind::Other);
+    }
+
+    #[test]
+    fn a_written_file_stays_the_file_it_was() {
+        let at = tempfile::tempdir().unwrap();
+        let (path, link) = (at.path().join("a.sh"), at.path().join("link"));
+        write_whole(&path, "old").unwrap();
+        let mut rights = fs::metadata(&path).unwrap().permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            rights.set_mode(0o750);
+            symlink(&path, &link).unwrap();
+        }
+        #[cfg(not(unix))]
+        fs::hard_link(&path, &link).unwrap();
+        fs::set_permissions(&path, rights).unwrap();
+        let rights = fs::metadata(&path).unwrap().permissions();
+        write_whole(&link, "new").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(fs::metadata(&path).unwrap().permissions(), rights);
+        assert_eq!(
+            fs::read_dir(at.path()).unwrap().count(),
+            2,
+            "nothing is left"
+        );
     }
 
     #[test]

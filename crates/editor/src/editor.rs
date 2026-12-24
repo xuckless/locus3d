@@ -14,22 +14,40 @@ use parallax::{
     },
 };
 use parallax_command_palette::{Command as Palette, CommandItem, CommandState};
-use parallax_dock_panels::{DockArea, DockLayout, DockPlacement, DockSkin, Panel, panel_handle};
+use parallax_dock_panels::{
+    DockArea, DockLayout, DockPlacement, DockSkin, InsertTarget, Panel, PanelId, PanelStyle,
+    panel_handle,
+};
+use parallax_kit_base::Placement;
 
 use crate::{
     actions::{ACTIONS, Act, Do, MENUS, Row, Run},
-    assets::{Assets, OpenScene},
+    assets::{Assets, OpenScene, Renamed},
     console::Console,
     inspector::Inspector,
     known::Known,
-    model::{Model, Refused},
+    model::{Model, Refused, ShowText},
     project,
     scene::ScenePanel,
     shell::{Desk, Opening, Shell},
+    source::Spot,
+    text::{Text, TextEvent},
     viewport::{self, Viewport},
 };
 
 const SCENE_FILE: &str = "bsn";
+/// For the texts, the first that is installed: what the desktops bring along. Parallax's code editor takes the first of the
+/// theme's, installed or not (PARALLAX.md).
+const MONO: &[&str] = &[
+    "JetBrains Mono",
+    "Adwaita Mono",
+    "Noto Sans Mono",
+    "DejaVu Sans Mono",
+    "Ubuntu Mono",
+    "Liberation Mono",
+    "Consolas",
+    "Menlo",
+];
 
 /// What was asked for that would lose unsaved changes.
 #[derive(Clone, Debug)]
@@ -40,6 +58,8 @@ pub enum After {
     OpenScene(PathBuf),
     OpenProject(PathBuf),
     CloseProject,
+    /// The tab of a text.
+    CloseText(Entity<Text>),
     Quit,
 }
 
@@ -49,6 +69,8 @@ pub struct Editor {
     docks: Entity<DockArea>,
     scene: Entity<ScenePanel>,
     viewport: Entity<Viewport>,
+    /// The open texts, the last used one at the end.
+    texts: Vec<Entity<Text>>,
     palette: Entity<CommandState>,
     /// Where the actions are heard. Panels' menus and buttons send them here.
     home: FocusHandle,
@@ -63,6 +85,11 @@ pub fn open(shell: Entity<Shell>, opening: Opening, cx: &mut App) {
     let mut theme = Theme::neutral(Appearance::Dark, &behaviour);
     // An editor is dense, and worked with a mouse.
     theme.size.min_touch_target = px(24.);
+    let installed = cx.text_system().all_font_names();
+    let is_there = |family: &&str| installed.iter().any(|name| name == family);
+    if let Some(first) = MONO.iter().position(is_there) {
+        theme.text.mono_families = &MONO[first..];
+    }
     theme.set(cx);
     let options = WindowChrome::Client.options(WindowOptions {
         app_id: Some("locus3d".into()),
@@ -134,6 +161,10 @@ impl Editor {
             },
         )
         .detach();
+        cx.subscribe_in(&model, window, |editor, _, ShowText(place), window, cx| {
+            editor.show_text(place, window, cx);
+        })
+        .detach();
         let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let quit = |editor: &mut Self, cx: &mut Context<Self>| {
@@ -150,6 +181,12 @@ impl Editor {
             editor.open_file(path, window, cx);
         })
         .detach();
+        cx.subscribe(&assets, |editor, _, Renamed { from, to }, cx| {
+            for text in &editor.texts {
+                text.update(cx, |text, cx| text.renamed(from, to, cx));
+            }
+        })
+        .detach();
         cx.subscribe_in(&scene, window, |editor, _, OpenScene(path), window, cx| {
             editor.open_file(path, window, cx);
         })
@@ -157,7 +194,10 @@ impl Editor {
         fn tabs<P: Panel>(panel: Entity<P>, cx: &mut App) -> DockLayout {
             DockLayout::tabs().panel_view(panel_handle(panel), cx)
         }
-        let (docks, _) = DockSkin::dock_area("editor", Some(1), window, cx);
+        let (docks, skin) = DockSkin::dock_area("editor", Some(1), window, cx);
+        skin.set_close_button_visible(true, cx);
+        // A single text must have its button too, and what is no tab has none.
+        skin.set_panel_style(PanelStyle::TabBar, cx);
         docks.update(cx, |docks, cx| {
             docks.set_center(tabs(viewport.clone(), cx), window, cx);
             let below = tabs(assets, cx).panel_view(panel_handle(console), cx);
@@ -177,6 +217,7 @@ impl Editor {
             docks,
             scene,
             viewport,
+            texts: Vec::new(),
             palette: cx.new(|cx| CommandState::new(window, cx)),
             home,
         }
@@ -204,7 +245,9 @@ impl Editor {
                 if let Some(command) = command(known) {
                     self.model.update(cx, |model, cx| model.tell(command, cx));
                     if act == Act::Play {
-                        // Who starts the game wants to play it.
+                        // Who starts the game wants to play it. A text may be in front of the view.
+                        let view = PanelId::from(self.viewport.entity_id());
+                        (self.docks).update(cx, |docks, cx| docks.select_panel(view, window, cx));
                         self.viewport.focus_handle(cx).focus(window, cx);
                     }
                 }
@@ -231,6 +274,13 @@ impl Editor {
             Act::CloseProject => self.guard(After::CloseProject, window, cx),
             Act::Save => self.save(None, window, cx),
             Act::SaveAs => self.save_as(None, window, cx),
+            Act::External => match self.texts.last() {
+                Some(text) => {
+                    let place = text.read(cx).spot(cx);
+                    (self.model).update(cx, |model, cx| model.open_external(&place, cx));
+                }
+                None => warn("Open a script or another text first.", window, cx),
+            },
             Act::Duplicate => self.model.update(cx, |model, cx| model.duplicate(cx)),
             Act::Rename => self.scene.update(cx, |scene, cx| scene.rename(window, cx)),
             Act::Palette => self.find_action(window, cx),
@@ -253,12 +303,111 @@ impl Editor {
         }
     }
 
+    /// Shows a text in its tab, at a place.
+    fn show_text(&mut self, place: &Spot, window: &mut Window, cx: &mut Context<Self>) {
+        let open = |text: &&Entity<Text>| text.read(cx).file == place.file;
+        let text = match self.texts.iter().find(open).cloned() {
+            Some(text) => text,
+            None => match Text::open(self.model.clone(), &place.file, window, cx) {
+                Ok(text) => {
+                    cx.subscribe_in(&text, window, |editor, text, event, window, cx| {
+                        let Some(at) = editor.texts.iter().position(|open| open == text) else {
+                            return;
+                        };
+                        match event {
+                            TextEvent::Used => editor.texts[at..].rotate_left(1),
+                            // Closed already. It comes back until the person has said what to do.
+                            TextEvent::Closed if text.read(cx).unsaved(cx) => {
+                                editor.dock(text, window, cx);
+                                editor.guard(After::CloseText(text.clone()), window, cx);
+                            }
+                            TextEvent::Closed => drop(editor.texts.remove(at)),
+                        }
+                    })
+                    .detach();
+                    text
+                }
+                Err(why) => return warn(&why, window, cx),
+            },
+        };
+        self.dock(&text, window, cx);
+        text.update(cx, |text, cx| text.go(place, window, cx));
+    }
+
+    /// Puts a text's tab in front: where it is, else with the other texts, else beside the view, so that the game is seen
+    /// while its scripts change.
+    fn dock(&mut self, text: &Entity<Text>, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, view) = (
+            PanelId::from(text.entity_id()),
+            PanelId::from(self.viewport.entity_id()),
+        );
+        let others: Vec<_> = (self.texts.iter())
+            .map(|text| PanelId::from(text.entity_id()))
+            .filter(|other| *other != id)
+            .collect();
+        if others.len() == self.texts.len() {
+            self.texts.push(text.clone());
+        }
+        self.docks.update(cx, |docks, cx| {
+            let group = |docks: &DockArea, panel| {
+                [
+                    DockPlacement::Center,
+                    DockPlacement::Left,
+                    DockPlacement::Right,
+                    DockPlacement::Bottom,
+                ]
+                .into_iter()
+                .find_map(|at| docks.layout(at)?.find_panel_node(panel))
+            };
+            if docks.panel(id).is_some() {
+                return docks.select_panel(id, window, cx);
+            }
+            let handle = panel_handle(text.clone());
+            docks.add_panel_view(handle, DockPlacement::Center, None, window, cx);
+            let beside = others.iter().rev().find_map(|other| group(docks, *other));
+            let target = match (beside, group(docks, view)) {
+                (Some(node), _) => InsertTarget::Tabs {
+                    node,
+                    ix: None,
+                    activate: true,
+                },
+                (None, Some(node)) => InsertTarget::Split {
+                    node,
+                    placement: Placement::Right,
+                    size: None,
+                },
+                (None, None) => return,
+            };
+            docks.move_panel(id, target, window, cx);
+        });
+    }
+
+    /// What would be lost: texts, and whether the scene.
+    fn at_stake(&self, after: &After, cx: &App) -> (Vec<Entity<Text>>, bool) {
+        let scene = self.model.read(cx).known.unsaved();
+        let texts = |lost: &[Entity<Text>]| {
+            let unsaved = lost.iter().filter(|text| text.read(cx).unsaved(cx));
+            unsaved.cloned().collect()
+        };
+        match after {
+            After::CloseText(text) => (texts(std::slice::from_ref(text)), false),
+            After::New | After::Open | After::OpenScene(_) => (Vec::new(), scene),
+            After::OpenProject(_) | After::CloseProject | After::Quit => {
+                (texts(&self.texts), scene)
+            }
+        }
+    }
+
     /// Does it at once, or asks first when it would lose changes.
     pub fn guard(&mut self, after: After, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.model.read(cx).known.unsaved() {
+        let (texts, scene) = self.at_stake(&after, cx);
+        let names: Vec<_> = (texts.iter().map(|text| text.read(cx).name()))
+            .chain(scene.then(|| self.file_name(cx)))
+            .collect();
+        if names.is_empty() {
             return self.go_on(after, window, cx);
         }
-        let (editor, name) = (cx.entity(), self.file_name(cx));
+        let (editor, name) = (cx.entity(), names.join(", "));
         let opened = Modals::open(window, cx, move |dialog, _, _| {
             let answer =
                 |id: &'static str,
@@ -295,16 +444,32 @@ impl Editor {
                     "save",
                     "Save",
                     ButtonVariant::Primary,
-                    |editor, after, window, cx| {
-                        editor.save(Some(after), window, cx);
-                    },
+                    Self::save_all,
                 ))
         });
         report(opened);
     }
 
+    /// Saves what is at stake, and goes on if that worked.
+    fn save_all(&mut self, after: After, window: &mut Window, cx: &mut Context<Self>) {
+        let (texts, scene) = self.at_stake(&after, cx);
+        for text in texts {
+            if !text.update(cx, |text, cx| text.save(window, cx)) {
+                return self.dock(&text, window, cx);
+            }
+        }
+        match scene {
+            true => self.save(Some(after), window, cx),
+            false => self.go_on(after, window, cx),
+        }
+    }
+
     fn go_on(&mut self, after: After, window: &mut Window, cx: &mut Context<Self>) {
         match after {
+            After::CloseText(text) => {
+                self.texts.retain(|open| *open != text);
+                (self.docks).update(cx, |docks, cx| docks.remove_panel(text, window, cx));
+            }
             After::New => self
                 .model
                 .update(cx, |model, cx| model.tell(Command::NewScene {}, cx)),
