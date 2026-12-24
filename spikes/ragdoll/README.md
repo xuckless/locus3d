@@ -87,9 +87,26 @@ Recommended: **60 Hz with 12 substeps**, damping ratio 1.
 | 120, 6 | 0.072 / 0.094 | 0.05 m/s | same as 60, 12 |
 | 120, 12 | 0.069 / 0.090 | 0.02 m/s | little gain |
 
-Stability follows the substep length: 720 substeps per second is enough. CPU cost was not measured.
+Stability follows the substep length: 720 substeps per second is enough. 
 
-## Next
+### What the substeps cost
+
+Measured by hand in the engine (December 2026, i7-14700F, headless, optimised dev build): milliseconds a tick, of the 16.7 that there are, for the whole engine with 40 boxes kept awake and ragdolls of 14 bodies, all awake.
+
+| Ragdolls | Following, 6 substeps | 12 | Falling, 6 substeps | 12 |
+|---|---|---|---|---|
+| 0 | 0.4 | 0.5 | 0.4 | 0.5 |
+| 1 | 0.5 | 0.7 | 0.6 | 0.7 |
+| 5 | 0.8 | 1.0 | 1.0 | 1.3 |
+| 20 | 1.5 | 2.2 | 2.1 | 3.1 |
+
+The engine runs 12 only while a ragdoll is awake, and else Avian's 6. One that is animated or lies still costs neither.
+
+## In the engine
+
+`crates/engine/src/ragdoll.rs` is what became of this. Its muscles, and the ends of its joints, are its own and work on speeds in every substep; Avian's joints only hold the bones together, without limits. So the two faults above need no patch of Avian. A joint goes at most 13 degrees past its end, for a moment, under the weight of the whole body. Hands have no body of their own: no joint held them under that weight.
+
+## Next, as it was after the spike
 
 - Patch Avian's spherical limits (swing from the twist axis, true swing-twist angle).
 - For lying or get-up poses, use a target that fits the floor, or blend the drive down on contact.
