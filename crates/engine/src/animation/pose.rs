@@ -61,7 +61,7 @@ pub fn show(
     Ok(())
 }
 
-fn put_on(world: &mut World) {
+pub fn put_on(world: &mut World) {
     let editing = world.resource::<Game>().mode() == Mode::Edit;
     let shown = world.resource_mut::<Posed>().shown.take();
     let Some(shown) = shown.filter(|_| editing) else {

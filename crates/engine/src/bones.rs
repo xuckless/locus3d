@@ -9,7 +9,7 @@
 //!   script's `place`, `get` and `readTransforms`; a camera that follows or frames it, a walker that goes to it; the forms
 //!   of a ragdoll, and what it is hit on;
 //! - have it made an entity for the rest of the game (`hold`, `hold_tree`, `wake`): every edit of it, below it, or of what it
-//!   hangs on; what a script writes; choosing it, and with it the editor's view of bones; feet, chains that jiggle, the
+//!   hangs on; what a script or a timeline writes; choosing it, and with it the editor's view of bones; feet, chains that jiggle, the
 //!   pieces of a ragdoll; a sound that it makes;
 //! - never meet one, as what they look for makes it more than a name and a place: rays, physics and senses; sounds,
 //!   effects, scripts and signals on a bone; all that hangs on it;

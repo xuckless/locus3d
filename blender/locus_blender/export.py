@@ -9,12 +9,15 @@ import re
 import struct
 import sys
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+import bmesh
 import bpy
 
 import numpy as np
+from mathutils.kdtree import KDTree
 
 from . import project as projects
 from . import schema, skeleton
@@ -41,6 +44,8 @@ OPTIONS = {
     "export_extras": True,
     # Attributes whose names begin with "_", such as `MASK`.
     "export_attributes": True,
+    # Hair goes out as lines. `drop_loose` takes away what else would.
+    "use_mesh_edges": True,
     # Every action by its name, also those not in use now.
     "export_animation_mode": "ACTIONS",
     # Each from its own first frame, or a loop would begin with a pause.
@@ -163,11 +168,17 @@ def prepare(file):
                 yield f"the image {image.filepath or image.name} is missing"
     yield from leave_out(file)
     for owner in objects_of(file):
+        if owner.type == "CURVES" and not grow(owner):
+            yield f"{owner.name}: left out, as it has no strands"
+    for owner in objects_of(file):
         if owner.type == "MESH":
             pin_cloth(owner)
         if owner.type == "MESH" and any(modifier.type != "ARMATURE" for modifier in owner.modifiers):
             if not apply_modifiers(owner):
                 yield f"{owner.name}: its modifiers are left out, as its shape keys come out of them with different vertices"
+    for owner in objects_of(file):
+        if owner.type == "MESH" and owner.data.polygons:
+            drop_loose(owner.data)
     # After the modifiers, which make the shape keys anew.
     place_actions(file)
     for rig in [owner for owner in objects_of(file) if owner.type == "ARMATURE"]:
@@ -294,6 +305,100 @@ def has(owner, path):
         return False
 
 
+def grow(owner):
+    """Puts a mesh of lines in the place of a Hair Curves object: every strand as its modifiers leave it, moved by the bones
+    that move its surface where it grows. Gives whether there are any."""
+    with resting():
+        made = owner.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        places = np.empty(len(made.points) * 3, dtype=np.float32)
+        made.points.foreach_get("position", places)
+        strands = [range(curve.first_point_index, curve.first_point_index + curve.points_length) for curve in made.curves]
+        thick = [made.points[strand[0]].radius * 2 for strand in strands if len(strand) > 1]
+    name, surface = owner.name, owner.data.surface
+    if not thick:
+        bpy.data.objects.remove(owner)
+        return False
+    owner.name = "Old"
+    mesh = bpy.data.meshes.new(name)
+    sides = [(a, a + 1) for strand in strands for a in strand[:-1]]
+    # Without attributes: Blender's exporter mixes up those of lines. The first point of each is the root.
+    mesh.from_pydata(places.reshape(-1, 3), sides, [])
+    if owner.data.materials and owner.data.materials[0]:
+        mesh.materials.append(plain(owner.data.materials[0]))
+    new = bpy.data.objects.new(name, mesh)
+    for collection in owner.users_collection:
+        collection.objects.link(new)
+    width = {"width": round(float(np.median(thick)), 6)} if np.median(thick) > 0 else {}
+    new[COMPONENTS] = json.dumps({"Hair": width} | read_components(owner))
+    place = owner.matrix_world.copy()
+    new.parent, new.parent_type, new.parent_bone = owner.parent, owner.parent_type, owner.parent_bone
+    skins = [modifier for modifier in surface.modifiers if modifier.type == "ARMATURE"] if surface else []
+    if skins:
+        new.parent, new.parent_type = skins[0].object, "OBJECT"
+        new.modifiers.new("Armature", "ARMATURE").object = skins[0].object
+        follow(new, place, strands, surface)
+    elif surface:
+        new.parent, new.parent_type = surface, "OBJECT"
+    new.matrix_world = place
+    bpy.data.objects.remove(owner)
+    return True
+
+
+def follow(owner, place, strands, surface):
+    """Gives each strand the weights of the vertex of the surface that its root is nearest to."""
+    vertices = surface.data.vertices
+    tree = KDTree(len(vertices))
+    for vertex in vertices:
+        tree.insert(vertex.co, vertex.index)
+    tree.balance()
+    groups = [owner.vertex_groups.new(name=group.name) for group in surface.vertex_groups]
+    way = surface.matrix_world.inverted() @ place
+    for strand in strands:
+        if len(strand):
+            _, near, _ = tree.find(way @ owner.data.vertices[strand[0]].co)
+            for of in vertices[near].groups:
+                groups[of.group].add(list(strand), of.weight, "REPLACE")
+
+
+def plain(material):
+    """A material of the colour alone, as strands have no place for a picture."""
+    made = bpy.data.materials.new(material.name)
+    made.use_nodes = True
+    colour, rough = material.diffuse_color, 0.5
+    for node in material.node_tree.nodes if material.node_tree else ():
+        by_colour = node.type != "BSDF_HAIR_PRINCIPLED" or node.parametrization == "COLOR"
+        given = node.inputs.get("Base Color") or node.inputs.get("Color")
+        if node.type.startswith("BSDF") and by_colour and given and not given.is_linked:
+            colour = given.default_value
+    shader = made.node_tree.nodes["Principled BSDF"]
+    shader.inputs["Base Color"].default_value, shader.inputs["Roughness"].default_value = colour, rough
+    return made
+
+
+def drop_loose(mesh):
+    """Takes away the edges that are in no face, which helped only to build it."""
+    if not any(edge.is_loose for edge in mesh.edges):
+        return
+    whole = bmesh.new()
+    whole.from_mesh(mesh)
+    bmesh.ops.delete(whole, geom=[edge for edge in whole.edges if edge.is_wire], context="EDGES")
+    whole.to_mesh(mesh)
+    whole.free()
+
+
+@contextmanager
+def resting():
+    """All rigs as they rest."""
+    rigs = {rig: rig.data.pose_position for rig in bpy.data.objects if rig.type == "ARMATURE" and not rig.data.library}
+    for rig in rigs:
+        rig.data.pose_position = "REST"
+    try:
+        yield
+    finally:
+        for rig, position in rigs.items():
+            rig.data.pose_position = position
+
+
 def reveal(layer, collection):
     """Takes a collection, and those it is in, back into the view layer: collections kept as assets are often left out."""
     if layer.collection == collection or collection in layer.collection.children_recursive:
@@ -307,35 +412,31 @@ def apply_modifiers(owner):
     could: a modifier may give each shape other vertices."""
     skins = [modifier for modifier in owner.modifiers if modifier.type == "ARMATURE"]
     shown = [modifier.show_viewport for modifier in skins]
-    # A lattice or a hook goes along with the pose, and the skin is to be as it rests.
-    rigs = {rig: rig.data.pose_position for rig in bpy.data.objects if rig.type == "ARMATURE" and not rig.data.library}
     for modifier in skins:
         modifier.show_viewport = False
-    for rig in rigs:
-        rig.data.pose_position = "REST"
     old, name, keys = owner.data, owner.data.name, owner.data.shape_keys
     forms, mesh = [], None
     owner.show_only_shape_key = bool(keys)
-    for index, key in enumerate(keys.key_blocks if keys else [None]):
-        if key:
-            owner.active_shape_key_index = index
-            muted, key.mute = key.mute, False
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        made = bpy.data.meshes.new_from_object(
-            owner.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph
-        )
-        if key:
-            key.mute = muted
-            places = np.empty(len(made.vertices) * 3, dtype=np.float32)
-            made.vertices.foreach_get("co", places)
-            forms.append(places)
-        if mesh is None:
-            mesh = made
-        else:
-            bpy.data.meshes.remove(made)
+    # A lattice or a hook goes along with the pose, and the skin is to be as it rests.
+    with resting():
+        for index, key in enumerate(keys.key_blocks if keys else [None]):
+            if key:
+                owner.active_shape_key_index = index
+                muted, key.mute = key.mute, False
+            depsgraph = bpy.context.evaluated_depsgraph_get()
+            made = bpy.data.meshes.new_from_object(
+                owner.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph
+            )
+            if key:
+                key.mute = muted
+                places = np.empty(len(made.vertices) * 3, dtype=np.float32)
+                made.vertices.foreach_get("co", places)
+                forms.append(places)
+            if mesh is None:
+                mesh = made
+            else:
+                bpy.data.meshes.remove(made)
     owner.show_only_shape_key = False
-    for rig, position in rigs.items():
-        rig.data.pose_position = position
     for modifier, show in zip(skins, shown):
         modifier.show_viewport = show
     if len({len(places) for places in forms}) > 1:

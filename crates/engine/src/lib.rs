@@ -58,6 +58,7 @@ mod solids;
 pub mod sound;
 mod strike;
 pub mod terrain;
+pub mod timeline;
 mod touch;
 pub mod trust;
 #[cfg(any(test, target_os = "android"))]
@@ -88,6 +89,7 @@ use behaviour::{Behaviour, Thoughts};
 use cells::{Cell, Cells};
 use character::{Character, Stance, Steer};
 use cloth::Cloth;
+use cloth::hair::Hair;
 use effect::Effect;
 use environment::Environment;
 use execute::Inbox;
@@ -112,6 +114,7 @@ use signal::Connections;
 use sound::Sound;
 use terrain::Terrain;
 use terrain::scatter::{self, Scatter};
+use timeline::{Passed, Timeline};
 
 /// Simulation ticks per second; rendering runs at its own rate.
 pub const TICK_HZ: f64 = 60.0;
@@ -196,7 +199,8 @@ impl Plugin for EnginePlugin {
         }
         #[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
         let plugins = {
-            app.insert_resource(upscale::project());
+            let setup = upscale::Setup::read(&project);
+            app.insert_resource(setup.id()).insert_resource(setup);
             match self.screen {
                 // It looks for the renderer, which is not there.
                 Screen::NoGpu => plugins.disable::<bevy::anti_alias::AntiAliasPlugin>(),
@@ -242,7 +246,7 @@ impl Plugin for EnginePlugin {
                 character::plugin,
                 (
                     cameras::plugin,
-                    shots::plugin,
+                    (shots::plugin, timeline::plugin),
                     environment::plugin,
                     upscale::UpscalePlugin,
                     terrain::plugin,
@@ -308,6 +312,7 @@ impl Plugin for EnginePlugin {
             .author::<Footing>()
             .author_checked::<Jiggle>(jiggle::check_jiggle)
             .author_checked::<Cloth>(cloth::check_cloth)
+            .author_checked::<Hair>(cloth::hair::check_hair)
             .author_checked::<Ragdoll>(ragdoll::check_ragdoll)
             .author_checked::<Character>(character::check_character)
             .author::<Steer>()
@@ -328,6 +333,8 @@ impl Plugin for EnginePlugin {
             .author::<Socket>()
             .author_checked::<Shots>(shots::check_shots)
             .author::<Showing>()
+            .author_checked::<Timeline>(timeline::check_timeline)
+            .author::<Passed>()
             .author_checked::<Panel>(interface::check_panel)
             .author_checked::<Label>(interface::check_label)
             .author_checked::<Bar>(interface::check_bar)

@@ -6,6 +6,7 @@
 //! fetched. Unreal's World Partition is the model.
 
 pub mod far;
+mod picture;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
@@ -147,6 +148,7 @@ enum Wait {
 
 pub fn plugin(app: &mut App) {
     far::plugin(app);
+    picture::plugin(app);
     app.init_resource::<Streamed>().add_systems(
         PreUpdate,
         (|world: &mut World| {

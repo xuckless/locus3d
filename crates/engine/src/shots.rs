@@ -1,7 +1,8 @@
 //! Placing cameras and cutting between them: looking through one in the editor's view, putting one where it has somebody in
-//! its picture, and a list of shots that a game shows one after the other.
+//! its picture, and a list of shots that a game shows one after the other, by cuts and glides.
 
 use bevy::prelude::*;
+use bevy_transform_interpolation::prelude::{RotationInterpolation, TranslationInterpolation};
 use locus_protocol::{CommandError, Framed, Id, Mode, Shot, Through};
 use serde_json::json;
 
@@ -13,9 +14,9 @@ use crate::look;
 use crate::mode::Game;
 use crate::origin::Origin;
 use crate::shape::Lens;
-use crate::{Screen, TICK_HZ, signal};
+use crate::{Screen, TICK_HZ, follow, signal, timeline};
 
-/// Shows the game through one camera after the other, each for a time, as a film is cut. It emits "cut" with the number of
+/// Shows the game through one camera after the other, each for a time, as a film is cut, or gliding from one to the next. It emits "cut" with the number of
 /// the shot that begins, from 0, and "ended" after the last one, unless it is looped. Then the game is seen as without it.
 #[derive(Component, Reflect, Clone, Debug, Default)]
 #[reflect(Component, Default)]
@@ -34,6 +35,8 @@ pub struct ShotOf {
     /// The id of an entity with a Camera3d.
     pub camera: u64,
     pub seconds: f32,
+    /// For how many of them the view comes over from the camera before it. 0 cuts.
+    pub glide: f32,
 }
 
 impl Default for ShotOf {
@@ -41,6 +44,7 @@ impl Default for ShotOf {
         Self {
             camera: 0,
             seconds: 3.0,
+            glide: 0.0,
         }
     }
 }
@@ -53,15 +57,25 @@ pub struct Showing {
     pub shot: u32,
     /// Since it began.
     pub ticks: u32,
+    /// The camera before it, 0 if there was none.
+    pub from: u64,
 }
 
 pub fn check_shots(shots: &mut Shots) -> Result<(), String> {
-    let mut seconds = shots.list.iter().map(|shot| shot.seconds);
-    match seconds.all(|seconds| seconds.is_finite() && seconds > 0.0) {
-        true => Ok(()),
-        false => Err("a shot lasts longer than 0 seconds".into()),
+    for ShotOf { seconds, glide, .. } in &shots.list {
+        if !(seconds.is_finite() && *seconds > 0.0) {
+            return Err("a shot lasts longer than 0 seconds".into());
+        }
+        if !(0.0..=*seconds).contains(glide) {
+            return Err("the `glide` of a shot is from 0 to its `seconds`".into());
+        }
     }
+    Ok(())
 }
+
+/// What the game is seen through while it glides from one of the scene's cameras to another. Between those it rests.
+#[derive(Component)]
+struct Glider;
 
 /// The view that goes with a camera of the scene.
 #[derive(Resource, Default)]
@@ -96,7 +110,12 @@ pub fn plugin(app: &mut App) {
             },
         )
         .add_systems(Update, cones.pipe(draw))
-        .add_systems(FixedPreUpdate, play);
+        .add_systems(Startup, |mut commands: Commands| {
+            commands.spawn((Glider, Camera3d::default(), Transform::default()));
+        })
+        .add_systems(FixedPreUpdate, play)
+        // When all that moves cameras has done so.
+        .add_systems(FixedPostUpdate, glide.after(follow::follow));
 }
 
 pub fn through(world: &World) -> Option<Through> {
@@ -200,7 +219,17 @@ pub fn go_along(world: &mut World) {
         *place = moved(*place, by);
     }
     let view = *world.get::<Transform>(eye).expect("a camera has a place");
-    let there = seat_of(world, camera);
+    // Where a moment of a timeline that is shown has it.
+    let covered = timeline::place(world, camera);
+    let there = covered.map_or_else(
+        || seat_of(world, camera),
+        |(_, local)| {
+            let parent = world.get::<ChildOf>(camera).map(ChildOf::parent);
+            let parent = parent.map_or(GlobalTransform::IDENTITY, |parent| place(world, parent));
+            let there = parent.mul_transform(local).compute_transform();
+            there.with_scale(Vec3::ONE)
+        },
+    );
     let is_edited = world.resource::<Game>().mode() == Mode::Edit;
     let is_moved = !is_same(view, seat.eye) && is_edited;
     if is_moved {
@@ -211,11 +240,17 @@ pub fn go_along(world: &mut World) {
             client: CLIENT,
             number: seat.drags,
         };
-        edit::by_hand(world, &[seat.of.id], Some(gesture), |world| {
-            cameras::put(world, camera, view);
-        });
+        match covered {
+            Some((timeline, _)) => edit::by_hand(world, &[timeline], Some(gesture), |world| {
+                let to = cameras::local(world, camera, view);
+                timeline::take(world, camera, to);
+            }),
+            None => edit::by_hand(world, &[seat.of.id], Some(gesture), |world| {
+                cameras::put(world, camera, view);
+            }),
+        }
         seat.eye = view;
-        seat.camera = seat_of(world, camera);
+        seat.camera = view;
     } else if !is_same(there, seat.camera) {
         world.entity_mut(eye).insert(there);
         seat.eye = there;
@@ -334,12 +369,78 @@ pub fn frame(world: &mut World, id: Id, framing: Framing) -> Result<Framed, Comm
     })
 }
 
-/// The camera that the shots of the scene show now: those of the lowest id, if there are several.
-pub fn shown(world: &mut World) -> Option<Entity> {
+fn ticks(seconds: f32) -> u32 {
+    (f64::from(seconds) * TICK_HZ).round() as u32
+}
+
+/// What the shots of the scene show: those of the lowest id, if there are several.
+struct Seen {
+    camera: Entity,
+    /// While it comes over: from which camera, and how much of the way is over.
+    from: Option<(Entity, f32)>,
+}
+
+fn seen(world: &mut World) -> Option<Seen> {
     let mut found = world.query::<(&SceneId, &Shots, &Showing)>();
     let (_, shots, showing) = found.iter(world).min_by_key(|(id, ..)| id.0)?;
-    let camera = Id(shots.list.get(showing.shot as usize)?.camera);
-    cameras::of(world, camera).ok()
+    let shot = shots.list.get(showing.shot as usize)?;
+    let (long, gone, from) = (ticks(shot.glide), showing.ticks, showing.from);
+    let camera = cameras::of(world, Id(shot.camera)).ok()?;
+    let from = cameras::of(world, Id(from)).ok();
+    let from = from.filter(|_| gone < long);
+    Some(Seen {
+        camera,
+        from: from.map(|from| (from, gone as f32 / long as f32)),
+    })
+}
+
+/// The camera that the shots of the scene show now.
+pub fn shown(world: &mut World) -> Option<Entity> {
+    let Seen { camera, from } = seen(world)?;
+    match from {
+        Some(_) => glider(world),
+        None => Some(camera),
+    }
+}
+
+fn glider(world: &mut World) -> Option<Entity> {
+    let mut gliders = world.query_filtered::<Entity, With<Glider>>();
+    gliders.single(world).ok()
+}
+
+/// Puts the glider between the two cameras, wherever those have got to.
+fn glide(world: &mut World) {
+    let (Some(glider), Some(Seen { camera, from })) = (glider(world), seen(world)) else {
+        return;
+    };
+    let Some((from, part)) = from else {
+        return;
+    };
+    // Still at both ends.
+    let part = part * part * (3.0 - 2.0 * part);
+    let [a, b] = [from, camera].map(|camera| {
+        let lens = world.get::<Lens>(camera).cloned().unwrap_or_default();
+        (seat_of(world, camera), lens)
+    });
+    let place = Transform {
+        translation: a.0.translation.lerp(b.0.translation, part),
+        rotation: a.0.rotation.slerp(b.0.rotation, part),
+        scale: Vec3::ONE,
+    };
+    let lens = Lens {
+        fov: a.1.fov.lerp(b.1.fov, part),
+        near: a.1.near.lerp(b.1.near, part),
+        ..b.1
+    };
+    // At its first tick it is there at once, and is eased from there on.
+    let is_new = part == 0.0;
+    let mut glider = world.entity_mut(glider);
+    glider.insert((place, GlobalTransform::from(place), lens));
+    if is_new {
+        glider.remove::<(TranslationInterpolation, RotationInterpolation)>();
+    } else if !glider.contains::<TranslationInterpolation>() {
+        glider.insert((TranslationInterpolation, RotationInterpolation));
+    }
 }
 
 /// One tick of all shots.
@@ -350,24 +451,38 @@ fn play(world: &mut World) {
         .collect();
     found.sort_by_key(|(id, ..)| *id);
     for (id, entity, shots, showing) in found {
-        let ticks = |shot: &ShotOf| ((f64::from(shot.seconds) * TICK_HZ).round() as u32).max(1);
-        let next = match (shots.playing, showing) {
+        let next = match (shots.playing, showing.clone()) {
             (false, None) => continue,
             (false, Some(_)) => {
                 world.entity_mut(entity).remove::<Showing>();
                 continue;
             }
             (true, None) => 0,
-            (true, Some(Showing { shot, ticks: gone })) => match shots.list.get(shot as usize) {
-                Some(this) if gone + 1 < ticks(this) => {
-                    let gone = gone + 1;
-                    world
-                        .entity_mut(entity)
-                        .insert(Showing { shot, ticks: gone });
+            (
+                true,
+                Some(Showing {
+                    shot,
+                    ticks: gone,
+                    from,
+                }),
+            ) => match shots.list.get(shot as usize) {
+                Some(this) if gone + 1 < ticks(this.seconds) => {
+                    let ticks = gone + 1;
+                    let showing = Showing { shot, ticks, from };
+                    world.entity_mut(entity).insert(showing);
                     continue;
                 }
                 _ => shot + 1,
             },
+        };
+        let camera = showing.and_then(|showing| shots.list.get(showing.shot as usize));
+        let from = match camera {
+            Some(last) => last.camera,
+            None => {
+                let camera = cameras::scene_camera(world);
+                let id = camera.and_then(|camera| world.get::<SceneId>(camera));
+                id.map_or(0, |id| id.0.0)
+            }
         };
         let next = match shots.looped && !shots.list.is_empty() {
             true => next % shots.list.len() as u32,
@@ -388,6 +503,7 @@ fn play(world: &mut World) {
                 entity.insert(Showing {
                     shot: next,
                     ticks: 0,
+                    from,
                 });
                 ("cut", json!(next))
             }

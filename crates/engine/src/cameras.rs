@@ -170,17 +170,22 @@ fn scene_camera_place(world: &mut World) -> Option<Transform> {
     Some(place(world, entity).compute_transform())
 }
 
-/// Puts an entity at a place in the world, whatever it is a child of. Its scale stays, which would else drift by what each
-/// time rounds.
-pub fn put(world: &mut World, entity: Entity, to: Transform) {
+/// The Transform by which an entity is at a place in the world, whatever it is a child of. Its scale stays, which would else
+/// drift by what each time rounds.
+pub fn local(world: &World, entity: Entity, to: Transform) -> Transform {
     let parent = world.get::<ChildOf>(entity).map(ChildOf::parent);
     let to = match parent {
         Some(parent) => GlobalTransform::from(to).reparented_to(&place(world, parent)),
         None => to,
     };
+    let now = world.get::<Transform>(entity);
+    to.with_scale(now.map_or(Vec3::ONE, |now| now.scale))
+}
+
+pub fn put(world: &mut World, entity: Entity, to: Transform) {
+    let to = local(world, entity, to);
     if let Some(mut now) = world.get_mut::<Transform>(entity) {
-        let scale = now.scale;
-        now.set_if_neq(to.with_scale(scale));
+        now.set_if_neq(to);
     }
 }
 

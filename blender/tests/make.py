@@ -66,6 +66,18 @@ def everything():
     body.modifiers.new("Armature", "ARMATURE").object = rig
     body.parent = rig
 
+    curves = bpy.data.hair_curves.new("Tuft")
+    curves.add_curves([4, 3])
+    for index, point in enumerate(curves.points):
+        point.position = (index // 4, 0, 1 + index * 0.1)
+        point.radius = 0.001
+    curves.surface = body
+    paint = bpy.data.materials.new("Red")
+    paint.use_nodes = True
+    paint.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (1, 0, 0, 1)
+    curves.materials.append(paint)
+    context.scene.collection.objects.link(bpy.data.objects.new("Tuft", curves))
+
     rig.animation_data_create()
     bone = rig.pose.bones["Upper"]
     bone.rotation_mode = "XYZ"

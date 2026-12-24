@@ -4,6 +4,8 @@
 //! `bevy_solari`; this says what is there to be met, and `draw` follows them.
 
 mod draw;
+#[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
+mod guides;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
@@ -56,6 +58,8 @@ impl Plugin for RaysPlugin {
                 .try_remove::<RaytracingMesh3d>();
         });
         draw::build(app);
+        #[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
+        guides::build(app);
     }
 
     fn finish(&self, app: &mut App) {
@@ -67,6 +71,8 @@ impl Plugin for RaysPlugin {
         app.world_mut().resource_mut::<Can>().rays = can;
         if can {
             draw::finish(app);
+            #[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
+            guides::finish(app);
         }
     }
 }

@@ -35,6 +35,7 @@ pub struct Solver {
     own: BindGroupLayout,
     group: BindGroupLayout,
     draw: BindGroupLayout,
+    strands: BindGroupLayout,
     begin: ComputePipeline,
     clear: ComputePipeline,
     /// One for each place in a bucket.
@@ -47,6 +48,7 @@ pub struct Solver {
     face: ComputePipeline,
     dress: ComputePipeline,
     tear: ComputePipeline,
+    strand: ComputePipeline,
 }
 
 fn layout(device: &Device, label: &str, writes: &[bool], begins_uniform: bool) -> BindGroupLayout {
@@ -79,8 +81,11 @@ impl Solver {
         let group = layout(device, "soft group", &[true], false);
         let draw = [false, false, false, true, false, false, true];
         let draw = layout(device, "soft draw", &draw, true);
+        let strands = [false, false, false, false, false, false, true];
+        let strands = layout(device, "soft strands", &strands, true);
         let steps = device.create_shader_module(include_wgsl!("solver.wgsl"));
         let shows = device.create_shader_module(include_wgsl!("draw.wgsl"));
+        let hair = device.create_shader_module(include_wgsl!("strands.wgsl"));
         let program = |name: &str, shader: &ShaderModule, layouts: &[&BindGroupLayout], slot| {
             let layouts: Vec<Option<&BindGroupLayout>> =
                 layouts.iter().copied().map(Some).collect();
@@ -117,9 +122,11 @@ impl Solver {
             face: alone("face"),
             dress: program("dress", &shows, &[&draw], None),
             tear: program("tear", &shows, &[&draw], None),
+            strand: program("strand", &hair, &[&strands], None),
             own,
             group,
             draw,
+            strands,
         }
     }
 }
@@ -567,6 +574,48 @@ impl Crowd {
         }
     }
 
+    /// Puts strands into the mesh that shows them.
+    pub fn draw_strands(
+        &self,
+        device: &Device,
+        solver: &Solver,
+        pass: &mut ComputePass,
+        draw: &DrawStrands,
+    ) {
+        let about = AboutStrands {
+            local: draw.local,
+            eye: draw.eye,
+            share: draw.share.unwrap_or(0.0),
+            first: self.parts[draw.thing].start,
+            corner: draw.first_corner,
+            layout: draw.layout,
+            free: if draw.share.is_some() { 1.0 } else { 0.0 },
+            width: draw.width,
+            pixel: draw.pixel,
+            unused: [0.0; 3],
+        };
+        let about = device.create_buffer_init(&BufferInitDescriptor {
+            label: Some("soft draw"),
+            contents: bytes_of(&about),
+            usage: BufferUsages::UNIFORM,
+        });
+        let Tress { strands, points } = draw.tress;
+        let all = [
+            &about,
+            &self.places,
+            &self.states,
+            &self.goals,
+            strands,
+            points,
+            &filled(device, "soft bones", cast_slice(draw.bones)),
+            draw.vertices,
+        ];
+        let all = all.map(|buffer| buffer.as_entire_binding());
+        pass.set_bind_group(0, &bind(device, &solver.strands, all), &[0]);
+        let count = strands.size() / size_of::<Strand>() as u64;
+        run(pass, &solver.strand, count as u32);
+    }
+
     /// Makes what `draw` needs of a mesh: for each of its corners which particle that is, and its triangles.
     pub fn dress(
         &self,
@@ -598,6 +647,82 @@ impl Crowd {
             triangles: filled(device, "soft triangles", cast_slice(&with_links)),
         }
     }
+}
+
+/// A strand of hair.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct Strand {
+    /// Three of the thing's own strands, that it moves like, each for so much.
+    pub guides: [u32; 3],
+    unused: u32,
+    pub shares: [f32; 3],
+    unused_too: f32,
+    /// What it grows on.
+    pub bones: [u32; 4],
+    pub weights: [f32; 4],
+}
+
+impl Strand {
+    pub fn new(guides: [(u32, f32); 3], bones: [u32; 4], weights: [f32; 4]) -> Self {
+        Self {
+            guides: guides.map(|(guide, _)| guide),
+            shares: guides.map(|(_, share)| share),
+            bones,
+            weights,
+            ..Self::default()
+        }
+    }
+}
+
+/// Strands as the GPU has them, with `POINTS` points each. The particles of their thing are the points of the guides.
+pub struct Tress {
+    strands: Buffer,
+    points: Buffer,
+}
+
+impl Tress {
+    pub fn new(device: &Device, strands: &[Strand], points: &[Vec3]) -> Self {
+        let points: Vec<[f32; 4]> = points.iter().map(|at| at.extend(1.0).to_array()).collect();
+        Self {
+            strands: filled(device, "soft strands", cast_slice(strands)),
+            points: filled(device, "soft points", cast_slice(&points)),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct AboutStrands {
+    local: Mat4,
+    eye: Vec3,
+    share: f32,
+    first: u32,
+    corner: u32,
+    layout: Layout,
+    free: f32,
+    width: f32,
+    pixel: f32,
+    unused: [f32; 3],
+}
+
+/// What is asked of `Crowd::draw_strands`. Its mesh has for each point of each strand a corner to either side.
+pub struct DrawStrands<'a> {
+    pub thing: usize,
+    pub tress: &'a Tress,
+    /// From where the particles are to where the mesh is.
+    pub local: Mat4,
+    /// Where the bones are, as the mesh sees them.
+    pub bones: &'a [Mat4],
+    /// How much of the way from the tick before to the last one. None if there was none yet.
+    pub share: Option<f32>,
+    /// Who looks at it, as the mesh sees that, and how wide a pixel is a metre away.
+    pub eye: Vec3,
+    pub pixel: f32,
+    pub width: f32,
+    pub vertices: &'a Buffer,
+    pub first_corner: u32,
+    pub layout: Layout,
 }
 
 /// A corner of a mesh.

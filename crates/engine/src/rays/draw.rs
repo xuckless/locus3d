@@ -9,6 +9,7 @@ use bevy::core_pipeline::deferred::copy_lighting_id::DeferredLightingIdDepthText
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::diagnostic::FrameCount;
+use bevy::ecs::query::QueryData;
 use bevy::pbr::deferred::{
     DeferredLightingLayout, PbrDeferredLightingDepthId, SkipDeferredLighting,
 };
@@ -32,6 +33,8 @@ use crate::environment::Rays;
 const LAMPS: usize = 64;
 /// Each time with what lies twice as far beside.
 const SMOOTHED: usize = 4;
+/// From every so manieth pixel both ways rays go out, by what `Rays` says.
+const EVERY: [u32; 2] = [2, 1];
 const FORM: TextureFormat = TextureFormat::Rgba16Float;
 
 #[derive(ShaderType, Clone, Copy, Default)]
@@ -72,7 +75,7 @@ struct Passes {
     shader: Handle<Shader>,
 }
 
-/// The pictures of a view, half as wide and high as itself. Those in twos are of this frame and of the last, in turns.
+/// The pictures of a view, as wide and high as `EVERY` says. Those in twos are of this frame and of the last, in turns.
 #[derive(Component)]
 struct Pictures {
     size: UVec2,
@@ -124,15 +127,18 @@ pub fn finish(app: &mut App) {
         );
 }
 
-fn extract(cameras: Extract<Query<(RenderEntity, &Camera, Has<Rays>)>>, mut commands: Commands) {
-    for (entity, camera, has_rays) in &cameras {
+fn extract(
+    cameras: Extract<Query<(RenderEntity, &Camera, Option<&Rays>)>>,
+    mut commands: Commands,
+) {
+    for (entity, camera, rays) in &cameras {
         let Ok(mut entity) = commands.get_entity(entity) else {
             continue;
         };
-        match has_rays && camera.is_active {
+        match rays.filter(|_| camera.is_active) {
             // Bevy's own light would be put on as well.
-            true => entity.insert((Rays, SkipDeferredLighting)),
-            false => entity.remove::<(Rays, SkipDeferredLighting, Pictures, Lit)>(),
+            Some(rays) => entity.insert((*rays, SkipDeferredLighting)),
+            None => entity.remove::<(Rays, SkipDeferredLighting, Pictures, Lit)>(),
         };
     }
 }
@@ -274,27 +280,40 @@ fn tell(
 }
 
 /// What was drawn of a view, and in how large a corner of the pictures if not in all of them.
-type Seen = (
-    &'static ViewPrepassTextures,
-    Option<&'static MainPassResolutionOverride>,
-);
+#[derive(QueryData)]
+pub struct Seen {
+    pictures: &'static ViewPrepassTextures,
+    corner: Option<&'static MainPassResolutionOverride>,
+}
+
+impl SeenItem<'_, '_> {
+    pub fn drawn(&self) -> UVec2 {
+        let whole = self.pictures.size;
+        (self.corner).map_or(uvec2(whole.width, whole.height), |corner| corner.0)
+    }
+}
 
 /// Makes the pictures of a new view, or of one that has another size.
 fn make(
-    mut views: Query<(Entity, Seen, Option<&mut Pictures>), With<Rays>>,
+    mut views: Query<(Entity, &Rays, Seen, Option<&mut Pictures>)>,
     device: Res<RenderDevice>,
     mut commands: Commands,
 ) {
-    for (entity, (seen, drawn), pictures) in &mut views {
-        let drawn = drawn.map_or(uvec2(seen.size.width, seen.size.height), |drawn| drawn.0);
-        let size = (drawn + 1) / 2;
+    for (entity, rays, seen, pictures) in &mut views {
+        let every = EVERY[*rays as usize];
+        let size = (seen.drawn() + every - 1) / every;
         if let Some(mut pictures) = pictures
             && pictures.size == size
         {
             pictures.frame += 1;
             continue;
         }
-        let picture = || {
+        // What evens out is not used on raw ones.
+        let rest = match rays {
+            Rays::Smoothed => size,
+            Rays::Raw => UVec2::ONE,
+        };
+        let picture = |size: UVec2| {
             let picture = device.create_texture(&TextureDescriptor {
                 label: Some("rays"),
                 size: Extent3d {
@@ -311,15 +330,15 @@ fn make(
             });
             picture.create_view(&default())
         };
-        let two = || [picture(), picture()];
+        let two = |size| [picture(size), picture(size)];
         commands.entity(entity).insert(Pictures {
             size,
             frame: 0,
-            raw: two(),
-            ground: two(),
-            past: [two(), two()],
-            moments: two(),
-            work: [two(), two()],
+            raw: two(size),
+            ground: two(size),
+            past: [two(rest), two(rest)],
+            moments: two(rest),
+            work: [two(rest), two(rest)],
         });
     }
 }
@@ -356,7 +375,7 @@ fn choose(
 }
 
 fn follow(
-    view: ViewQuery<(&Pictures, &ViewPrepassTextures, &ViewUniformOffset), With<Rays>>,
+    view: ViewQuery<(&Rays, &Pictures, &ViewPrepassTextures, &ViewUniformOffset)>,
     passes: Res<Passes>,
     cache: Res<PipelineCache>,
     scene: Res<RaytracingSceneBindings>,
@@ -364,7 +383,7 @@ fn follow(
     told: Res<Told>,
     mut ctx: RenderContext,
 ) {
-    let (pictures, seen, offset) = view.into_inner();
+    let (rays, pictures, seen, offset) = view.into_inner();
     let (Some(scene), Some(view), Some(told), Some(depth), Some(looks), Some(motion)) = (
         &scene.bind_group,
         uniforms.uniforms.binding(),
@@ -447,7 +466,8 @@ fn follow(
     pass.set_bind_group(1, &trace, &[offset.offset]);
     pass.dispatch_workgroups(groups.x, groups.y, 1);
     let rest = [(&passes.settle, &settle)].into_iter();
-    for (of, group) in rest.chain(passes.smooth.iter().zip(&smooth)) {
+    let rest = rest.chain(passes.smooth.iter().zip(&smooth));
+    for (of, group) in rest.filter(|_| *rays == Rays::Smoothed) {
         pass.set_pipeline(
             cache
                 .get_compute_pipeline(of.pipeline)
@@ -460,22 +480,20 @@ fn follow(
 }
 
 fn light(
-    view: ViewQuery<
-        (
-            &Pictures,
-            &Lit,
-            &MeshViewBindGroup,
-            &ViewTarget,
-            &DeferredLightingIdDepthTexture,
-        ),
-        With<Rays>,
-    >,
+    view: ViewQuery<(
+        &Rays,
+        &Pictures,
+        &Lit,
+        &MeshViewBindGroup,
+        &ViewTarget,
+        &DeferredLightingIdDepthTexture,
+    )>,
     passes: Res<Passes>,
     cache: Res<PipelineCache>,
     ids: Res<ComponentUniforms<PbrDeferredLightingDepthId>>,
     mut ctx: RenderContext,
 ) {
-    let (pictures, lit, mesh_view, target, depth) = view.into_inner();
+    let (rays, pictures, lit, mesh_view, target, depth) = view.into_inner();
     let (Some(pipeline), Some(id)) = (cache.get_render_pipeline(lit.0), ids.uniforms().binding())
     else {
         return;
@@ -493,7 +511,10 @@ fn light(
         &cache.get_bind_group_layout(&id_layout),
         &BindGroupEntries::single(id),
     );
-    let done = &pictures.work[SMOOTHED % 2];
+    let done = match rays {
+        Rays::Smoothed => &pictures.work[SMOOTHED % 2],
+        Rays::Raw => &pictures.raw,
+    };
     let bounced = device.create_bind_group(
         "rays_light",
         &cache.get_bind_group_layout(&passes.light),

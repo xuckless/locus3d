@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 
+use avian3d::prelude::ColliderAabb;
 use bevy::asset::RenderAssetUsages;
 use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues, VertexFormat};
 use bevy::prelude::*;
-use locus_soft::gpu::{Corner, Layout};
+use locus_soft::gpu::{Corner, Layout, Strand};
 use locus_soft::{Goal, Shape, weld};
 
 use super::{Cloth, Held};
@@ -16,7 +17,24 @@ use crate::cooked::MASK;
 const MOST: usize = 20_000;
 
 /// The bones that move a point, and how much each does.
-type Bones = ([u16; 4], [f32; 4]);
+pub type Bones = ([u16; 4], [f32; 4]);
+
+/// How the points become a mesh. The layout says where the numbers of a corner are.
+pub enum Look {
+    Mesh {
+        /// Which point each corner is.
+        corners: Vec<Corner>,
+        triangles: Vec<[u32; 3]>,
+        layout: Layout,
+    },
+    /// The points are only those of the guides.
+    Strands {
+        strands: Vec<Strand>,
+        /// Those of all strands.
+        points: Vec<Vec3>,
+        layout: Layout,
+    },
+}
 
 pub struct Cut {
     pub shape: Shape,
@@ -26,14 +44,36 @@ pub struct Cut {
     pub reach: f32,
     /// How far they stay away from each other, or 0.
     pub apart: f32,
-    /// Which point each corner of the mesh is.
-    pub corners: Vec<Corner>,
-    pub triangles: Vec<[u32; 3]>,
-    /// Where a corner's numbers are.
-    pub layout: Layout,
+    pub look: Look,
     /// The points as the mesh has them.
-    places: Vec<Vec3>,
-    bones: Option<Vec<Bones>>,
+    pub places: Vec<Vec3>,
+    pub bones: Option<Vec<Bones>>,
+}
+
+/// The places of a mesh without doubles; which of them each corner is; the first corner of each; and what moves it.
+type Points = (Vec<Vec3>, Vec<u32>, Vec<usize>, Option<Vec<Bones>>);
+
+pub fn points(mesh: &Mesh) -> Result<Points, String> {
+    let corners = floats::<3>(mesh, Mesh::ATTRIBUTE_POSITION).ok_or("its mesh has no places")?;
+    let corners: Vec<Vec3> = corners.into_iter().map(Vec3::from).collect();
+    let (places, of) = weld(&corners);
+    let mut firsts = vec![None; places.len()];
+    for (corner, point) in of.iter().enumerate().rev() {
+        firsts[*point as usize] = Some(corner);
+    }
+    let firsts: Vec<usize> = firsts.into_iter().flatten().collect();
+    let bones = mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX);
+    let bones = bones.zip(floats::<4>(mesh, Mesh::ATTRIBUTE_JOINT_WEIGHT));
+    let bones = bones.and_then(|(bones, weights)| match bones {
+        VertexAttributeValues::Uint16x4(bones) => {
+            let each = firsts
+                .iter()
+                .map(|corner| (bones[*corner], weights[*corner]));
+            Some(each.collect())
+        }
+        _ => None,
+    });
+    Ok((places, of, firsts, bones))
 }
 
 impl Cut {
@@ -51,35 +91,12 @@ impl Cut {
         if is_form {
             mesh = finer(&mesh, cloth.fine, scale)?;
         }
-        let corners =
-            floats::<3>(&mesh, Mesh::ATTRIBUTE_POSITION).ok_or("its mesh has no places")?;
-        let corners: Vec<Vec3> = corners.into_iter().map(Vec3::from).collect();
-        let triangles = triangles(&mesh, corners.len());
-        let (places, of) = weld(&corners);
+        let (places, of, firsts, bones) = points(&mesh)?;
+        let triangles = triangles(&mesh, of.len());
         if places.len() > MOST {
-            return Err(format!(
-                "it has {} points, and {MOST} are the most",
-                places.len()
-            ));
+            let count = places.len();
+            return Err(format!("it has {count} points, and {MOST} are the most"));
         }
-        // The first corner that each point is.
-        let mut firsts = vec![None; places.len()];
-        for (corner, point) in of.iter().enumerate().rev() {
-            firsts[*point as usize] = Some(corner);
-        }
-        let firsts: Vec<usize> = firsts.into_iter().flatten().collect();
-        let bones = mesh
-            .attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
-            .zip(floats::<4>(&mesh, Mesh::ATTRIBUTE_JOINT_WEIGHT));
-        let bones = bones.and_then(|(bones, weights)| match bones {
-            VertexAttributeValues::Uint16x4(bones) => {
-                let each = firsts
-                    .iter()
-                    .map(|corner| (bones[*corner], weights[*corner]));
-                Some(each.collect())
-            }
-            _ => None,
-        });
         let sized: Vec<Vec3> = places.iter().map(|place| *place * scale).collect();
         let mask = floats::<1>(&mesh, MASK).filter(|_| cloth.held == Held::Mask);
         let mask = mask.filter(|mask| mask.iter().any(|[held]| *held > 0.99));
@@ -150,7 +167,6 @@ impl Cut {
         mesh.insert_indices(Indices::U32(triangles.as_flattened().to_vec()));
         mesh.asset_usage = RenderAssetUsages::RENDER_WORLD;
         let cut = Self {
-            layout: layout(&mesh),
             reach: reach.fold(0.0, f32::max) * 1.1,
             apart: if cloth.folds {
                 fine.min(2.0 * cloth.thick.max(0.005))
@@ -159,12 +175,27 @@ impl Cut {
             },
             shape,
             rooms,
-            corners,
-            triangles,
+            look: Look::Mesh {
+                corners,
+                triangles,
+                layout: layout(&mesh),
+            },
             places,
             bones,
         };
         Ok((cut, mesh))
+    }
+
+    /// A box around the points that it hangs by, as far out as any other can get.
+    pub fn around(&self, goals: &[Vec3]) -> ColliderAabb {
+        let held = goals
+            .iter()
+            .zip(&self.rooms)
+            .filter(|(_, room)| **room == 0.0);
+        let held = held.map(|(goal, _)| *goal);
+        let low = held.clone().fold(Vec3::INFINITY, Vec3::min);
+        let high = held.fold(Vec3::NEG_INFINITY, Vec3::max);
+        ColliderAabb::from_min_max(low - self.reach, high + self.reach)
     }
 
     /// Where the model has the points now.
@@ -188,7 +219,7 @@ impl Cut {
     }
 }
 
-fn floats<const N: usize>(
+pub fn floats<const N: usize>(
     mesh: &Mesh,
     of: bevy::mesh::MeshVertexAttribute,
 ) -> Option<Vec<[f32; N]>> {
@@ -204,7 +235,7 @@ fn floats<const N: usize>(
 }
 
 /// The attributes lie one after the other, in the mesh's own order.
-fn layout(mesh: &Mesh) -> Layout {
+pub fn layout(mesh: &Mesh) -> Layout {
     let mut layout = Layout {
         stride: 0,
         place: u32::MAX,
@@ -355,6 +386,13 @@ fn finer(mesh: &Mesh, fine: f32, scale: Vec3) -> Result<Mesh, String> {
 mod tests {
     use super::*;
 
+    fn corners(cut: &Cut) -> &[Corner] {
+        match &cut.look {
+            Look::Mesh { corners, .. } => corners,
+            Look::Strands { .. } => &[],
+        }
+    }
+
     /// How many points a flag of a metre by half a metre has, and how many of them hold it.
     #[test]
     fn a_plane_becomes_a_flag() {
@@ -376,7 +414,7 @@ mod tests {
             let (cut, mesh) = Cut::new(&plane, &cloth, scale, true).unwrap();
             let holds = cut.rooms.iter().filter(|room| **room == 0.0).count();
             assert_eq!([cut.places.len(), holds], right, "{held:?}, {fine}");
-            assert_eq!(cut.corners.len(), mesh.count_vertices());
+            assert_eq!(corners(&cut).len(), mesh.count_vertices());
             assert!((0.2..0.7).contains(&cut.reach), "{}", cut.reach);
             let mass: f32 = (cut.shape.particles.iter())
                 .filter(|one| one.w > 0.0)
@@ -415,7 +453,7 @@ mod tests {
         let tangents = floats::<4>(&plane, Mesh::ATTRIBUTE_TANGENT).unwrap();
         let (cut, _) = Cut::new(&plane, &Cloth::default(), Vec3::ONE, true).unwrap();
         let place = |point: u32| cut.places[point as usize];
-        for corner in &cut.corners {
+        for corner in corners(&cut) {
             let ways = corner
                 .sides
                 .to_array()

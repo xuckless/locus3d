@@ -1,6 +1,8 @@
 //! The handles for moving, turning and scaling the selected entities: Bevy's own transform gizmo, held by a grip of ours.
 //! Bevy's moves one entity without a parent; the grip is that entity, and its motion goes to all selected ones.
 
+use std::collections::BTreeSet;
+
 use bevy::gizmos::transform_gizmo::{
     TransformGizmoFocus, TransformGizmoMode, TransformGizmoPlugin, TransformGizmoSettings,
     TransformGizmoState, TransformGizmoSystems,
@@ -15,6 +17,7 @@ use crate::ids::{Ids, owner};
 use crate::instance::Inner;
 use crate::kit::{self, Stepping};
 use crate::look::Selection;
+use crate::timeline;
 
 #[derive(Component)]
 struct Grip;
@@ -22,6 +25,8 @@ struct Grip;
 /// An entity under the grip, as it was when the drag began.
 struct Held {
     id: Id,
+    /// Where it is in the scene, if that is covered by a moment of a timeline.
+    covered: Option<Transform>,
     local: Transform,
     parent: GlobalTransform,
 }
@@ -52,6 +57,14 @@ pub fn plugin(app: &mut App) {
                 .before(TransformGizmoSystems)
                 .before(TransformSystems::Propagate),
         );
+}
+
+/// Whether a drag moves it now.
+pub fn holds(world: &World, id: Id) -> bool {
+    match world.resource::<Drag>() {
+        Drag::Moving { held, .. } => held.iter().any(|held| held.id == id),
+        Drag::Idle | Drag::Cut => false,
+    }
 }
 
 /// Whether a press now would take a handle.
@@ -95,7 +108,18 @@ pub fn let_go(world: &mut World) {
 }
 
 fn note(world: &mut World, drag: Drag) {
-    if let Drag::Moving { before, .. } = drag {
+    if let Drag::Moving { held, before, .. } = drag {
+        for held in &held {
+            let entity = world.resource::<Ids>().whole(held.id);
+            let Some((entity, was)) = entity.zip(held.covered) else {
+                continue;
+            };
+            let to = std::mem::replace(
+                &mut *world.get_mut::<Transform>(entity).expect("it was moved"),
+                was,
+            );
+            timeline::take(world, entity, to);
+        }
         let after = before
             .keys()
             .map(|id| (*id, edit::save(world, *id)))
@@ -164,14 +188,20 @@ fn place(world: &mut World, grip: Entity) {
 
 fn begin(world: &mut World, grip: Entity) -> Drag {
     let ids = world.resource::<Ids>();
+    let mut shown_by = BTreeSet::new();
     let hold = |id: Id| {
-        let entity = world.entity(ids.whole(id)?);
+        let live = ids.whole(id)?;
+        let entity = world.entity(live);
+        let was = *entity.get()?;
+        let shown = timeline::place(world, live);
+        shown_by.extend(shown.map(|(timeline, _)| timeline));
         let parent = entity
             .get::<ChildOf>()
             .and_then(|child| world.get::<GlobalTransform>(child.parent()));
         Some(Held {
             id,
-            local: *entity.get()?,
+            covered: shown.is_some().then_some(was),
+            local: shown.map_or(was, |(_, place)| place),
             parent: parent.copied().unwrap_or_default(),
         })
     };
@@ -179,9 +209,8 @@ fn begin(world: &mut World, grip: Entity) -> Drag {
     Drag::Moving {
         // The gizmo moves it only from the next frame on.
         grip: world.get::<Transform>(grip).copied().unwrap_or_default(),
-        before: held
-            .iter()
-            .map(|held| (held.id, edit::save(world, held.id)))
+        before: (held.iter().map(|held| held.id).chain(shown_by))
+            .map(|id| (id, edit::save(world, id)))
             .collect(),
         held,
     }
@@ -197,7 +226,10 @@ fn carry(world: &mut World, grip: Entity, drag: &Drag) {
     };
     let now = *world.get::<Transform>(grip).expect("the grip has a place");
     let turn = now.rotation * start.rotation.inverse();
-    for Held { id, local, parent } in held {
+    for Held {
+        id, local, parent, ..
+    } in held
+    {
         let old = parent.mul_transform(*local);
         let place = now.translation + turn * (old.translation() - start.translation);
         let (_, parent_rotation, _) = parent.to_scale_rotation_translation();
