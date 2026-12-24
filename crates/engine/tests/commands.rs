@@ -462,10 +462,6 @@ fn a_failed_command_changes_nothing() {
             &bad_value,
         ),
         (
-            insert(json!({"Environment": {"sky": {"Picture": ""}}})),
-            &bad_value,
-        ),
-        (
             insert(json!({"Environment": {"sky": {"Picture": "../sky.exr"}}})),
             &bad_value,
         ),

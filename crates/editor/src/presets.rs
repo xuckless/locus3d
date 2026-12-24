@@ -28,7 +28,7 @@ const fn one(icon: &'static str, pieces: &'static [Piece]) -> Preset {
 }
 
 /// A row with a type the engine lacks is not offered.
-pub static PRESETS: [Preset; 12] = [
+pub static PRESETS: [Preset; 13] = [
     one("circle-dashed", &[Piece("Empty", &[])]),
     one(
         "box",
@@ -68,6 +68,17 @@ pub static PRESETS: [Preset; 12] = [
     one(
         "cloud-sun",
         &[Piece("Environment", &[("Environment", "{}")])],
+    ),
+    one(
+        "mountain",
+        &[Piece(
+            "Terrain",
+            &[
+                ("Terrain", r#"{"size": [256, 256], "height": 50}"#),
+                ("RigidBody", r#""Static""#),
+                ("Solid", r#""AsSeen""#),
+            ],
+        )],
     ),
     one(
         "square-dashed",

@@ -15,7 +15,7 @@ futures-util = "0.3"
 # What a completion provider answers with.
 anyhow = "1"
 lsp-types = "0.97"
-image = { workspace = true, features = ["jpeg", "webp"] }
+image = { workspace = true, features = ["exr", "hdr", "jpeg", "webp"] }
 log = "0.4"
 parallax.workspace = true
 parallax-code-editor.workspace = true

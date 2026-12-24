@@ -582,6 +582,13 @@ impl Inspector {
             .into_any_element()
     }
 
+    /// What a new component has at a place.
+    fn usual<'a>(&self, place: &Place, cx: &'a App) -> Option<&'a Value> {
+        let types = &self.model.read(cx).known.types;
+        let of = types.iter().find(|found| found.name == place.component)?;
+        place.read(&of.default)
+    }
+
     /// The rows of a value: its own, and those of what is inside it.
     fn rows(
         &self,
@@ -684,10 +691,14 @@ impl Inspector {
                         .map_or(("–", None), |(name, inner)| (name.as_str(), Some(inner))),
                     _ => (value.as_str().unwrap_or("–"), None),
                 };
+                let usual = self.usual(place, cx);
                 let words = shapes.iter().map(|(name, inner)| {
-                    let value = inner
-                        .as_ref()
-                        .map_or(json!(name), |inner| json!({ name: schema::blank(inner) }));
+                    let usual = usual.filter(|usual| usual.get(name).is_some());
+                    let value = match (usual, inner) {
+                        (Some(usual), _) => usual.clone(),
+                        (None, Some(inner)) => json!({ name: schema::blank(inner) }),
+                        (None, None) => json!(name),
+                    };
                     (name.clone(), value)
                 });
                 let mut rows = one(self.choice(place, words, chosen, cx));
@@ -720,7 +731,8 @@ impl Inspector {
                         .into_any_element()
                 };
                 let mut longer = items.clone();
-                longer.push(schema::blank(item));
+                let usual = self.usual(place, cx).and_then(|usual| usual.get(0));
+                longer.push(usual.map_or_else(|| schema::blank(item), Value::clone));
                 let count = match items.len() {
                     0 => "None".into(),
                     1 => "1 item".into(),

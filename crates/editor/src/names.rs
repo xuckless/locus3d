@@ -25,8 +25,19 @@ pub enum Names {
     Entity,
 }
 
+const fn picture(ends: &'static [&'static str]) -> Names {
+    Names::File {
+        from: ASSETS,
+        ends,
+        but: &[],
+    }
+}
+
+/// What the engine reads as a picture of a surface.
+const PICTURES: &[&str] = &[".png", ".jpg", ".jpeg"];
+
 /// By component and field; the field is empty for a component that is nothing but the name.
-const FIELDS: [(&str, &str, Names); 7] = [
+const FIELDS: [(&str, &str, Names); 13] = [
     (
         "Script",
         "file",
@@ -71,6 +82,16 @@ const FIELDS: [(&str, &str, Names); 7] = [
         },
     ),
     ("Animation", "name", Names::Animation),
+    (
+        "Environment",
+        "Picture",
+        picture(&[".hdr", ".exr", ".png", ".jpg", ".jpeg"]),
+    ),
+    ("Terrain", "heights", picture(&[".png", ".raw", ".r16"])),
+    ("Terrain", "weights", picture(&[".png"])),
+    ("Terrain", "color", picture(PICTURES)),
+    ("Terrain", "normal", picture(PICTURES)),
+    ("Terrain", "roughness", picture(PICTURES)),
     ("Follow", "target", Names::Entity),
     ("Connections", "target", Names::Entity),
 ];
@@ -141,6 +162,9 @@ mod tests {
             "input.json",
             "animations/hero.json",
             "tree.glb",
+            "assets/noon.hdr",
+            "assets/grass.jpg",
+            "assets/hills.r16",
         ];
         let files = Listing {
             files: (files.iter().map(Path::new))
@@ -160,6 +184,17 @@ mod tests {
             (
                 whole("AnimationGraph").field("file"),
                 Some("None animations/hero.json"),
+            ),
+            (
+                whole("Environment").field("sky").inside("Picture"),
+                Some("None grass.jpg noon.hdr"),
+            ),
+            (whole("Terrain").field("heights"), Some("None hills.r16")),
+            (
+                (whole("Terrain").field("surfaces"))
+                    .inside("0")
+                    .field("color"),
+                Some("None grass.jpg"),
             ),
             (whole("Animation").field("name"), Some("None Walk")),
             (whole("Animation").field("speed"), None),

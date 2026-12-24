@@ -147,7 +147,7 @@ pub fn check_environment(around: &mut Environment) -> Result<(), String> {
         return Err("shadows go at least 1 metre far".into());
     }
     match &around.sky {
-        Sky::Picture(file) if file.is_empty() || !inside(Path::new(file)) => Err(
+        Sky::Picture(file) if !inside(Path::new(file)) => Err(
             "a sky's Picture is a file inside the project's assets directory, such as \"sky.exr\""
                 .into(),
         ),
@@ -205,7 +205,11 @@ fn choose(
     mut commands: Commands,
 ) {
     let first = around.iter().min_by_key(|(id, _)| id.0);
-    let wanted = first.map(|(_, around)| around.clone()).unwrap_or_default();
+    let mut wanted = first.map(|(_, around)| around.clone()).unwrap_or_default();
+    // Someone is about to choose it.
+    if wanted.sky == Sky::Picture(String::new()) {
+        wanted.sky = Sky::default();
+    }
     let asked = (shown.coming.as_ref()).map_or(shown.around.as_ref(), |(coming, _)| Some(coming));
     if asked != Some(&wanted) {
         shown.coming = None;
