@@ -133,7 +133,8 @@ Begun: terrain and sky (branch `world`).
 
 A game made on the engine is not part of this for now. Each feature is proved by a test and an example instead.
 
-- [ ] Game UI and HUD, localisation (Fluent), controller focus
+- [x] Game UI and HUD as components of entities: boxes, words, bars, buttons, sliders, menus and what is pinned to a place in the world; read as text by `interface` and pressed by `press`; focus by keys and gamepads, fingers; words in languages by Fluent files, with a fallback. Menus are in saved games and in replays
+- [ ] Game UI, further: fields to type into; scripts written from right to left; boxes moved by hand in the editor's view; what appears and goes eases; letters beyond Latin, Greek and Cyrillic need a font of the project's
 - [x] Saved games: a game as how it differs from its scene, so an old one goes on in a newer scene; cells that are away are in it; a script keeps its variables by `saving` and `loading`. Replays: what went into each tick, played again and compared entity by entity. The ways of walkers and the steps of behaviours begin anew after a load; particles are not kept
 - [ ] Profiler: CPU flamegraph, GPU pass timers, memory, physics wireframes
 - [ ] Ask before a project that came from elsewhere may build or start anything, in the editor and for `locus`: cargo runs the `build.rs` and the macros of its Rust scripts as soon as it is opened

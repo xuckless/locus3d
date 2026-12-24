@@ -105,7 +105,7 @@ fn all_that_the_guide_shows_works() {
         assert_eq!(
             kinds,
             [
-                "sh", "sh", "bsn", "json", "json", "json", "json", "json", extension, "sh",
+                "sh", "sh", "bsn", "json", "json", "json", "json", "json", extension, "sh", "sh",
                 "jsonl", "sh"
             ]
         );

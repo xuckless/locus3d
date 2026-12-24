@@ -16,12 +16,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::edit::{History, Saved};
 use crate::input::Held;
+use crate::interface::Deed;
 use crate::mind::worker::Heard;
 use crate::mode::{self, Order};
 use crate::saves::{self, Shelf};
 use crate::scene::{self, file_error};
 use crate::script::Project;
-use crate::{TICK_HZ, action, execute, input, server};
+use crate::{TICK_HZ, action, execute, input, server, words};
 
 /// Of the format.
 const VERSION: u32 = 1;
@@ -34,6 +35,9 @@ enum Line {
         scene: String,
         /// The player's own inputs.
         rebound: BTreeMap<String, Vec<Binding>>,
+        /// That of the game's words.
+        #[serde(default)]
+        language: Option<String>,
     },
     Tick(Tick),
     End {
@@ -61,6 +65,9 @@ pub struct Tick {
     pub pointer: Vec2,
     #[serde(skip_serializing_if = "is_zero")]
     pub wheel: Vec2,
+    /// What the player did with the interface.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    interface: Vec<Deed>,
     /// How far down the inputs of gamepads and fingers are, from here on.
     #[serde(skip_serializing_if = "Option::is_none")]
     others: Option<BTreeMap<String, f32>>,
@@ -166,10 +173,12 @@ fn refuse_unsaved(world: &World) -> Result<(), CommandError> {
 pub fn record(world: &mut World, path: &Path) -> Result<(), CommandError> {
     refuse_unsaved(world)?;
     let scene = saves::scene_name(world).ok_or(CommandError::NoPath)?;
+    let language = words::current(world);
     let game = Line::Game {
         version: VERSION,
         scene,
         rebound: action::rebound(world).clone(),
+        language: language.clone(),
     };
     let file = File::create(path).and_then(|mut file| {
         write(&mut file, &game)?;
@@ -177,6 +186,7 @@ pub fn record(world: &mut World, path: &Path) -> Result<(), CommandError> {
     });
     let file = file.map_err(|error| file_error(path, error))?;
     begin(world)?;
+    words::lend(world, language);
     let shelf = own_shelf(world);
     world.insert_resource(Tape::Recording {
         file,
@@ -198,12 +208,13 @@ pub fn play(world: &mut World, path: &Path, is_watched: bool) -> Result<u32, Com
     let mut lines = text.lines().enumerate().map(|(number, line)| {
         serde_json::from_str(line).map_err(|error| wrong(format!("line {}: {error}", number + 1)))
     });
-    let (scene, rebound) = match lines.next().transpose()? {
+    let (scene, rebound, language) = match lines.next().transpose()? {
         Some(Line::Game {
             version: VERSION,
             scene,
             rebound,
-        }) => (scene, rebound),
+            language,
+        }) => (scene, rebound, language),
         Some(Line::Game { version, .. }) => {
             return Err(wrong(format!(
                 "its format is {version}, and this engine plays {VERSION}: record it again"
@@ -248,6 +259,7 @@ pub fn play(world: &mut World, path: &Path, is_watched: bool) -> Result<u32, Com
     });
     begin(world)?;
     action::borrow(world, rebound);
+    words::lend(world, language);
     if is_watched {
         mode::transition(world, Order::Play)?;
     }
@@ -300,7 +312,19 @@ pub fn hear(world: &mut World, before: Held) {
     });
 }
 
-/// After `hear`: the same with the inputs of gamepads and fingers. With that a tick has all that goes into it.
+/// After `hear`: the same with what the player does with the interface, which lies elsewhere in another window.
+pub fn handle(world: &mut World, deeds: &mut Vec<Deed>) {
+    match &mut *world.resource_mut::<Tape>() {
+        Tape::Off => {}
+        Tape::Recording { tick, .. } => tick.interface.clone_from(deeds),
+        Tape::Playing { ticks, done, .. } => {
+            let now = ticks.front_mut().filter(|tick| tick.number == *done + 1);
+            *deeds = now.map_or_else(Vec::new, |tick| std::mem::take(&mut tick.interface));
+        }
+    }
+}
+
+/// After that: the same with the inputs of gamepads and fingers. With that a tick has all that goes into it.
 pub fn feel(world: &mut World, now: &mut BTreeMap<String, f32>) {
     let mut failed = None;
     match &mut *world.resource_mut::<Tape>() {
@@ -428,6 +452,7 @@ pub fn end(world: &mut World) {
         }
     };
     world.insert_resource(kept);
+    words::lend(world, None);
     let usual = Time::<Virtual>::default().max_delta();
     world.resource_mut::<Time<Virtual>>().set_max_delta(usual);
 }

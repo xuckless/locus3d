@@ -4,7 +4,7 @@ A script is one `.ts` file that imports only from `"locus"`; `locus.d.ts` descri
 import {
   add, animate, ask, burst, cast, deleteGame, despawn, down, emit, get, loadGame, place, playSound, pointer, pressed, push,
   query, queryWithout, readTransforms, released, remove, rumble, saveGame, savedGames, set, setVelocity, setVolume, spawn,
-  useContext, value, velocity, writeTransforms, type Id,
+  translate, useContext, useLanguage, value, velocity, writeTransforms, type Id,
 } from "locus";
 
 // Lives until Stop, or until the file changes.
@@ -42,6 +42,9 @@ export function tick(mine: Id[], dt: number): void {
   if (released("jump")) setVolume("Music", 0.5); // or "Effects", "Voices", "All"
   if (released("jump")) useContext("walking", true); // turns a context of input.json on or off
   const moved = pointer(); // pixels right and down since the last tick
+
+  if (pressed("F2")) useLanguage("de"); // the player's own from now on, by its file in locales/; useLanguage() is the system's
+  if (pressed("F2")) console.log(translate("coins", { coins: 3 })); // a message of these files; a Label does it by its `key`
 
   if (pressed("F5")) saveGame("quick", { ticks }); // after this tick; the second is for a menu
   if (pressed("F9") && savedGames().some((game) => game.name === "quick")) loadGame("quick");

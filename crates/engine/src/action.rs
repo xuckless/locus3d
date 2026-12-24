@@ -33,7 +33,7 @@ use crate::mode::{self, Game};
 use crate::scene::{file_error, write_whole};
 use crate::script::{Project, own_files};
 use crate::touch::Fingers;
-use crate::{input, replay};
+use crate::{input, interface, replay};
 
 const FILE: &str = "input.json";
 const OWN_FILE: &str = "input.user.json";
@@ -106,7 +106,7 @@ pub type Rebound = BTreeMap<String, Vec<Binding>>;
 
 /// The gamepad buttons that went down since the last tick, also if they are up again.
 #[derive(Resource, Default)]
-struct Taps(BTreeSet<GamepadButton>);
+pub struct Taps(pub BTreeSet<GamepadButton>);
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -566,7 +566,10 @@ pub fn feed(world: &mut World) {
     let touched = world.resource_mut::<Fingers>().take();
     let mut gamepads = world.query::<&Gamepad>();
     let gamepads: Vec<&Gamepad> = gamepads.iter(world).collect();
+    let silent = interface::takes_input(world);
     let amount = |source: Source| match source {
+        _ if silent => 0.0,
+        Source::Gamepad(GamepadInput::Button(button)) if interface::is_muted(world, button) => 0.0,
         // Down and up again since the last tick is down for this one.
         Source::Key(key) => {
             let keys = world.resource::<ButtonInput<KeyCode>>();
@@ -617,7 +620,7 @@ pub fn feed(world: &mut World) {
     let held = input::held(world);
     let mocks: Vec<_> = (map.acting.iter())
         .map(|(name, (kind, entity))| {
-            let value = held.get(name).copied();
+            let value = held.get(name).copied().filter(|_| !silent);
             let down = value.is_some_and(|value| match kind {
                 ActionKind::Button => value.x >= Down::default().actuation,
                 ActionKind::Axis | ActionKind::Axis2 => value != Vec2::ZERO,

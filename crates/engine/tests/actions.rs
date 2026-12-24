@@ -1,20 +1,20 @@
 //! What a player can do, as data: from inputs, or by name with `hold`, to what the game's ticks read.
 
 mod common;
+#[path = "common/hands.rs"]
+mod hands;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::time::Duration;
 
-use bevy::input::gamepad::{
-    GamepadAxis, GamepadButton, GamepadConnection, GamepadConnectionEvent, GamepadRumbleRequest,
-    RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent,
-};
+use bevy::input::gamepad::{GamepadAxis, GamepadButton, GamepadRumbleRequest, RawGamepadEvent};
 use bevy::input::touch::TouchPhase::{self, Canceled, Ended, Moved, Started};
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
-use bevy::window::{AppLifecycle, PrimaryWindow};
+use bevy::window::AppLifecycle;
 use common::Engine;
+use hands::{axis, button};
 use locus_engine::TICK_HZ;
 use locus_engine::action::{self, Reading};
 use locus_engine::script::Project;
@@ -92,52 +92,6 @@ impl Engine {
         self.call(hold);
         self.call(json!({"do": "step", "ticks": 1}));
     }
-
-    fn gamepad(&mut self) -> Entity {
-        let gamepad = self.0.world_mut().spawn_empty().id();
-        self.0.world_mut().write_message(GamepadConnectionEvent {
-            gamepad,
-            connection: GamepadConnection::Connected {
-                name: "of the test".into(),
-                vendor_id: None,
-                product_id: None,
-            },
-        });
-        self.0.update();
-        gamepad
-    }
-
-    fn touch(&mut self, phase: TouchPhase, id: u64, position: Vec2) {
-        let mut windows = (self.0.world_mut()).query_filtered::<Entity, With<PrimaryWindow>>();
-        let window = windows.single(self.0.world()).unwrap();
-        self.0.world_mut().write_message(TouchInput {
-            phase,
-            position,
-            window,
-            force: None,
-            id,
-        });
-    }
-
-    fn send(&mut self, event: RawGamepadEvent) {
-        self.0.world_mut().write_message(event);
-    }
-}
-
-fn button(gamepad: Entity, button: GamepadButton, value: f32) -> RawGamepadEvent {
-    RawGamepadEvent::Button(RawGamepadButtonChangedEvent {
-        gamepad,
-        button,
-        value,
-    })
-}
-
-fn axis(gamepad: Entity, axis: GamepadAxis, value: f32) -> RawGamepadEvent {
-    RawGamepadEvent::Axis(RawGamepadAxisChangedEvent {
-        gamepad,
-        axis,
-        value,
-    })
 }
 
 #[test]
