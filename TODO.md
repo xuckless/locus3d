@@ -72,7 +72,8 @@ Begun: terrain and sky (branch `world`).
 - [x] `Environment`: exposure, a sky that gives light, tone, contrast, occlusion and antialiasing, for every camera of a scene
 - [x] Skies: a picture (HDR, EXR) or an atmosphere with the time of day by the sun; bloom; haze by distance
 - [x] Materials as files (`.material.json`): pictures for colour, normal, roughness, metallic, occlusion, emission and height; tiling in metres on a `Shape`, in place of what a `Model` says for any part of it, cooked for the GPU
-- [ ] Materials, further: an inspector for them; surfaces of a terrain by material; coats, cloth and glass
+- [x] Materials in the editor: a new one from the assets, its fields in the inspector below a sphere that follows them, dropped on a thing in the view or the tree, and undo for all of it, by the command `set_material`
+- [ ] Materials, further: surfaces of a terrain by material; coats, cloth and glass; a material that is renamed keeps its users
 - [ ] Soft sun shadows, as wide as the sun is: Bevy has them only behind an experimental feature; skin that light goes into
 - [x] Terrain: a heightmap with up to four surfaces mixed by a weightmap, finer near each camera, and Avian's heightfield as its `Solid`
 - [x] Sculpting and painting a terrain as commands, a stroke being one edit; its files show their changes by themselves

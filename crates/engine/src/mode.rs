@@ -9,7 +9,7 @@
 //! | Pause | starts the game, held before its first tick | holds it | nothing |
 //! | Step | refused | refused | runs the ticks |
 //! | Stop | nothing | ends the game, scene back | ends the game, scene back |
-//! | Undo, Redo, NewScene, Open, Pose, Sculpt | yes | refused | refused |
+//! | Undo, Redo, NewScene, Open, Pose, Sculpt, SetMaterial | yes | refused | refused |
 //! | edits | history | not history, gone at Stop | not history, gone at Stop |
 //! | Save | yes | writes the scene that Stop brings back | the same |
 //! | Live | yes | all but what the game moves | the same |
@@ -74,6 +74,7 @@ pub fn edit_only(command: &Command) -> bool {
             | Command::Open { .. }
             | Command::Pose { .. }
             | Command::Sculpt { .. }
+            | Command::SetMaterial { .. }
     )
 }
 

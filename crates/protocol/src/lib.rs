@@ -89,6 +89,21 @@ pub enum Command {
         /// Also say what the materials in the file of this entity's Model are called.
         #[serde(default)]
         id: Option<Id>,
+        /// Also say all that this one holds, such as "materials/brick.material.json", with the defaults it leaves out.
+        #[serde(default)]
+        file: Option<String>,
+    },
+    /// Change a material file, or make one where there is none. It is written at once, and shows wherever it is used. One
+    /// undo step, which puts the file back. Refused with the reason if the file would then be wrong. Not in a batch, and
+    /// only while the scene is being edited.
+    SetMaterial {
+        /// By its path in `assets/`, such as "materials/brick.material.json".
+        file: String,
+        /// Such as "roughness" or "pictures.color". Empty: all of it.
+        #[serde(default)]
+        path: String,
+        /// Null takes out what is there, for its default.
+        value: Value,
     },
     /// Find entities that have every component in `with` and none in `without`. Values of the types in `fetch` come back.
     /// With empty lists: every entity in the scene.
@@ -584,6 +599,8 @@ pub struct Materials {
     pub files: Vec<Material>,
     /// What the file of the Model that was asked about calls its own, for the `named` of a `Material`.
     pub named: Vec<String>,
+    /// All that the file asked about holds. None if it can't be read, and then its `error` says why.
+    pub value: Option<Value>,
     /// That of a material file.
     pub schema: Value,
     pub default: Value,

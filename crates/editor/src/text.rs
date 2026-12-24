@@ -282,7 +282,7 @@ impl Text {
     /// Takes the engine's word on this file.
     fn hear(&mut self, cx: &mut Context<Self>) {
         let known = &self.model.read(cx).known;
-        let wrong = (known.wrong()).find(|wrong| Path::new(wrong.file) == self.file);
+        let wrong = (known.wrong()).find(|wrong| Path::new(&wrong.file) == self.file);
         let error = wrong.map(|wrong| wrong.error);
         if self.error.as_ref().map(|(error, _)| error) == error {
             return;

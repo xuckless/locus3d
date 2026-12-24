@@ -75,6 +75,7 @@ A `Surface` gives a `Shape` a plain colour. A `Material` gives it pictures: `{"S
 - `base_color`, `metallic`, `roughness` and `emissive` are multiplied with their pictures, or stand alone. `bumps` makes the normal picture stronger or weaker.
 - Bumps that look like dents: the normal picture was made for DirectX, so set `"directx": true`.
 - `"alpha": {"CutOut": 0.5}` is for leaves and fences, `"SeeThrough"` for glass; `both_sides` shows the back.
+- `{"do": "set_material", "file": "materials/brick.material.json", "path": "pictures.normal", "value": "bricks/normal.png"}` changes one field, or makes the file. The editor does the same; unlike a change of the file by hand it can be undone, and what would be wrong is refused.
 - `{"do": "materials"}` lists them with what is wrong with each, and has the schema and the defaults of such a file. `preview` draws one on a sphere.
 
 On a `Model` a `Material` takes the place of what its file says; `"named": {"Bark": "materials/bark.material.json"}` does so for the material of that name alone (`{"do": "materials", "id": 7}` has the names), and one on a node of the model for that node. There a `tile` of 1 is as the model was made.

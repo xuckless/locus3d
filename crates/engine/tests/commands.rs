@@ -98,6 +98,10 @@ fn every_command_in_every_mode() {
             json!({"do": "sculpt", "id": 0, "brush": "raise", "along": [[0, 0, 0]], "radius": 5, "strength": 1}),
             EDIT,
         ),
+        (
+            json!({"do": "set_material", "file": "a.material.json", "value": {}}),
+            EDIT,
+        ),
         (json!({"do": "undo"}), EDIT),
         (json!({"do": "redo"}), EDIT),
         (json!({"do": "play"}), ALWAYS),
