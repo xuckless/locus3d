@@ -26,7 +26,7 @@ use crate::shots::{self, Framing};
 use crate::terrain::Along;
 use crate::{
     TICK_HZ, action, brush, cells, data_file, effect, environment, gizmo, input, instance, kit,
-    material, mind, model, nav, pointer, preview, script, signal, terrain,
+    material, mind, model, nav, pointer, preview, script, signal, sound, terrain,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -233,8 +233,8 @@ fn step(world: &mut World, ticks: u32) -> Progress {
     }
     let start = Instant::now();
     for done in 0..ticks {
-        // Particles go on by frames, so each tick gets one.
-        let is_shown = done > 0 && effect::is_drawn(world);
+        // Particles and recordings go on by frames, so each tick gets one.
+        let is_shown = done > 0 && (effect::is_drawn(world) || sound::is_recorded(world));
         if is_shown {
             world.resource::<Inbox>().hurry();
         }
@@ -381,6 +381,14 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         Command::SetMaterial { file, path, value } => {
             material::set(world, file, &path, value, gesture)
         }
+        Command::Sounds {} => Ok(Reply::Sounds(sound::list(world))),
+        Command::PlaySound { file, at, with } => {
+            let origin = world.resource::<Origin>().0;
+            let at = at.map(|at| Vec3::from(at) - origin);
+            done(sound::play(world, file, at, &with))
+        }
+        Command::SetVolume { bus, volume } => done(sound::set_volume(world, bus, volume)),
+        Command::RecordSound { path } => done(sound::record(world, path.as_deref())),
         Command::Effects {} => Ok(Reply::Effects(effect::list(world))),
         Command::Burst {
             file,
@@ -510,6 +518,10 @@ fn only_looks(command: &Command) -> bool {
             | Command::Behaviours {}
             | Command::Cells {}
             | Command::Materials { .. }
+            | Command::Sounds {}
+            | Command::PlaySound { .. }
+            | Command::SetVolume { .. }
+            | Command::RecordSound { .. }
             | Command::Effects {}
             | Command::Burst { .. }
             | Command::Preview { .. }

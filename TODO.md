@@ -110,7 +110,9 @@ Begun: terrain and sky (branch `world`).
 - [ ] All three: set up in the editor and by commands, asleep when still or unseen, whole after a teleport, and together with the ragdoll
 - [x] Particles as files (`.effect.json`, on Hanabi): sparks, dust, smoke, fire and the trail of a weapon, by the component `Effect` or once by `burst`; on the ground, lit by the sun and the sky; the same in every run, but for the order in which clouds cover each other
 - [ ] Particles that point lights and shadow maps light, that haze covers, and that walls stop as well as the ground
-- [ ] Spatial audio: HRTF, occlusion and reverb raycasts, mixing buses (bevy_seedling)
+- [x] Sounds: the component `Sound`, or once by `play_sound`; from where they are by HRTF (Firewheel), dull behind walls, on buses; played by any signal, such as "struck", which says where a body or a bone of a ragdoll struck and how hard; read by `sounds` and recorded by the ticks with `record_sound`
+- [ ] Sound on Windows and Android: so far it is only heard on Linux
+- [ ] Reverb by the room, with ray casts
 
 ## Phase 6: NPCs and AI creation
 

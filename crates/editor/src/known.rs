@@ -50,7 +50,7 @@ pub struct Branch {
 }
 
 /// The first of these types an entity has tells what it is, with an icon and a colour. A type the engine lacks is skipped.
-pub const ICONS: [(&str, &str, Tone); 20] = [
+pub const ICONS: [(&str, &str, Tone); 21] = [
     ("Instance", "clapperboard", Tone::Scene),
     ("Camera3d", "video", Tone::Camera),
     ("DirectionalLight", "sun", Tone::Light),
@@ -65,6 +65,7 @@ pub const ICONS: [(&str, &str, Tone); 20] = [
     ("NavArea", "traffic-cone", Tone::Body),
     ("NavLink", "route", Tone::Body),
     ("Effect", "sparkles", Tone::Light),
+    ("Sound", "volume-2", Tone::Script),
     ("Socket", "puzzle", Tone::Model),
     ("Shots", "list-video", Tone::Camera),
     ("Trigger", "square-dashed", Tone::Body),
