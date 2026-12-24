@@ -198,7 +198,8 @@ impl Plugin for EnginePlugin {
         }
         #[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
         let plugins = {
-            app.insert_resource(upscale::project());
+            let setup = upscale::Setup::read(&project);
+            app.insert_resource(setup.id()).insert_resource(setup);
             match self.screen {
                 // It looks for the renderer, which is not there.
                 Screen::NoGpu => plugins.disable::<bevy::anti_alias::AntiAliasPlugin>(),

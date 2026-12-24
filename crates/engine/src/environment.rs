@@ -203,11 +203,18 @@ fn light(around: Environment) -> Environment {
 pub struct Can {
     pub rays: bool,
     pub dlss: bool,
+    /// Whether DLSS also evens out what rays bring.
+    pub rays_by_dlss: bool,
 }
 
 /// On a camera whose picture is lit by them.
-#[derive(Component)]
-pub struct Rays;
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub enum Rays {
+    /// From every second pixel both ways, and evened out by us.
+    Smoothed,
+    /// From every pixel, as they come: DLSS evens them out.
+    Raw,
+}
 
 /// What it takes to draw what things are first and the light on them later.
 type InTwoSteps = (
@@ -671,10 +678,12 @@ fn surround(
                 ..Bloom::NATURAL
             });
         }
+        let raw = has_rays && has_dlss && can.rays_by_dlss;
         if has_rays {
-            camera.insert((Rays, InTwoSteps::default()));
+            let rays = if raw { Rays::Raw } else { Rays::Smoothed };
+            camera.insert((rays, InTwoSteps::default()));
         }
-        upscale::set(&mut camera, upscaling);
+        upscale::set(&mut camera, upscaling, raw);
         match around.edges {
             // It evens out noise as `Temporal` does, and takes edges as they are drawn.
             _ if has_dlss => {

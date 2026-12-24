@@ -29,7 +29,7 @@ struct Bounced {
 
 // From the pixels around that rays went out from, those that are of the same surface.
 fn bounced(pixel: vec2<f32>, normal: vec3<f32>, away: f32) -> Bounced {
-    let exact = (pixel - 0.5) / 2.0;
+    let exact = (pixel - 0.5) / round(view.main_pass_viewport.zw / vec2<f32>(textureDimensions(sides)));
     let corner = floor(exact);
     let part = exact - corner;
     let last = vec2<i32>(textureDimensions(sides)) - 1;
