@@ -7,6 +7,7 @@ mod brush;
 mod field;
 mod files;
 mod pictures;
+pub mod scatter;
 mod upload;
 
 use std::collections::BTreeSet;
@@ -266,28 +267,32 @@ impl MaterialExtension for GroundLook {
 
 pub fn plugin(app: &mut App) {
     embedded_asset!(app, "terrain/ground.wesl");
-    app.add_plugins((MaterialPlugin::<GroundMaterial>::default(), upload::plugin))
-        .init_resource::<Lands>()
-        .init_resource::<Files>()
-        .add_systems(PreUpdate, files::watch.before(execute::work))
-        .add_systems(Update, |world: &mut World| {
-            settle(world);
-        })
-        .add_observer(|terrain: On<Insert<Terrain>>, mut commands: Commands| {
-            commands.entity(terrain.entity).queue_silenced(begin);
-        })
-        .add_observer(|terrain: On<Remove<Terrain>>, mut commands: Commands| {
-            commands
-                .entity(terrain.entity)
-                .queue_silenced(|mut entity: EntityWorldMut| {
-                    entity.remove::<(Coming, Ground, NoTransformEasing)>();
-                    let id = entity.id();
-                    entity.world_scope(|world| {
-                        clear(world, id);
-                        shape::harden_below(world, id);
-                    });
+    app.add_plugins((
+        MaterialPlugin::<GroundMaterial>::default(),
+        upload::plugin,
+        scatter::plugin,
+    ))
+    .init_resource::<Lands>()
+    .init_resource::<Files>()
+    .add_systems(PreUpdate, files::watch.before(execute::work))
+    .add_systems(Update, |world: &mut World| {
+        settle(world);
+    })
+    .add_observer(|terrain: On<Insert<Terrain>>, mut commands: Commands| {
+        commands.entity(terrain.entity).queue_silenced(begin);
+    })
+    .add_observer(|terrain: On<Remove<Terrain>>, mut commands: Commands| {
+        commands
+            .entity(terrain.entity)
+            .queue_silenced(|mut entity: EntityWorldMut| {
+                entity.remove::<(Coming, Ground, NoTransformEasing)>();
+                let id = entity.id();
+                entity.world_scope(|world| {
+                    clear(world, id);
+                    shape::harden_below(world, id);
                 });
-        });
+            });
+    });
 }
 
 /// What of a scene was not saved is gone with it.
@@ -686,9 +691,20 @@ fn raise(world: &mut World, land: &mut Land, draft: &Raster, squares: &[[u32; 2]
             material.extension.numbers.room = land.reach.room;
         }
     }
+    let changed: Vec<Rect> = (squares.iter())
+        .map(|square| {
+            let from = UVec2::from(*square) * SQUARE;
+            let [from, to] = [from.as_vec2() - 1.0, (from + SQUARE).as_vec2()]
+                .map(|at| at * field.step() - field.size / 2.0);
+            Rect::from_corners(from, to)
+        })
+        .collect();
+    for entity in showing {
+        scatter::follow(world, entity, field, &changed);
+    }
 }
 
-/// Shows the terrains that are ready. Whether none is left; what depends on how the scene
+/// Shows the terrains that are ready, and what is scattered on them. Whether none is left; what depends on how the scene
 /// looks, and each tick, waits for that.
 pub fn settle(world: &mut World) -> bool {
     let mut coming = world.query::<(&SceneId, Entity, &mut Coming)>();
@@ -715,6 +731,7 @@ pub fn settle(world: &mut World) -> bool {
             Err(error) => error!("a terrain is not shown: {error}"),
         }
     }
+    scatter::settle(world);
     is_all
 }
 

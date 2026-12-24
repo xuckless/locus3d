@@ -76,7 +76,8 @@ Begun: terrain and sky (branch `world`).
 - [ ] Soft sun shadows, as wide as the sun is: Bevy has them only behind an experimental feature; skin that light goes into
 - [x] Terrain: a heightmap with up to four surfaces mixed by a weightmap, finer near each camera, and Avian's heightfield as its `Solid`
 - [x] Sculpting and painting a terrain as commands, a stroke being one edit; its files show their changes by themselves
-- [ ] Terrain, further: `Model`s scattered by density, slope, height and seed, also from Geometry Nodes; brushes/CSG ported from Jackdaw
+- [x] `Scatter`: copies of a `Model` by density, slope, height and seed, which follow the ground
+- [ ] Terrain, further: scatter only where a surface is painted, and from Geometry Nodes; brushes/CSG ported from Jackdaw
 - [ ] Streaming: spatial grid, async I/O, HLOD, virtual textures
 - [ ] Desktop: meshlets, Solari ray tracing. Android: plain raster. One material source for both
 

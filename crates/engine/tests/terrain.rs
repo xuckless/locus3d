@@ -1,11 +1,14 @@
-//! The ground of a terrain is where its file says, for lines, for bodies, and after undo; and what sculpting
+//! The ground of a terrain is where its file says, for lines, for bodies, and after undo; and what sculpting and scattering
 //! make of it.
 
 mod common;
+#[path = "common/model.rs"]
+mod model;
 
 use std::fs;
 use std::path::Path;
 
+use bevy::prelude::*;
 use common::{Engine, command};
 use locus_engine::edit::Gesture;
 use locus_engine::script::Project;
@@ -392,4 +395,72 @@ fn a_file_that_another_program_changes_shows_by_itself() {
         40.0,
         "the stroke was on another",
     );
+}
+
+/// The places of the bodies that are of no entity: the copies of a solid model.
+fn copies(engine: &mut Engine) -> Vec<Vec3> {
+    // Until they are there.
+    engine.call(json!({"do": "look", "from": {"eye": [0, 9, 0], "at": [0, 0, 9]}}));
+    let world = engine.0.world_mut();
+    let mut bodies = world.query_filtered::<&Transform, (
+        With<avian3d::prelude::Collider>,
+        Without<locus_engine::shape::Solid>,
+    )>();
+    let mut places: Vec<Vec3> = bodies.iter(world).map(|copy| copy.translation).collect();
+    places.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.z.total_cmp(&b.z)));
+    places
+}
+
+#[test]
+fn copies_stand_where_they_may_and_go_with_the_ground() {
+    let (mut engine, project) = engine();
+    let stone = json!([{"name": "Stone", "mesh": 0}]);
+    model::put(project.path(), "stone.glb", &model::glb(stone, json!({})));
+    let ground = engine.spawn(terrain("step.r16", 40.0));
+    let scatter = |seed: u32| {
+        json!({"Model": "stone.glb", "Solid": "AsSeen",
+            "Scatter": {"density": 400, "seed": seed, "height": [0, 30], "slope": [0, 20]}})
+    };
+    let spawn = json!({"do": "spawn", "parent": ground, "components": scatter(1)});
+    let Reply::Spawned(stones) = engine.call(spawn) else {
+        panic!("a spawn answers with an id");
+    };
+    let first = copies(&mut engine);
+    // 128 by 128 m have 655 cells of 5 m, and half of the ground is high.
+    assert!((280..350).contains(&first.len()), "{}", first.len());
+    assert!(first.iter().all(|at| at.y == 0.0 && at.z <= 0.0));
+    let hit = down(&mut engine, first[9].x, first[9].z).expect("a stone");
+    assert_eq!(hit.id, stones, "a copy is of the entity that scatters");
+    assert!(hit.distance < 99.9);
+
+    engine.call(json!({"do": "insert", "id": stones, "components": scatter(2)}));
+    assert_ne!(copies(&mut engine), first, "another seed");
+    engine.call(json!({"do": "undo"}));
+    assert_eq!(copies(&mut engine), first, "the same seed");
+
+    engine.call(sculpt(
+        ground,
+        json!("raise"),
+        json!([[-30, 0, -40], [30, 0, -40]]),
+        3.0,
+    ));
+    let raised = copies(&mut engine);
+    assert!(raised.iter().any(|at| at.y > 2.0), "they are lifted");
+    // The game makes all of them anew.
+    engine.enter(Mode::Paused);
+    engine.call(json!({"do": "step", "ticks": 1}));
+    assert_eq!(copies(&mut engine), raised);
+    engine.call(json!({"do": "stop"}));
+    engine.call(json!({"do": "undo"}));
+    assert_eq!(copies(&mut engine), first, "back with the ground");
+
+    engine.call(json!({"do": "remove", "id": stones, "components": ["Solid"]}));
+    assert_eq!(copies(&mut engine), []);
+    let hit = down(&mut engine, first[9].x, first[9].z).expect("a stone");
+    assert_eq!(hit.id, stones, "seen, but not solid");
+    engine.call(json!({"do": "remove", "id": stones, "components": ["Scatter"]}));
+    let hit = down(&mut engine, first[9].x, first[9].z).expect("ground");
+    assert_eq!(hit.id, ground);
+    let itself = down(&mut engine, 0.0, 0.0).expect("the stone");
+    assert_ne!(itself.id, ground);
 }

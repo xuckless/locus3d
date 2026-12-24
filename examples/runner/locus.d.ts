@@ -113,6 +113,7 @@ declare module "locus" {
     "Orbit": Orbit;
     "PointLight": PointLight;
     "RigidBody": RigidBody;
+    "Scatter": Scatter;
     "Script": Script;
     "Shape": Shape;
     "Solid": Solid;
@@ -166,6 +167,7 @@ declare module "locus" {
   export type Quat = [number, number, number, number];
   export type RigidBody = "Dynamic" | "Static" | "Kinematic";
   export type RootMotion = "Mesh" | "Entity" | "Told";
+  export type Scatter = { density: number; seed: number; height: Vec2; slope: Vec2; scale: Vec2; lean: number; sight: number };
   export type Script = { file: string };
   export type Shape = { Cuboid: { size: Vec3 } } | { Sphere: { radius: number } } | { Capsule: { radius: number; length: number } } | { Cylinder: { radius: number; height: number } } | { Plane: { size: Vec2 } };
   export type Sky = { Gradient: { top: Color; horizon: Color; ground: Color } } | { Picture: string } | "Atmosphere";

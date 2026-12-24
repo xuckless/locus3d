@@ -61,6 +61,7 @@ use script::{Project, Script};
 use shape::{Joint, Lens, Mass, Shape, Solid, Surface, Trigger};
 use signal::Connections;
 use terrain::Terrain;
+use terrain::scatter::{self, Scatter};
 
 /// Simulation ticks per second; rendering runs at its own rate.
 pub const TICK_HZ: f64 = 60.0;
@@ -208,6 +209,7 @@ impl Plugin for EnginePlugin {
             .author_checked::<Shape>(shape::check_shape)
             .author::<Surface>()
             .author_checked::<Terrain>(terrain::check_terrain)
+            .author_checked::<Scatter>(scatter::check_scatter)
             .author_checked::<Model>(model::check_model)
             .author_checked::<Animation>(animation::check_animation)
             .author_checked::<AnimationGraph>(graph::check_component)

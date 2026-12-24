@@ -782,6 +782,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Orbit",
         "PointLight",
         "RigidBody",
+        "Scatter",
         "Script",
         "Shape",
         "Solid",
