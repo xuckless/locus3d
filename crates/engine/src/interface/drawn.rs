@@ -22,6 +22,7 @@ use super::{
     Worth, can,
 };
 use crate::author::Authored;
+use crate::bones::Found;
 use crate::cameras::{self, Eye, Shutter};
 use crate::ids::{Ids, SceneId};
 use crate::instance::{Inner, Stamp, stamp};
@@ -69,7 +70,7 @@ impl Tree {
         let editing = (world.resource::<Game>().mode() == Mode::Edit).then(|| {
             let ids = world.resource::<Ids>();
             let chosen = world.resource::<Selection>().0.iter();
-            let chosen: Vec<Entity> = chosen.filter_map(|id| ids.get(*id)).collect();
+            let chosen: Vec<Entity> = chosen.filter_map(|id| ids.whole(*id)).collect();
             let roots: BTreeSet<Entity> = chosen.iter().filter_map(|one| root(*one)).collect();
             let line = |entity: Entity| std::iter::successors(Some(entity), above);
             let open: BTreeSet<Entity> = chosen.into_iter().flat_map(line).collect();
@@ -341,11 +342,11 @@ fn worth(world: &World, entity: Entity, worth: &Worth) -> Value {
         return Value::Null;
     };
     let registry = world.resource::<AppTypeRegistry>().read();
-    let read = |entity: Entity| kind.capture(&registry, world.entity(entity));
+    let read = |entity: Found| entity.value(world, kind, &registry);
     let value = match of {
         0 => {
             let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
-            std::iter::successors(Some(entity), above).find_map(read)
+            std::iter::successors(Some(entity), above).find_map(|above| read(above.into()))
         }
         id => world.resource::<Ids>().get(Id(*id)).and_then(read),
     };

@@ -12,6 +12,7 @@ use locus_protocol::{Components, Id};
 use serde::Deserialize;
 
 use crate::animation::{ease, play};
+use crate::bones::{self, Found};
 use crate::cameras::place;
 use crate::character::{self, Stance};
 use crate::ids::{Ids, SceneId};
@@ -229,10 +230,18 @@ pub fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
         // The game may have taken a leg away.
         let (Some(top), Some(legs)) = (
             nodes.get(&model::ROOT).copied(),
-            legs.collect::<Option<Vec<[Entity; 3]>>>(),
+            legs.collect::<Option<Vec<[Found; 3]>>>(),
         ) else {
             continue;
         };
+        let top = bones::hold(world, top);
+        // A foot with its toes.
+        let legs: Vec<[Entity; 3]> = (legs.into_iter())
+            .map(|[thigh, shin, foot]| {
+                let foot = bones::hold_tree(world, foot);
+                [bones::hold(world, thigh), bones::hold(world, shin), foot]
+            })
+            .collect();
         let Footing {
             place: was,
             mut hips,
@@ -247,7 +256,7 @@ pub fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
         // A character that goes up or down on its own takes a step or a slope, and its feet stay where they are. What it
         // stands on lifts them too.
         let now = floor.map(|_| base.translation.y);
-        let floor = floor.and_then(|floor| world.resource::<Ids>().get(Id(floor.entity)));
+        let floor = floor.and_then(|floor| world.resource::<Ids>().whole(Id(floor.entity)));
         let rides = floor.and_then(|floor| world.get::<LinearVelocity>(floor));
         let rides = rides.map_or(Vec3::ZERO, |velocity| velocity.0 * step);
         let rise = now.zip(was).map_or(0.0, |(now, was)| now - was - rides.y);

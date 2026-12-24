@@ -536,7 +536,7 @@ pub fn reset(world: &mut World) {
 }
 
 fn has<C: Component>(world: &World, id: Id) -> Option<&C> {
-    world.get::<C>(world.resource::<Ids>().get(id)?)
+    world.get::<C>(world.resource::<Ids>().whole(id)?)
 }
 
 /// Whether it can be pressed or moved.
@@ -746,7 +746,7 @@ fn slid(id: Id, slider: &Slider, to: f32) -> Option<Deed> {
 }
 
 fn slide(world: &mut World, id: Id, value: f32) {
-    let entity = world.resource::<Ids>().get(id);
+    let entity = world.resource::<Ids>().whole(id);
     if let Some(mut slider) = entity.and_then(|entity| world.get_mut::<Slider>(entity)) {
         slider.value = value;
         world.resource_mut::<History>().revision += 1;
@@ -755,7 +755,7 @@ fn slide(world: &mut World, id: Id, value: f32) {
 }
 
 fn press(world: &mut World, id: Id) {
-    let entity = world.resource::<Ids>().get(id);
+    let entity = world.resource::<Ids>().whole(id);
     let Some(mut button) = entity.and_then(|entity| world.get_mut::<Button>(entity)) else {
         return;
     };
@@ -856,7 +856,7 @@ fn go(world: &mut World, step: Step, choices: &[Id]) -> Option<Deed> {
     let area = |id: Id| {
         let rect = drawn.rect(world, id)?;
         Some(FocusableArea {
-            entity: ids.get(id)?,
+            entity: ids.whole(id)?,
             position: rect.center(),
             size: rect.size(),
         })
@@ -865,7 +865,7 @@ fn go(world: &mut World, step: Step, choices: &[Id]) -> Option<Deed> {
         let areas: Vec<FocusableArea> = choices.iter().filter_map(|id| area(*id)).collect();
         let config = AutoNavigationConfig::default();
         let found = find_best_candidate(&area(focus)?, octant, &areas, &config)?;
-        (choices.iter().copied()).find(|id| ids.get(*id) == Some(found))
+        (choices.iter().copied()).find(|id| ids.whole(*id) == Some(found))
     };
     let at = choices.iter().position(|id| *id == focus).unwrap_or(0);
     let turned = |by: usize| choices.get((at + by) % choices.len()).copied();
@@ -925,8 +925,8 @@ pub fn press_it(world: &mut World, id: Id) -> Result<(), CommandError> {
         return Err(CommandError::WrongMode(mode));
     }
     let entity = world.resource::<Ids>().get(id);
-    let entity = entity.ok_or(CommandError::NoEntity(id))?;
-    let Some(button) = world.get::<Button>(entity) else {
+    let entity = entity.ok_or(CommandError::NoEntity(id))?.whole();
+    let Some(button) = entity.and_then(|entity| world.get::<Button>(entity)) else {
         return Err(CommandError::NoComponent("Button".into()));
     };
     let Offer {

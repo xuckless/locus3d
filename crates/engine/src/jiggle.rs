@@ -12,6 +12,7 @@ use locus_protocol::{Components, Id};
 use serde::Deserialize;
 
 use crate::animation::{ease, share};
+use crate::bones::{self, Found};
 use crate::cameras::place;
 use crate::ids::SceneId;
 use crate::instance::Templates;
@@ -242,8 +243,13 @@ impl Swinging {
 
 fn begin(world: &mut World, id: Id, entity: Entity) -> Swinging {
     let nodes = model::live_nodes(world, id, entity);
-    let jiggle = world.get::<Jiggle>(entity).expect("listed");
-    let node = |chain: &Chain| nodes.get(&model::key(&chain.bone)).copied();
+    let jiggle = world.get::<Jiggle>(entity).expect("listed").clone();
+    for root in (jiggle.chains.iter()).filter_map(|chain| nodes.get(&model::key(&chain.bone))) {
+        bones::hold_tree(world, *root);
+    }
+    let body = pieces::body(world, id, entity, 1.0).pieces.into_iter();
+    let nodes = model::live_nodes(world, id, entity);
+    let node = |chain: &Chain| nodes.get(&model::key(&chain.bone))?.whole();
     let roots: Vec<Option<Entity>> = jiggle.chains.iter().map(node).collect();
     let own = |bone: &Entity| world.get::<Transform>(*bone).map(|place| place.translation);
     let mut links: Vec<Link> = Vec::new();
@@ -251,9 +257,10 @@ fn begin(world: &mut World, id: Id, entity: Entity) -> Swinging {
         let mut left: Vec<Entity> = root.iter().copied().collect();
         while let Some(bone) = left.pop() {
             let below = world.get::<Children>(bone).into_iter().flatten().copied();
-            let below: Vec<Entity> = below
-                .filter(|child| nodes.values().any(|node| node == child))
+            let mut below: Vec<Entity> = below
+                .filter(|child| nodes.values().any(|node| *node == Found::There(*child)))
                 .collect();
+            below.sort_unstable_by_key(|bone| world.get::<SceneId>(*bone).map(|id| id.0));
             // It goes to where the next one begins. The last is as long as the one before it, and as straight.
             let tip = below.first().and_then(own);
             let tip = tip.or_else(|| own(&bone).filter(|_| Some(bone) != *root));
@@ -277,7 +284,6 @@ fn begin(world: &mut World, id: Id, entity: Entity) -> Swinging {
         std::iter::successors(Some(link.bone), above).count()
     };
     links.sort_by_key(deep);
-    let body = pieces::body(world, id, entity, 1.0).pieces.into_iter();
     let body = body.map(|piece| (piece.bone, piece.form));
     Swinging {
         roots: (jiggle.chains.iter().map(|chain| chain.bone.clone())).collect(),

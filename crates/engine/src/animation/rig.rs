@@ -12,12 +12,13 @@ use bevy::prelude::*;
 use locus_protocol::Id;
 
 use super::{Cast, Clip, PROPERTIES, Part, add, ease, part, put, put_weights, root, take};
+use crate::bones::{self, Found};
 use crate::model;
 
 #[derive(Component, Default)]
 pub struct Rig {
     /// As they were when the slots were made for them.
-    nodes: Arc<BTreeMap<Id, Entity>>,
+    nodes: Arc<BTreeMap<Id, Found>>,
     slots: Vec<Slot>,
     /// By the property and how many numbers it has.
     places: HashMap<(Part, usize), usize>,
@@ -41,7 +42,7 @@ struct Numbers {
 struct Slot {
     part: Part,
     /// Nothing if the game took it away.
-    node: Option<Entity>,
+    node: Option<Found>,
     /// Where its numbers begin, and how many there are.
     at: usize,
     wide: usize,
@@ -81,14 +82,17 @@ impl Slot {
 
 impl Rig {
     /// Before each tick, with the nodes of now.
-    pub fn follow(&mut self, nodes: Arc<BTreeMap<Id, Entity>>) {
+    pub fn follow(&mut self, nodes: Arc<BTreeMap<Id, Found>>) {
         if Arc::ptr_eq(&self.nodes, &nodes) {
             return;
         }
         for slot in &mut self.slots {
             let node = nodes.get(&slot.part.0).copied();
             let is_same = slot.node == node;
-            slot.is_moved &= is_same;
+            // A bone that was folded, or is now, has moved all the same.
+            let was_folded =
+                [slot.node, node].map(|node| node.is_some_and(|node| node.whole().is_none()));
+            slot.is_moved &= is_same || node.is_some() && was_folded.contains(&true);
             slot.is_eased &= is_same;
             slot.node = node;
         }
@@ -96,7 +100,7 @@ impl Rig {
         self.nodes = nodes;
     }
 
-    pub fn nodes(&self) -> &BTreeMap<Id, Entity> {
+    pub fn nodes(&self) -> &BTreeMap<Id, Found> {
         &self.nodes
     }
 
@@ -152,12 +156,11 @@ impl Rig {
         if known.is_some_and(|mask| mask.bones == bones && mask.moved.len() == self.slots.len()) {
             return;
         }
-        let tops: HashSet<Entity> = (bones.iter())
+        let tops: HashSet<Found> = (bones.iter())
             .filter_map(|bone| self.nodes.get(&model::key(bone)).copied())
             .collect();
         let is_moved = |slot: &Slot| {
-            let above = |node: &Entity| world.get::<ChildOf>(*node).map(ChildOf::parent);
-            let mut line = std::iter::successors(slot.node, above);
+            let mut line = std::iter::successors(slot.node, |node| node.above(world));
             bones.is_empty() || line.any(|node| tops.contains(&node))
         };
         let mask = Mask {
@@ -251,8 +254,7 @@ impl Rig {
             };
             let own = slot.numbers();
             if !slot.has_rest {
-                let node = slot.node.map(|node| world.entity(node));
-                let now = node.and_then(|node| take(node, PROPERTIES[slot.part.1]));
+                let now = (slot.node).and_then(|node| take(world, node, PROPERTIES[slot.part.1]));
                 let Some(now) = now.filter(|now| now.len() == slot.wide) else {
                     continue;
                 };
@@ -270,7 +272,13 @@ impl Rig {
     }
 
     /// Puts the nodes where the pose has them, and those that it leaves alone from now on where they were before.
-    pub fn show(&mut self, world: &mut World, places: &mut QueryState<&mut Transform>) {
+    pub fn show(
+        &mut self,
+        world: &mut World,
+        entity: Entity,
+        places: &mut QueryState<&mut Transform>,
+    ) {
+        let mut folded = bones::lend(world, entity);
         // The properties of a node stand after each other.
         for slots in (self.slots).chunk_by_mut(|slot, next| slot.node == next.node) {
             let Some(node) = slots[0].node else {
@@ -279,7 +287,10 @@ impl Rig {
                     .for_each(|slot| slot.has_rest &= slot.is_posed);
                 continue;
             };
-            let now = places.get(world, node).copied().unwrap_or_default();
+            let now = match node {
+                Found::There(node) => places.get(world, node).copied().unwrap_or_default(),
+                Found::Folded { at, .. } => folded.now[at],
+            };
             let mut place = now;
             for slot in &mut *slots {
                 let numbers = match (slot.is_posed, slot.has_rest) {
@@ -288,9 +299,11 @@ impl Rig {
                     (false, false) => continue,
                 };
                 slot.has_rest = slot.is_posed;
-                match PROPERTIES[slot.part.1] {
-                    Property::MorphTargetWeights => put_weights(world, node, numbers),
-                    property => put(&mut place, property, numbers),
+                put(&mut place, PROPERTIES[slot.part.1], numbers);
+                if let (Property::MorphTargetWeights, Some(node)) =
+                    (PROPERTIES[slot.part.1], node.whole())
+                {
+                    put_weights(world, node, numbers);
                 }
             }
             if place == now {
@@ -299,23 +312,34 @@ impl Rig {
             // Most bones that a clip names never move in it, and what stands still needs no easing. The first tick puts them
             // into the pose, and that is no way to go.
             let first = &mut slots[0];
-            if first.is_moved && !first.is_eased {
-                ease(world, node);
-                first.is_eased = true;
-            }
-            first.is_moved = true;
-            if let Ok(mut now) = places.get_mut(world, node) {
-                *now = place;
+            let was_moved = std::mem::replace(&mut first.is_moved, true);
+            match node {
+                Found::There(node) => {
+                    if was_moved && !first.is_eased {
+                        ease(world, node);
+                        first.is_eased = true;
+                    }
+                    if let Ok(mut now) = places.get_mut(world, node) {
+                        *now = place;
+                    }
+                }
+                Found::Folded { at, .. } => {
+                    folded.now[at] = place;
+                    if !was_moved {
+                        folded.before[at] = place;
+                    }
+                }
             }
         }
+        bones::give_back(world, entity, folded);
     }
 
     /// Leaves the model as it was before it played.
-    pub fn end(mut self, world: &mut World) {
+    pub fn end(mut self, world: &mut World, entity: Entity) {
         for slot in &mut self.slots {
             slot.is_posed = false;
         }
         let mut places = world.query::<&mut Transform>();
-        self.show(world, &mut places);
+        self.show(world, entity, &mut places);
     }
 }

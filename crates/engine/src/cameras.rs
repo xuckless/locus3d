@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use locus_protocol::{CommandError, Id, Mode};
 
+use crate::bones::Found;
 use crate::ids::{Ids, SceneId};
 use crate::mode::Game;
 use crate::shape::Lens;
@@ -66,11 +67,9 @@ fn aim(
 /// A camera of the scene by its id.
 pub fn of(world: &World, id: Id) -> Result<Entity, CommandError> {
     let entity = world.resource::<Ids>().get(id);
-    let entity = entity.ok_or(CommandError::NoEntity(id))?;
-    match world.get::<Camera3d>(entity) {
-        Some(_) => Ok(entity),
-        None => Err(CommandError::NoComponent("Camera3d".into())),
-    }
+    let entity = entity.ok_or(CommandError::NoEntity(id))?.whole();
+    let entity = entity.filter(|entity| world.get::<Camera3d>(*entity).is_some());
+    entity.ok_or_else(|| CommandError::NoComponent("Camera3d".into()))
 }
 
 /// The scene's camera: the one that its shots show, else the one with the lowest id that is not hidden.
@@ -191,19 +190,23 @@ pub fn put(world: &mut World, entity: Entity, to: Transform) {
 }
 
 /// Where an entity is in the world, by the Transforms as they are now. Bevy works its own answer out late in each frame.
-pub fn place(world: &World, entity: Entity) -> GlobalTransform {
+pub fn place(world: &World, entity: impl Into<Found>) -> GlobalTransform {
     place_below(world, entity, None)
 }
 
 /// Where an entity is, as one that it is below sees it.
-pub fn place_below(world: &World, entity: Entity, top: Option<Entity>) -> GlobalTransform {
+pub fn place_below(
+    world: &World,
+    entity: impl Into<Found>,
+    top: Option<Entity>,
+) -> GlobalTransform {
     let mut place = GlobalTransform::IDENTITY;
-    let mut above = Some(entity);
-    while let Some(entity) = above.filter(|above| Some(*above) != top) {
-        if let Some(transform) = world.get::<Transform>(entity) {
-            place = *transform * place;
+    let mut above = Some(entity.into());
+    while let Some(entity) = above.filter(|above| Some(*above) != top.map(Found::There)) {
+        if let Some(transform) = entity.transform(world) {
+            place = transform * place;
         }
-        above = world.get::<ChildOf>(entity).map(ChildOf::parent);
+        above = entity.above(world);
     }
     place
 }

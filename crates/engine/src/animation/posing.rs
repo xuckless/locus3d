@@ -4,18 +4,18 @@
 use std::collections::BTreeMap;
 use std::{fs, io};
 
-use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use locus_protocol::{CommandError, Id, Place, PoseFrom, Tool};
 use serde::{Deserialize, Serialize};
 
 use super::{Clip, put};
+use crate::bones::{self, Found};
 use crate::cameras::{self, HELP, eye_in_use, place};
 use crate::data_file::is_path;
 use crate::edit::{self, Gesture};
 use crate::execute::Using;
-use crate::ids::{Ids, owner};
+use crate::ids::owner;
 use crate::instance::{self, Inner, Templates};
 use crate::look::{self, Selection};
 use crate::script::Project;
@@ -49,28 +49,30 @@ struct Figure {
 }
 
 impl Figure {
-    fn of(world: &World, id: Id) -> Result<Self, CommandError> {
-        let known = world.resource::<Ids>();
-        let entity = known.get(id).ok_or(CommandError::NoEntity(id))?;
+    fn of(world: &mut World, id: Id) -> Result<Self, CommandError> {
+        let entity = bones::wake(world, id).ok_or(CommandError::NoEntity(id))?;
         let node = world.get::<Inner>(entity).and_then(|inner| inner.node);
         let node = node.and_then(|node| Some((node.model?, node.key)));
         let (model, from) = match node {
             Some((model, key)) => (model, Some(key).filter(|key| *key != model::ROOT)),
             None => (id, None),
         };
-        let entity = known.get(model).ok_or(CommandError::NoEntity(model))?;
+        let entity = bones::wake(world, model).ok_or(CommandError::NoEntity(model))?;
+        bones::hold_tree(world, entity);
+        let world = &*world;
         world
             .get::<model::Model>(entity)
             .ok_or_else(|| CommandError::NoComponent("Model".into()))?;
         let file = instance::file_at(world, entity).unwrap_or_default();
         let templates = world.resource::<Templates>();
         let nodes = model::nodes_of(world, model, entity);
-        let of = |(key, entity): (&Id, &Entity)| {
-            let above = world.get::<ChildOf>(*entity)?.parent();
+        let of = |(key, entity): (&Id, &Found)| {
+            let entity = entity.whole()?;
+            let above = world.get::<ChildOf>(entity)?.parent();
             let above = world.get::<Inner>(above).and_then(|inner| inner.node);
             let joint = Joint {
-                entity: *entity,
-                name: world.get::<Name>(*entity)?.to_string(),
+                entity,
+                name: world.get::<Name>(entity)?.to_string(),
                 above: above.map(|node| node.key).filter(|key| *key != model::ROOT),
                 rest: templates.transform(&file, *key)?,
             };
@@ -167,7 +169,7 @@ fn other_side(name: &str) -> String {
     other
 }
 
-pub fn save(world: &World, id: Id, file: &str) -> Result<(), CommandError> {
+pub fn save(world: &mut World, id: Id, file: &str) -> Result<(), CommandError> {
     let figure = Figure::of(world, id)?;
     let path = path(world, file)?;
     let mut pose = Pose::default();
@@ -440,16 +442,10 @@ fn joints(world: &mut World) -> Vec<(Id, Vec3, Option<Vec3>)> {
     let Some(Ok(figure)) = chosen.map(|id| Figure::of(world, id)) else {
         return Vec::new();
     };
-    let joints = figure.joints.values();
-    let parts = joints.filter_map(|joint| world.get::<Children>(joint.entity));
-    let skins = parts
-        .flatten()
-        .filter_map(|part| world.get::<SkinnedMesh>(*part));
-    let bones: bevy::ecs::entity::EntityHashSet =
-        skins.flat_map(|skin| &skin.joints).copied().collect();
+    let skeleton = world.resource::<Templates>().skeleton(&figure.file);
     let at = |entity: Entity| place(world, entity).translation();
     let mut all: Vec<(usize, &Id, &Joint)> = (figure.joints.iter())
-        .filter(|(_, joint)| bones.is_empty() || bones.contains(&joint.entity))
+        .filter(|(key, _)| (skeleton.as_ref()).is_none_or(|bones| bones.at(**key).is_some()))
         .map(|(key, joint)| (figure.line(*key).count(), key, joint))
         .collect();
     all.sort_by_key(|(depth, key, _)| (*depth, **key));

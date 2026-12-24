@@ -220,7 +220,7 @@ pub fn settle(world: &mut World) -> bool {
 /// Whether all of a cell that is there is shown: its ground comes later than its entities.
 fn is_whole(world: &World, spot: Spot) -> bool {
     let id = world.resource::<Streamed>().store.cells[&spot].id;
-    let cell = world.resource::<Ids>().get(id);
+    let cell = world.resource::<Ids>().whole(id);
     let below = cell.and_then(|cell| world.get::<Children>(cell));
     below.into_iter().flatten().all(|entity| {
         let is_ground = world.get::<Terrain>(*entity).is_some();

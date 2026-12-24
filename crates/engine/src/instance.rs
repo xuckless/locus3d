@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::animation::Clip;
 use crate::author::Authored;
+use crate::bones::{self, Bones, Skeleton};
 use crate::cells;
 use crate::edit::{self, History, Record, Records, Saved};
 use crate::ids::{Ids, SceneId};
@@ -45,7 +46,8 @@ pub struct Inner {
     /// Its id in the file that has it itself. Those of one file come in the order in which they were made.
     pub own: Id,
     pub parent: Id,
-    pub components: Components,
+    /// Most of a file's entities say the same wherever it stands, and share this.
+    pub components: Arc<Components>,
     pub node: Option<Node>,
 }
 
@@ -154,13 +156,21 @@ pub fn stamp(project: &Path, file: &str) -> Stamp {
 }
 
 #[derive(Clone)]
+struct InFile {
+    parent: Option<Id>,
+    components: Arc<Components>,
+}
+
+#[derive(Clone)]
 struct Template {
     /// Every entity in full, with its id in its own file, and with those of the files that stand in it.
-    records: BTreeMap<Id, (Record, Option<Node>, Id)>,
+    records: BTreeMap<Id, (InFile, Option<Node>, Id)>,
     /// Itself and all that stand in it, or that a model needs beside it.
     files: BTreeSet<String>,
     /// A model's animations.
     clips: Vec<Arc<Clip>>,
+    /// A model's bones.
+    skeleton: Option<Arc<Skeleton>>,
     /// What a model calls its materials.
     materials: Vec<String>,
     /// Keeps what a model looks like loaded while the scene may need it.
@@ -204,6 +214,11 @@ impl Templates {
     /// The animations of a file, if it is in use.
     pub fn clips(&self, file: &str) -> Option<&[Arc<Clip>]> {
         Some(&self.read.get(file)?.clips)
+    }
+
+    /// The bones of a model's file, if it is in use and has any.
+    pub fn skeleton(&self, file: &str) -> Option<Arc<Skeleton>> {
+        self.read.get(file)?.skeleton.clone()
     }
 
     /// What a model's file calls its materials, if it is in use.
@@ -305,7 +320,7 @@ impl Templates {
             self.stamps.insert(file.into(), stamp(source.project, file));
             let within = |error| format!("{}: {error}", above.join(" > "));
             let mut files = BTreeSet::from([file.to_owned()]);
-            let (records, clips, materials, look) = if model::is_model(file) {
+            let (records, clips, skeleton, materials, look) = if model::is_model(file) {
                 let model = model::read(file, source).map_err(within)?;
                 for beside in model.beside {
                     let stamp = stamp(source.project, &beside);
@@ -315,6 +330,7 @@ impl Templates {
                 (
                     model.records,
                     model.clips,
+                    model.skeleton,
                     model.materials,
                     Some(model.look),
                 )
@@ -323,7 +339,7 @@ impl Templates {
                 let records = (text.map_err(|error| error.to_string()))
                     .and_then(|text| scene::from_text(&text, source.kinds, source.registry, 0))
                     .map_err(within)?;
-                (records, Vec::new(), Vec::new(), None)
+                (records, Vec::new(), None, Vec::new(), None)
             };
             let has_cells = |saved: &Option<Saved>| matches!(saved, Some(Saved::Own(record)) if record.components.contains_key("Cells"));
             if records.values().any(has_cells) {
@@ -350,13 +366,18 @@ impl Templates {
                         (look.is_some().then_some(node), id)
                     }
                 };
-                (id, (record, node, own))
+                let in_file = InFile {
+                    parent: record.parent,
+                    components: Arc::new(record.components),
+                };
+                (id, (in_file, node, own))
             };
             let placed = self.place(&records, |_| None, |_, _| false).into_iter();
             let template = Template {
                 records: placed.map(part).collect(),
                 files,
                 clips,
+                skeleton,
                 materials,
                 _look: look.clone(),
                 moved: BTreeMap::new(),
@@ -396,22 +417,28 @@ impl Templates {
                 file.iter().flat_map(|file| &self.read[file].records)
             {
                 let parent = record.parent.map_or(*id, |parent| inner_id(*id, parent));
-                let mut components = record.components.clone();
+                let mut components = Components::clone(&record.components);
                 signal::move_targets(&mut components, *id);
-                let inner = (
-                    inner_id(*id, *inner),
-                    Inner {
-                        instance: *id,
-                        own: *own,
-                        parent,
-                        components,
-                        node: node.map(|node| Node {
-                            model: Some(node.model.map_or(*id, |model| inner_id(*id, model))),
-                            key: node.key,
-                        }),
+                let is_same = components == *record.components;
+                let brought = Inner {
+                    instance: *id,
+                    own: *own,
+                    parent,
+                    components: match is_same {
+                        true => record.components.clone(),
+                        false => Arc::new(components.clone()),
                     },
-                );
-                placed.insert(inner.0, Placed::inner(inner.1));
+                    node: node.map(|node| Node {
+                        model: Some(node.model.map_or(*id, |model| inner_id(*id, model))),
+                        key: node.key,
+                    }),
+                };
+                let parent = Some(parent);
+                let entity = Placed {
+                    record: Record { parent, components },
+                    inner: Some(brought),
+                };
+                placed.insert(inner_id(*id, *inner), entity);
             }
             placed.insert(
                 *id,
@@ -480,7 +507,7 @@ impl Placed {
         Self {
             record: Record {
                 parent: Some(inner.parent),
-                components: inner.components.clone(),
+                components: Components::clone(&inner.components),
             },
             inner: Some(inner),
         }
@@ -552,8 +579,9 @@ pub fn refresh(world: &mut World) {
 /// stays away.
 fn renew(world: &mut World, old: &Templates, renewed: &[String]) {
     mode::finish_easing(world);
+    bones::open_all(world);
     for id in world.resource::<Ids>().all() {
-        let live = |id: Id| world.resource::<Ids>().get(id);
+        let live = |id: Id| world.resource::<Ids>().whole(id);
         let inner = |id: Id| world.get::<Inner>(live(id)?);
         let Some(entity) = live(id).filter(|_| inner(id).is_none()) else {
             continue;
@@ -597,6 +625,7 @@ pub fn show_live(
     let wanted = (nodes.iter().map(normal)).collect::<Result<_, CommandError>>()?;
     if world.resource::<Game>().mode() != Mode::Edit {
         mode::finish_easing(world);
+        bones::open_all(world);
     }
     let file = model::name_of(model);
     let moves = world.resource_mut::<Templates>().move_nodes(&file, &wanted);
@@ -616,7 +645,7 @@ pub fn show_live(
         else {
             continue;
         };
-        let file = (models.entry(of)).or_insert_with(|| file_at(world, ids.get(of)?));
+        let file = (models.entry(of)).or_insert_with(|| file_at(world, ids.whole(of)?));
         let Some(Move { from, to }) = (file.as_ref()).and_then(|file| moves.get(file)?.get(&key))
         else {
             continue;
@@ -626,7 +655,7 @@ pub fn show_live(
             continue;
         }
         let mut inner = inner.clone();
-        inner.components.insert(PLACE.into(), to.clone());
+        Arc::make_mut(&mut inner.components).insert(PLACE.into(), to.clone());
         let mut record = edit::read(world, id.0).expect("it has an id");
         let is_thrown = runs && record.components.get("RigidBody") == Some(&json!("Dynamic"));
         if record.components.get(PLACE) == Some(from) && !is_thrown {
@@ -669,7 +698,8 @@ impl Templates {
                 let Some((record, ..)) = template.records.get_mut(&key) else {
                     continue;
                 };
-                let now = (record.components.get_mut(PLACE)).expect("every node has one");
+                let components = Arc::make_mut(&mut record.components);
+                let now = components.get_mut(PLACE).expect("every node has one");
                 let from = std::mem::replace(now, goal.clone());
                 if wanted.contains_key(&key) {
                     let in_file = in_file.get(&key).unwrap_or(&from);
@@ -699,10 +729,10 @@ impl Templates {
                 }) = node
                     && let Some(Move { from, to }) =
                         (models.get(of)).and_then(|file| moves.get(file)?.get(key))
-                    && let Some(now) = record.components.get_mut(PLACE)
-                    && now == from
+                    && record.components.get(PLACE) == Some(from)
                 {
-                    *now = to.clone();
+                    let components = Arc::make_mut(&mut record.components);
+                    components.insert(PLACE.into(), to.clone());
                 }
             }
         }
@@ -743,7 +773,8 @@ impl Templates {
 /// The names of the animations that an entity's model has.
 pub fn animations(world: &World, id: Id) -> Result<Vec<Animation>, CommandError> {
     let entity = (world.resource::<Ids>().get(id)).ok_or(CommandError::NoEntity(id))?;
-    let path = world.get(entity).map(|Model(path)| path.as_str());
+    let path = (entity.whole()).and_then(|entity| world.get(entity));
+    let path = path.map(|Model(path)| path.as_str());
     let path = path.ok_or_else(|| CommandError::NoComponent("Model".into()))?;
     Ok(match path {
         "" => Vec::new(),
@@ -761,7 +792,7 @@ pub fn animations(world: &World, id: Id) -> Result<Vec<Animation>, CommandError>
 pub fn outgrown(world: &mut World, records: &Records) -> Vec<Entity> {
     let mut old = Vec::new();
     for (id, saved) in records {
-        let Some(entity) = world.resource::<Ids>().get(*id) else {
+        let Some(entity) = world.resource::<Ids>().whole(*id) else {
             continue;
         };
         if let Some(Saved::Own(record)) = saved
@@ -771,6 +802,8 @@ pub fn outgrown(world: &mut World, records: &Records) -> Vec<Entity> {
         {
             let children = world.get::<Children>(entity).into_iter().flatten();
             old.extend(children.filter(|child| world.get::<Inner>(**child).is_some()));
+            // With those that are folded.
+            world.entity_mut(entity).remove::<Bones>();
         }
     }
     let mut below = old.clone();

@@ -13,6 +13,7 @@ use locus_protocol::{Components, Id};
 use serde_json::Value;
 
 use crate::animation::ease;
+use crate::bones::Found;
 use crate::cameras::place;
 use crate::character::{self, Character, Stance, Steer};
 use crate::ids::SceneId;
@@ -395,10 +396,9 @@ fn struck(
         let bone = model::nodes_of(world, id, entity)
             .get(&model::key(&hit.bone))
             .copied();
-        let line = std::iter::successors(bone, |bone| {
-            world.get::<ChildOf>(*bone).map(ChildOf::parent)
-        });
-        let mut found = line.map(|bone| pieces.iter().position(|piece| piece.bone == bone));
+        let line = std::iter::successors(bone, |bone: &Found| bone.above(world));
+        let is = |bone: Found| move |piece: &pieces::Piece| Found::There(piece.bone) == bone;
+        let mut found = line.map(|bone| pieces.iter().position(is(bone)));
         found.find_map(|piece| piece)
     };
     let piece = piece.ok_or_else(|| {

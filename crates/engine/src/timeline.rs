@@ -11,7 +11,7 @@ use crate::author::{Authored, Kind};
 use crate::edit::{self, Gesture};
 use crate::ids::{Ids, SceneId};
 use crate::mode::Game;
-use crate::{TICK_HZ, animation, cameras, gizmo, origin, signal};
+use crate::{TICK_HZ, animation, bones, cameras, gizmo, origin, signal};
 
 /// Changes fields of entities by keys while the game runs, such as a door's Transform or a light's intensity. It emits each
 /// mark by its name when it comes to it, and "ended" at the end, unless it is looped. What it moves stays where the last key
@@ -385,10 +385,9 @@ pub fn show(world: &mut World, id: Id, seconds: Option<f32>) -> Result<(), Comma
 
 fn timeline(world: &World, id: Id) -> Result<(Entity, &Timeline), CommandError> {
     let entity = world.resource::<Ids>().get(id);
-    let entity = entity.ok_or(CommandError::NoEntity(id))?;
-    let timeline = world.get::<Timeline>(entity);
-    let timeline = timeline.ok_or_else(|| CommandError::NoComponent("Timeline".into()))?;
-    Ok((entity, timeline))
+    let entity = entity.ok_or(CommandError::NoEntity(id))?.whole();
+    let timeline = entity.and_then(|entity| Some((entity, world.get::<Timeline>(entity)?)));
+    timeline.ok_or_else(|| CommandError::NoComponent("Timeline".into()))
 }
 
 /// The timeline that is shown now, and when.
@@ -567,7 +566,7 @@ pub fn key(
         .resource::<Shown>()
         .at
         .filter(|(shown, _)| *shown == id);
-    let entity = world.resource::<Ids>().get(keyed.entity);
+    let entity = world.resource::<Ids>().whole(keyed.entity);
     let entity = entity.ok_or(CommandError::NoEntity(keyed.entity))?;
     if keyed.field.is_none() && keyed.value.is_some() {
         return Err(CommandError::BadValue(
@@ -620,7 +619,7 @@ fn put_on(world: &mut World) {
     let tracks = timeline.tracks.clone();
     let mut before = Vec::new();
     for track in tracks {
-        let entity = world.resource::<Ids>().get(Id(track.entity));
+        let entity = world.resource::<Ids>().whole(Id(track.entity));
         // The hand that moves one has it for now.
         let entity = entity.filter(|_| !gizmo::holds(world, Id(track.entity)));
         let (Some(entity), Some(worth)) = (entity, track.at(seconds)) else {
@@ -698,7 +697,7 @@ fn play(world: &mut World) {
         // Where it begins it is put, and does not fly there.
         let jumps = passed.is_none_or(|passed| passed >= tick);
         for track in &timeline.tracks {
-            let entity = world.resource::<Ids>().get(Id(track.entity));
+            let entity = bones::wake(world, Id(track.entity));
             let worth = track.at((f64::from(tick) / TICK_HZ) as f32);
             // One that is gone, or in a cell that is away, has no part in it.
             let (Some(entity), Some(worth)) = (entity, worth) else {
@@ -746,7 +745,7 @@ fn carriers(world: &World, timeline: &Timeline) -> Vec<Entity> {
     let ids = world.resource::<Ids>();
     let of_place = (timeline.tracks.iter()).filter(|track| track.component == TRANSFORM);
     let mut bodies: Vec<Entity> = of_place
-        .filter_map(|track| ids.get(Id(track.entity)))
+        .filter_map(|track| ids.whole(Id(track.entity)))
         .filter(|entity| is_carrier(world, *entity))
         .collect();
     bodies.sort();

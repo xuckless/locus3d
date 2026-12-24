@@ -98,5 +98,6 @@ pub fn person() -> Vec<u8> {
             })
         })
         .collect();
-    glb(json!(nodes), json!({}))
+    let joints: Vec<usize> = (0..nodes.len()).collect();
+    glb(json!(nodes), json!({"skins": [{"joints": joints}]}))
 }

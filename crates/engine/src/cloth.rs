@@ -21,6 +21,7 @@ use locus_protocol::Id;
 use locus_soft::{Around, Block, Goal, Ground, PATCH, Pose, Shape as Sewn, Start};
 
 use crate::animation::share;
+use crate::bones::{Bones, Skin};
 use crate::cameras::place;
 use crate::effect::ground;
 use crate::environment::Environment;
@@ -458,11 +459,17 @@ fn matrices(
     binds: &Assets<SkinnedMeshInverseBindposes>,
     part: Entity,
 ) -> Vec<Affine3A> {
-    let skin = world.get::<SkinnedMesh>(part);
-    let skin = skin.and_then(|skin| Some((skin, binds.get(&skin.inverse_bindposes)?)));
+    let own = world.get::<SkinnedMesh>(part);
+    let binds = own.and_then(|own| binds.get(&own.inverse_bindposes));
+    let skin = world.get::<Skin>(part);
+    let skin = skin.and_then(|skin| Some((skin, world.get::<Bones>(skin.figure)?, binds?)));
     match skin {
-        Some((skin, binds)) => (skin.joints.iter().zip(binds.iter()))
-            .map(|(bone, bind)| place(world, *bone).affine() * Affine3A::from_mat4(*bind))
+        Some((skin, bones, binds)) => (skin.bones.iter().zip(binds.iter()))
+            .map(|(bone, bind)| {
+                let bone = bone.and_then(|bone| bones.found(skin.figure, bone));
+                let place = bone.map_or(Affine3A::IDENTITY, |bone| place(world, bone).affine());
+                place * Affine3A::from_mat4(*bind)
+            })
             .collect(),
         None => vec![place(world, part).affine()],
     }
@@ -496,7 +503,7 @@ fn begin(
     let of = world
         .get::<Inner>(entity)
         .and_then(|inner| inner.node?.model);
-    let figure = of.and_then(|of| Some((of, world.resource::<Ids>().get(of)?)));
+    let figure = of.and_then(|of| Some((of, world.resource::<Ids>().whole(of)?)));
     let goals = cut.goals(&matrices);
     let body = figure.map(|(id, figure)| pieces::body(world, id, figure, 1.0).pieces);
     let forms = body.into_iter().flatten().flat_map(|piece| {

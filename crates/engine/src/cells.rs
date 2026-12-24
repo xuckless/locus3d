@@ -22,6 +22,7 @@ use rayon::prelude::*;
 use serde_json::json;
 
 use crate::author::Authored;
+use crate::bones::Bones;
 use crate::cameras::{self, place};
 use crate::character::Character;
 use crate::edit::{self, History, Ready, Record, Records, Saved};
@@ -653,7 +654,7 @@ fn pinned(world: &World) -> BTreeSet<Spot> {
     let selected = world.resource::<Selection>().0.iter();
     let spot = |id: &Id| {
         let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
-        let mut above = std::iter::successors(ids.get(*id), above);
+        let mut above = std::iter::successors(ids.whole(*id), above);
         let cell = above.find(|entity| world.get::<Cell>(*entity).is_some())?;
         let grid = world.get::<SceneId>(world.get::<ChildOf>(cell)?.parent())?;
         Some((grid.0, world.get::<Cell>(cell)?.key()))
@@ -763,10 +764,16 @@ pub fn touch<'a>(world: &mut World, ids: impl Iterator<Item = &'a Id>) {
 
 /// All that is in a cell which is there, itself among them.
 fn ids_in(world: &World, cell: Id) -> Vec<Id> {
-    let mut below: Vec<Entity> = world.resource::<Ids>().get(cell).into_iter().collect();
+    let mut below: Vec<Entity> = world.resource::<Ids>().whole(cell).into_iter().collect();
     let mut ids = Vec::new();
     while let Some(entity) = below.pop() {
         ids.extend(world.get::<SceneId>(entity).map(|id| id.0));
+        let bones = world.get::<Bones>(entity).into_iter();
+        ids.extend(
+            bones
+                .flat_map(|bones| bones.all_folded(entity))
+                .map(|(id, ..)| id),
+        );
         below.extend(world.get::<Children>(entity).into_iter().flatten());
     }
     ids
@@ -803,7 +810,7 @@ fn put_away(world: &mut World, spot: Spot) {
     };
     let mut known = streamed.store.cells[&spot].clone();
     note(world, &mut known, &was);
-    let cell = (world.resource::<Ids>().get(known.id)).expect("it is here");
+    let cell = (world.resource::<Ids>().whole(known.id)).expect("it is here");
     (world.resource_mut::<Streamed>().store.cells).insert(spot, known);
     world.entity_mut(cell).despawn();
     world.resource_mut::<History>().revision += 1;
@@ -812,12 +819,12 @@ fn put_away(world: &mut World, spot: Spot) {
 /// Gives what has left a cell to the one that it is in now.
 fn send_on(world: &mut World, (cells, key): Spot) {
     let ids = world.resource::<Ids>();
-    let Some(size) = (ids.get(cells)).and_then(|cells| Some(world.get::<Cells>(cells)?.size))
+    let Some(size) = (ids.whole(cells)).and_then(|cells| Some(world.get::<Cells>(cells)?.size))
     else {
         return;
     };
     let cell = world.resource::<Streamed>().store.cells[&(cells, key)].id;
-    let below = ids.get(cell).and_then(|cell| world.get::<Children>(cell));
+    let below = ids.whole(cell).and_then(|cell| world.get::<Children>(cell));
     let gone: Vec<(Entity, [i32; 2], Vec3)> = (below.into_iter().flatten())
         .filter(|child| world.get::<SceneId>(**child).is_some())
         .filter_map(|child| {
@@ -846,7 +853,7 @@ fn send_on(world: &mut World, (cells, key): Spot) {
             adopt(world);
         }
         let known = world.resource::<Streamed>().store.cells.get(&spot);
-        let parent = known.and_then(|known| world.resource::<Ids>().get(known.id));
+        let parent = known.and_then(|known| world.resource::<Ids>().whole(known.id));
         // Where that one is broken it stays with the old.
         let Some(parent) = parent else { continue };
         world.entity_mut(entity).insert(ChildOf(parent));
@@ -1058,7 +1065,7 @@ pub fn settle(world: &mut World, command: &Command) -> bool {
     }
     let from = match command {
         Command::Look { from, camera } | Command::Screenshot { from, camera, .. } => {
-            let camera = camera.and_then(|camera| world.resource::<Ids>().get(camera));
+            let camera = camera.and_then(|camera| world.resource::<Ids>().whole(camera));
             let camera = camera.map(|camera| origin::true_place(world, camera).translation);
             from.map(|from| from.eye)
                 .or(camera.map(|at| at.as_vec3().to_array()))

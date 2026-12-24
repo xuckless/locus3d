@@ -26,7 +26,6 @@ use crate::brush::Sweep;
 use crate::cameras::{self, Eye, eye_in_use};
 use crate::gizmo;
 use crate::ids::Ids;
-use crate::instance::Inner;
 use crate::look::{self, Selection};
 use crate::mode::Game;
 use crate::{execute, interface, shots};
@@ -204,7 +203,7 @@ fn click(world: &mut World, at: Vec2) {
 fn meant(world: &World, hit: Id) -> Id {
     let model = |id: Id| {
         let entity = world.resource::<Ids>().get(id)?;
-        world.get::<Inner>(entity)?.node?.model
+        entity.inner(world)?.node?.model
     };
     let chosen = &world.resource::<Selection>().0;
     let of = model(hit);
@@ -217,7 +216,7 @@ fn middle(world: &World) -> Option<Vec3> {
     let ids = world.resource::<Ids>();
     let place = |id: &Id| {
         world
-            .get::<GlobalTransform>(ids.get(*id)?)
+            .get::<GlobalTransform>(ids.whole(*id)?)
             .map(GlobalTransform::translation)
     };
     let places: Vec<Vec3> = world

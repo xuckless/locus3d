@@ -25,6 +25,7 @@ use common::Engine;
 use image::{ImageFormat, RgbImage};
 use locus_cook::{Did, Format, cook};
 use locus_engine::Screen;
+use locus_engine::bones::Skin;
 use locus_engine::levels::Far;
 use locus_engine::script::Project;
 use locus_protocol::{Entity, Reply};
@@ -379,11 +380,12 @@ fn a_figure_that_is_cooked_while_it_is_shown_keeps_its_shape() {
         engine.0.update();
         let world = engine.0.world_mut();
         is_cooked = world.query::<&Far>().iter(world).next().is_some();
-        let mut skins = world.query::<&SkinnedMesh>();
+        let mut skins = world.query::<(&Skin, &SkinnedMesh)>();
         let binds = world.resource::<Assets<SkinnedMeshInverseBindposes>>();
-        for skin in skins.iter(world) {
-            let binds = binds.get(&skin.inverse_bindposes).unwrap();
-            assert_eq!(skin.joints.len(), binds.len());
+        for (skin, own) in skins.iter(world) {
+            let binds = binds.get(&own.inverse_bindposes).unwrap();
+            assert_eq!(skin.bones.len(), binds.len());
+            assert!(skin.bones.iter().all(Option::is_some));
         }
     }
 }

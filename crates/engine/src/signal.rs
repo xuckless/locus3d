@@ -183,7 +183,9 @@ pub fn emit(
     data: impl FnOnce(&World) -> Value,
 ) -> Result<(), CommandError> {
     let entity = world.resource::<Ids>().get(from);
-    let entity = entity.ok_or(CommandError::NoEntity(from))?;
+    let Some(entity) = entity.ok_or(CommandError::NoEntity(from))?.whole() else {
+        return Ok(());
+    };
     let connections = world.get::<Connections>(entity).into_iter();
     let heard: Vec<Connection> = (connections.flat_map(|connections| &connections.0))
         .filter(|connection| connection.signal == signal)

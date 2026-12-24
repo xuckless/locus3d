@@ -173,6 +173,17 @@ impl Engine {
         }
     }
 
+    /// The first entity of a name.
+    pub fn named(&mut self, name: &str) -> Id {
+        let Reply::Entities(all) = self.call(json!({"do": "query", "with": ["Name"]})) else {
+            panic!("query answers with entities");
+        };
+        let found = all.iter().find(|one| one.name.as_deref() == Some(name));
+        found
+            .unwrap_or_else(|| panic!("nothing is called {name:?}"))
+            .id
+    }
+
     /// Everything there is to know about the scene.
     pub fn scene(&mut self) -> Vec<Entity> {
         let Reply::Entities(all) = self.call(json!({"do": "query"})) else {

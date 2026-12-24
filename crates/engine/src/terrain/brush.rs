@@ -11,6 +11,7 @@ use serde_json::json;
 use super::files::{Files, Raster, SQUARE, Squares, put};
 use super::tiles::Name;
 use super::{Ground, LAYERS, Lands, Terrain, pictures, tiles};
+use crate::bones;
 use crate::cameras::place;
 use crate::edit::{self, Gesture, State};
 use crate::ids::Ids;
@@ -201,7 +202,7 @@ fn free_name(world: &World, kind: &str, heights: &str) -> String {
 
 /// Whether a terrain is still being read, so that sculpting it has to wait.
 pub fn waits(world: &mut World, id: Id) -> bool {
-    let entity = world.resource::<Ids>().get(id);
+    let entity = world.resource::<Ids>().whole(id);
     entity.is_some_and(|entity| world.get::<Terrain>(entity).is_some()) && !super::settle(world)
 }
 
@@ -299,7 +300,7 @@ pub fn sculpt(
         Along::Line(places) => (*places, false),
         Along::Move(ends) => (&ends[..], true),
     };
-    let entity = (world.resource::<Ids>().get(id)).ok_or(CommandError::NoEntity(id))?;
+    let entity = bones::wake(world, id).ok_or(CommandError::NoEntity(id))?;
     let mut terrain = (world.get::<Terrain>(entity).cloned())
         .ok_or_else(|| CommandError::NoComponent("Terrain".into()))?;
     let is_finite = along.iter().all(|at| Vec3::from(*at).is_finite());

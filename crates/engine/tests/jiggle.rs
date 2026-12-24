@@ -43,7 +43,11 @@ impl Stage {
             {"name": "Two", "translation": [0, 0, LINK], "children": [3]},
             {"name": "Three", "translation": [0, 0, LINK]},
         ]);
-        put(dir.path(), "animal.glb", &glb(bones, json!({})));
+        put(
+            dir.path(),
+            "animal.glb",
+            &glb(bones, json!({"skins": [{"joints": [0, 1, 2, 3]}]})),
+        );
         let mut engine = Engine::new();
         engine.0.insert_resource(Project(dir.path().into()));
         let mut chain = chain.clone();

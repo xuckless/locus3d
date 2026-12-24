@@ -17,6 +17,7 @@ use super::field::{self, Field};
 use super::files::{Files, Raster};
 use super::scatter::Scatter;
 use super::{Ground, Lands, Terrain};
+use crate::bones;
 use crate::edit::{self, Gesture};
 use crate::ids::{Ids, SceneId};
 use crate::instance::Inner;
@@ -169,7 +170,7 @@ pub fn stitch(field: &mut Field, terrain: &Terrain, strips: &[Strip]) {
 
 /// The terrains of a land that are there. For one that is no tile only itself.
 pub fn of_land(world: &mut World, id: Id) -> Vec<(Id, Entity)> {
-    let Some(entity) = world.resource::<Ids>().get(id) else {
+    let Some(entity) = world.resource::<Ids>().whole(id) else {
         return Vec::new();
     };
     let Some(own) = world.get::<Terrain>(entity).cloned() else {
@@ -222,7 +223,7 @@ fn cut(raster: &Raster, tile: UVec2, across: u32, side: u32) -> Raster {
 pub fn split(world: &mut World, id: Id, across: u32) -> Result<Reply, CommandError> {
     const MOST: u32 = 64;
     let bad = |error: String| Err(CommandError::BadValue(error));
-    let entity = (world.resource::<Ids>().get(id)).ok_or(CommandError::NoEntity(id))?;
+    let entity = bones::wake(world, id).ok_or(CommandError::NoEntity(id))?;
     let terrain = (world.get::<Terrain>(entity).cloned())
         .ok_or_else(|| CommandError::NoComponent("Terrain".into()))?;
     if world.get::<Inner>(entity).is_some() {

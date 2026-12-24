@@ -16,15 +16,17 @@ use bevy::ecs::world::DeferredWorld;
 use bevy::gltf::extensions::{
     ErasedGltfExtensionHandler, GltfExtensionHandler, GltfExtensionHandlers,
 };
-use bevy::gltf::{Gltf, GltfLoaderSettings, gltf};
+use bevy::gltf::{Gltf, GltfExtras, GltfLoaderSettings, gltf};
 use bevy::math::Affine3A;
 use bevy::mesh::PrimitiveTopology;
+use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAsset;
 use locus_protocol::{Components, Id};
 use serde_json::{Value, json};
 
 use crate::animation::{self, Clip};
+use crate::bones::{self, Bones, Found, Skeleton, Skin};
 use crate::edit::{Record, Records, Saved, complete};
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Source, Templates};
@@ -140,6 +142,7 @@ pub fn is_model(name: &str) -> bool {
 pub struct Read {
     pub records: Records,
     pub clips: Vec<Arc<Clip>>,
+    pub skeleton: Option<Arc<Skeleton>>,
     /// What it calls its materials.
     pub materials: Vec<String>,
     /// The files it needs beside it, by their paths in the project.
@@ -184,6 +187,10 @@ pub fn read(name: &str, source: Source) -> Result<Read, String> {
     let keys: HashMap<usize, Id> = (nodes.iter())
         .map(|node| (node.node.index(), node.key))
         .collect();
+    let skeleton = Skeleton::read(
+        &gltf,
+        (nodes.iter()).map(|node| (node.node.index(), node.key, node.parent)),
+    );
     for Node { node, key, parent } in nodes {
         let (translation, rotation, scale) = node.transform().decomposed();
         let place = json!({"translation": translation, "rotation": rotation, "scale": scale});
@@ -213,6 +220,7 @@ pub fn read(name: &str, source: Source) -> Result<Read, String> {
     Ok(Read {
         records,
         clips: animation::read(source.project, file, &bytes, &gltf, key)?,
+        skeleton,
         materials: (gltf.materials().filter_map(|material| material.name()))
             .map(str::to_owned)
             .collect(),
@@ -320,7 +328,7 @@ pub fn plugin(app: &mut App) {
         .add_observer(|model: On<Remove<Model>>, mut commands: Commands| {
             commands
                 .entity(model.entity)
-                .try_remove::<(Look, Loading)>();
+                .try_remove::<(Look, Loading, Bones)>();
         })
         .add_systems(
             PreUpdate,
@@ -337,9 +345,12 @@ pub fn plugin(app: &mut App) {
 }
 
 fn load(assets: &AssetServer, project: &Path, file: &str) -> Handle<Gltf> {
-    // The game has cameras of its own.
+    // The game has cameras of its own, and plays the animations itself.
     (assets.load_builder())
-        .with_settings(|settings: &mut GltfLoaderSettings| settings.load_cameras = false)
+        .with_settings(|settings: &mut GltfLoaderSettings| {
+            settings.load_cameras = false;
+            settings.load_animations = false;
+        })
         // The project may be another directory than the one Bevy takes assets from.
         .load(AssetPath::from_path_buf(project.join(file)))
 }
@@ -517,7 +528,7 @@ pub fn settle(world: &mut World) -> bool {
 
 /// What `nodes_of` found for a model, until something is hung elsewhere below it.
 #[derive(Component)]
-struct Nodes(Option<Arc<BTreeMap<Id, Entity>>>);
+struct Nodes(Option<Arc<BTreeMap<Id, Found>>>);
 
 /// Something is hung below another, or no longer is: whoever is above has to look again.
 fn forget(world: &mut DeferredWorld, entity: Entity) {
@@ -531,7 +542,7 @@ fn forget(world: &mut DeferredWorld, entity: Entity) {
 }
 
 /// The nodes of a model as `nodes_of` has them, looked up once.
-pub fn live_nodes(world: &mut World, model: Id, entity: Entity) -> Arc<BTreeMap<Id, Entity>> {
+pub fn live_nodes(world: &mut World, model: Id, entity: Entity) -> Arc<BTreeMap<Id, Found>> {
     let known = world.get::<Nodes>(entity).and_then(|nodes| nodes.0.clone());
     known.unwrap_or_else(|| {
         let nodes = Arc::new(nodes_of(world, model, entity));
@@ -540,9 +551,11 @@ pub fn live_nodes(world: &mut World, model: Id, entity: Entity) -> Arc<BTreeMap<
     })
 }
 
-/// The entities that a model's nodes are, by their ids in its file. Those that the game put elsewhere are not among them.
-pub fn nodes_of(world: &World, model: Id, entity: Entity) -> BTreeMap<Id, Entity> {
-    let mut nodes = BTreeMap::new();
+/// What a model's nodes are, by their ids in its file. Those that the game put elsewhere are not among them.
+pub fn nodes_of(world: &World, model: Id, entity: Entity) -> BTreeMap<Id, Found> {
+    let bones = world.get::<Bones>(entity).into_iter();
+    let folded = bones.flat_map(|bones| bones.all_folded(entity));
+    let mut nodes: BTreeMap<Id, Found> = folded.map(|(_, key, bone)| (key, bone)).collect();
     let mut below = vec![entity];
     while let Some(entity) = below.pop() {
         for child in world.get::<Children>(entity).into_iter().flatten() {
@@ -553,7 +566,7 @@ pub fn nodes_of(world: &World, model: Id, entity: Entity) -> BTreeMap<Id, Entity
             if let Some(node) = world.get::<Inner>(*child).and_then(|inner| inner.node)
                 && node.model == Some(model)
             {
-                nodes.insert(node.key, *child);
+                nodes.insert(node.key, Found::There(*child));
             }
         }
     }
@@ -571,7 +584,16 @@ fn dress(world: &mut World, model: Id, entity: Entity, look: &Handle<Gltf>) {
     else {
         return;
     };
-    let nodes = nodes_of(world, model, entity);
+    let file = name_of(path);
+    bones::open(world, entity);
+    let nodes: BTreeMap<Id, Entity> = (nodes_of(world, model, entity).into_iter())
+        .filter_map(|(key, node)| Some((key, node.whole()?)))
+        .collect();
+    let skeleton = world.resource::<Templates>().skeleton(&file);
+    if let Some(skeleton) = &skeleton {
+        let bones = Bones::new(skeleton.clone(), |key| nodes.get(&key).copied());
+        world.entity_mut(entity).insert(bones);
+    }
     let old: Vec<Entity> = (nodes.values())
         .flat_map(|node| world.get::<Children>(*node).into_iter().flatten())
         .copied()
@@ -607,9 +629,24 @@ fn dress(world: &mut World, model: Id, entity: Entity, look: &Handle<Gltf>) {
             error!("the model of entity {} can't be shown: {error}", model.0);
         }
         for (part, PartOf(node)) in parts.iter(made) {
-            if let (Some(part), Some(node)) = (map.get(&part), map.get(node)) {
-                world.entity_mut(*part).insert((Part, ChildOf(*node)));
+            let (Some(live), Some(node)) = (map.get(&part), map.get(node)) else {
+                continue;
+            };
+            let mut live = world.entity_mut(*live);
+            if let (Some(skin), Some(skeleton)) = (made.get::<SkinnedMesh>(part), &skeleton) {
+                let bone = |joint: &Entity| skeleton.at(made.get::<Key>(*joint)?.0);
+                live.insert((
+                    Skin {
+                        figure: entity,
+                        bones: skin.joints.iter().map(bone).collect(),
+                    },
+                    SkinnedMesh {
+                        joints: bones::no_joints(skin.joints.len()),
+                        ..skin.clone()
+                    },
+                ));
             }
+            live.insert((Part, ChildOf(*node)));
         }
         for stray in strays {
             world.despawn(stray);
@@ -727,6 +764,8 @@ impl GltfExtensionHandler for Keys {
                 .entity_mut(node)
                 .remove::<(ChildOf, Name, Transform, GlobalTransform)>()
                 .remove::<(Visibility, InheritedVisibility, ViewVisibility)>()
+                // Read by the engine itself.
+                .remove::<GltfExtras>()
                 .insert(Key(keys[&index]));
         }
         world.despawn(root);
@@ -810,7 +849,7 @@ pub fn is_loading(world: &World, entity: Entity) -> bool {
     let of = (world.get::<Inner>(entity)).and_then(|inner| inner.node?.model);
     let model = match of {
         // Nodes may be put into the world before their model.
-        Some(model) => world.resource::<Ids>().get(model),
+        Some(model) => world.resource::<Ids>().whole(model),
         None => Some(entity),
     };
     model.is_none_or(|model| {

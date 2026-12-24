@@ -10,6 +10,7 @@ use locus_protocol::{Amount, Command, CommandError, Components, Id, Level, Reply
 use serde_json::Value;
 
 use crate::author::Authored;
+use crate::bones::{self, Found};
 use crate::character::Stance;
 use crate::ids::{Ids, owner};
 use crate::origin::{self, Origin};
@@ -50,9 +51,15 @@ fn told(error: CommandError) -> String {
     error.to_string()
 }
 
-fn entity(world: &World, id: u64) -> Outcome<Entity> {
+/// To be read.
+fn found(world: &World, id: u64) -> Outcome<Found> {
     let found = world.resource::<Ids>().get(Id(id));
     found.ok_or_else(|| told(CommandError::NoEntity(Id(id))))
+}
+
+/// To be changed.
+fn entity(world: &mut World, id: u64) -> Outcome<Entity> {
+    bones::wake(world, Id(id)).ok_or_else(|| told(CommandError::NoEntity(Id(id))))
 }
 
 fn vec3((x, y, z): wit::physics::Vec3) -> Outcome<Vec3> {
@@ -63,10 +70,10 @@ fn vec3((x, y, z): wit::physics::Vec3) -> Outcome<Vec3> {
 
 /// The body of an entity, if it is of a kind that `fits`.
 fn body(world: &World, id: u64, fits: fn(&RigidBody) -> bool, needs: &str) -> Outcome<Entity> {
-    let entity = entity(world, id)?;
-    match world.get::<RigidBody>(entity) {
-        Some(body) if fits(body) => Ok(entity),
-        Some(body) => Err(format!("entity {id} has a {body:?} RigidBody; {needs}")),
+    let entity = found(world, id)?.whole();
+    match entity.and_then(|entity| Some((entity, world.get::<RigidBody>(entity)?))) {
+        Some((entity, body)) if fits(body) => Ok(entity),
+        Some((_, body)) => Err(format!("entity {id} has a {body:?} RigidBody; {needs}")),
         None => Err(format!("entity {id} has no RigidBody; {needs}")),
     }
 }
@@ -120,12 +127,15 @@ impl wit::entities::Host for Host {
 
     fn get(&mut self, id: u64, component: String) -> Outcome<Option<String>> {
         let world = self.world()?;
-        let entity = entity(world, id)?;
+        let found = found(world, id)?;
         let registry = world.resource::<AppTypeRegistry>().read();
         let kind = world.resource::<Authored>().find(&component);
         let kind = kind.map_err(told)?;
-        let value = kind.capture(&registry, world.entity(entity));
-        Ok(value.map(|value| origin::seen(world, entity, kind.name, value).to_string()))
+        let value = found.value(world, kind, &registry);
+        Ok(value.map(|value| match found.whole() {
+            Some(entity) => origin::seen(world, entity, kind.name, value).to_string(),
+            None => value.to_string(),
+        }))
     }
 
     /// Straight into the world, unlike the other changes: this is what games do most.
@@ -187,8 +197,7 @@ impl wit::entities::Host for Host {
 
     fn place(&mut self, id: u64) -> Outcome<wit::entities::Vec3> {
         let world = self.world()?;
-        let entity = entity(world, id)?;
-        let place = cameras::place(world, entity).translation();
+        let place = cameras::place(world, found(world, id)?).translation();
         Ok((place + world.resource::<Origin>().0).into())
     }
 
@@ -196,10 +205,13 @@ impl wit::entities::Host for Host {
         let world = self.world()?;
         let mut numbers = Vec::with_capacity(entities.len() * STRIDE);
         for id in entities {
-            let entity = entity(world, id)?;
-            let transform = world.get::<Transform>(entity);
+            let found = found(world, id)?;
+            let transform = found.transform(world);
             let transform = transform.ok_or_else(|| format!("entity {id} has no Transform"))?;
-            numbers.extend((transform.translation + origin::zero(world, entity)).to_array());
+            let zero = origin::zero(world, found.stands_for());
+            // A folded bone hangs on something, whatever its figure does.
+            let zero = found.whole().map_or(Vec3::ZERO, |_| zero);
+            numbers.extend((transform.translation + zero).to_array());
             numbers.extend(transform.rotation.to_array());
             numbers.extend(transform.scale.to_array());
         }
@@ -343,7 +355,7 @@ impl wit::physics::Host for Host {
         let mut state = SystemState::<SpatialQuery>::new(world);
         let world = &*world;
         let ignored: Vec<Entity> = (ignore.into_iter())
-            .filter_map(|id| world.resource::<Ids>().get(Id(id)))
+            .filter_map(|id| world.resource::<Ids>().whole(Id(id)))
             .collect();
         let seen = |mut entity| loop {
             if ignored.contains(&entity) || world.get::<Sensor>(entity).is_some() {

@@ -11,10 +11,11 @@ use std::fs;
 use std::time::Duration;
 
 use bevy::math::{Affine3A, Quat, Vec3, vec3};
-use bevy::prelude::{GlobalTransform, Name, Resource, With};
+use bevy::prelude::{Entity, GlobalTransform, Name, Resource, With};
 use bevy::time::TimeUpdateStrategy;
 use common::Engine;
 use locus_engine::TICK_HZ;
+use locus_engine::bones::Bones;
 use locus_engine::ragdoll::Limb;
 use locus_engine::script::Project;
 use locus_protocol::Id;
@@ -152,11 +153,16 @@ impl Stage {
     }
 
     fn place(&mut self, bone: &str) -> Affine3A {
+        let id = self.engine.named(bone);
         let world = self.engine.0.world_mut();
         let mut places = world.query::<(&Name, &GlobalTransform)>();
-        let mut places = places.iter(world);
-        let found = places.find(|(name, _)| name.as_str() == bone);
-        found.unwrap_or_else(|| panic!("no {bone}")).1.affine()
+        let there = places.iter(world).find(|(name, _)| name.as_str() == bone);
+        let there = there.map(|(_, place)| place.affine());
+        // One that is no piece, such as a hand, has no entity.
+        let mut figures = world.query::<(Entity, &Bones)>();
+        let mut folded = (figures.iter(world)).flat_map(|(figure, bones)| bones.all_folded(figure));
+        let place = there.or_else(|| folded.find(|(own, ..)| *own == id)?.2.seen(world));
+        place.unwrap_or_else(|| panic!("no {bone}"))
     }
 
     fn at(&mut self, bone: &str) -> Vec3 {

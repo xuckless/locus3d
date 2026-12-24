@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 
 /// A .glb with these nodes, all in the scene but those that are another's children, which may show mesh 0, a cube with
 /// sides of 2, or mesh 1, a flat square. `more` are further parts of the file.
+// Not every test makes one of its own.
+#[allow(dead_code)]
 pub fn glb(nodes: Value, more: Value) -> Vec<u8> {
     let corners: Vec<[f32; 3]> = (0..8)
         .map(|corner| [1, 2, 4].map(|bit| if corner & bit == 0 { -1.0 } else { 1.0 }))

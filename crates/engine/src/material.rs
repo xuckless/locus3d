@@ -1113,7 +1113,7 @@ pub fn list(
 ) -> Result<Listed, CommandError> {
     let named = id.map(|id| {
         let entity = (world.resource::<Ids>().get(id)).ok_or(CommandError::NoEntity(id))?;
-        let file = instance::file_at(world, entity);
+        let file = (entity.whole()).and_then(|entity| instance::file_at(world, entity));
         let templates = world.resource::<Templates>();
         let names = file.and_then(|file| templates.materials(&file));
         names
