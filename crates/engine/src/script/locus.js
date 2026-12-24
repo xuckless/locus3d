@@ -41,6 +41,9 @@ export const animate = (entity, parameters) =>
 
 export const burst = (file, at, direction = [0, 1, 0]) => host.burst(file, at, direction);
 
+export const playSound = (file, at, sound = {}) => host.play(file, at, json(sound));
+export const setVolume = (bus, volume) => host.set_volume(bus, volume);
+
 export const emit = (entity, signal, data = null) => host.emit(entity, signal, json(data));
 
 export const saveGame = (name, about = null) => host.save_game(name, json(about));

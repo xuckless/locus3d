@@ -21,6 +21,7 @@ const READ_ONLY: &[&str] = &[
     "cells",
     "materials",
     "effects",
+    "sounds",
     "query",
     "get",
     "pick",

@@ -57,6 +57,10 @@ imports! {
     effects {
         burst(file, at, direction)
     }
+    sounds {
+        play(file, at, sound)
+        set_volume(bus, volume)
+    }
     signals {
         emit(entity, signal, data)
     }
@@ -150,11 +154,11 @@ impl FromJs for String {
         }
     }
 }
-impl FromJs for Option<u64> {
+impl<T: FromJs> FromJs for Option<T> {
     fn from_js<'s>(scope: &PinScope<'s, '_>, value: Local<'s, v8::Value>) -> Js<'s, Self> {
         match value.is_null_or_undefined() {
             true => Ok(None),
-            false => u64::from_js(scope, value).map(Some),
+            false => T::from_js(scope, value).map(Some),
         }
     }
 }

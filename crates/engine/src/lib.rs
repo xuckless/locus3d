@@ -46,6 +46,8 @@ pub mod server;
 pub mod shape;
 pub mod signal;
 mod solids;
+pub mod sound;
+mod strike;
 pub mod terrain;
 mod touch;
 #[cfg(any(test, target_os = "android"))]
@@ -90,6 +92,7 @@ use script::{Project, Script};
 use senses::{Noticed, Presence, Senses};
 use shape::{Joint, Lens, Mass, Shape, Solid, Surface, Trigger};
 use signal::Connections;
+use sound::Sound;
 use terrain::Terrain;
 use terrain::scatter::{self, Scatter};
 
@@ -232,7 +235,7 @@ impl Plugin for EnginePlugin {
                     feet::plugin,
                     preview::plugin,
                     ragdoll::plugin,
-                    effect::plugin,
+                    (effect::plugin, sound::plugin),
                 ),
                 server::plugin,
             ));
@@ -259,6 +262,7 @@ impl Plugin for EnginePlugin {
             .author_checked::<NavLink>(nav::check_link)
             .author_checked::<Material>(material::check_component)
             .author_checked::<Effect>(effect::check_component)
+            .author_checked::<Sound>(sound::check_component)
             .author_checked::<Model>(model::check_model)
             .author_checked::<Animation>(animation::check_animation)
             .author_checked::<AnimationGraph>(graph::check_component)

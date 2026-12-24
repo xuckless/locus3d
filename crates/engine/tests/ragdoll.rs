@@ -156,6 +156,8 @@ struct Stage {
     _dir: TempDir,
     doll: Id,
     ear: Id,
+    /// What struck, one bone after the other, is its name.
+    thud: Id,
     walker: Option<Id>,
 }
 
@@ -171,7 +173,8 @@ impl Stage {
         };
         let hears = SIGNALS.map(writes).concat();
         let hears = format!(
-            "import {{ get, set, type Id }} from \"locus\";\nexport function tick(): void {{}}\n{hears}"
+            "import {{ get, set, type Id }} from \"locus\";\nexport function tick(): void {{}}\n{hears}
+            export function struck(self: Id, data: {{ bone: string }}): void {{ set(self, \"Name\", `${{get(self, \"Name\")}} ${{data.bone}}`); }}"
         );
         fs::create_dir_all(dir.path().join("scripts")).unwrap();
         fs::write(dir.path().join("scripts/ear.ts"), hears).unwrap();
@@ -179,8 +182,11 @@ impl Stage {
         engine.0.insert_resource(Project(dir.path().into()));
         engine.spawn(json!({"Solid": {"Of": {"Cuboid": {"size": [40, 2, 40]}}}, "RigidBody": "Static", "Transform": {"translation": [0, -1, 0]}}));
         let ear = engine.spawn(json!({"Name": "-", "Script": {"file": "scripts/ear.ts"}}));
-        let connections =
-            SIGNALS.map(|name| json!({"signal": name, "target": ear, "function": name}));
+        let thud = engine.spawn(json!({"Name": "-", "Script": {"file": "scripts/ear.ts"}}));
+        let mut connections = SIGNALS
+            .map(|name| json!({"signal": name, "target": ear, "function": name}))
+            .to_vec();
+        connections.push(json!({"signal": "struck", "target": thud, "function": "struck"}));
         let mut parts = json!({"Model": file, "Ragdoll": ragdoll, "Connections": connections});
         let walker = walks.then(|| {
             let solid = json!({"Of": {"Capsule": {"radius": 0.2, "length": 1.2}}});
@@ -201,6 +207,7 @@ impl Stage {
             _dir: dir,
             doll,
             ear,
+            thud,
             walker,
         }
     }
@@ -431,6 +438,11 @@ fn a_hard_hit_has_it_fall_lie_still_and_get_up() {
         stage.step(300);
         assert_eq!(stage.heard(), "fell rested", "{impulse:?}");
         assert_eq!(stage.state(), "Limp");
+        let thud = stage.thud;
+        let struck = stage.component(thud, "Name").as_str().unwrap()[1..].to_owned();
+        let count = |bone: &str| struck.matches(bone).count();
+        assert!((1..9).contains(&count("spine")), "{impulse:?}: {struck}");
+        assert!(count("hand") + count("arm") > 0, "{impulse:?}: {struck}");
         let lies = stage.pose();
         for (bone, at, _) in &lies {
             assert!((0.0..0.45).contains(&at.y), "{impulse:?}: {bone} at {at}");

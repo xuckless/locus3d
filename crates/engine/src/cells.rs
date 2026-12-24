@@ -5,6 +5,8 @@
 //! from the middle, and references, undo and commands know no cells: whoever names an entity that is away has its cell
 //! fetched. Unreal's World Partition is the model.
 
+pub mod far;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,7 +25,7 @@ use crate::cameras::{self, place};
 use crate::character::Character;
 use crate::edit::{self, History, Ready, Record, Records, Saved};
 use crate::ids::{Ids, SceneId};
-use crate::instance::{self, Source as Reading, Templates};
+use crate::instance::{self, Placed, Source as Reading, Templates};
 use crate::look::Selection;
 use crate::mode::{self, Game};
 use crate::origin::{self, Origin};
@@ -95,6 +97,8 @@ struct Known {
 /// Every cell there is, as it was when it was last put away.
 #[derive(Clone, Default)]
 pub struct Store {
+    /// Another one for each time that a scene is opened: its files may be others then.
+    opened: Arc<()>,
     /// Of the files.
     directory: PathBuf,
     cells: BTreeMap<Spot, Known>,
@@ -141,6 +145,7 @@ enum Wait {
 }
 
 pub fn plugin(app: &mut App) {
+    far::plugin(app);
     app.init_resource::<Streamed>().add_systems(
         PreUpdate,
         (|world: &mut World| {
@@ -434,7 +439,8 @@ impl Reader {
         })
     }
 
-    fn read(mut self) -> Result<Read, String> {
+    /// What is in the cell, and all of its entities in full.
+    fn place(&mut self) -> Result<(Arc<Records>, BTreeMap<Id, Placed>), String> {
         let records = self.records()?;
         let registry = self.registry.read();
         let source = Reading {
@@ -444,10 +450,15 @@ impl Reader {
             assets: &self.assets,
         };
         (self.templates).need_all(&records, self.scene.as_deref(), source)?;
-        let made = (self.templates).place(&records, |_| None, |_, _| false);
+        let placed = (self.templates).place(&records, |_| None, |_, _| false);
+        Ok((records, placed))
+    }
+
+    fn read(mut self) -> Result<Read, String> {
+        let (records, placed) = self.place()?;
         Ok(Read {
             cell: self.known.id,
-            ready: edit::prepare(made, self.known.id, &self.kinds, &registry),
+            ready: edit::prepare(placed, self.known.id, &self.kinds, &self.registry.read()),
             records,
             templates: self.templates,
         })
@@ -906,6 +917,7 @@ pub fn show(world: &mut World, records: &Records, store: Store) {
     // So that every game begins the same.
     origin::shift(world, Vec3::ZERO);
     *world.resource_mut::<Streamed>() = Streamed { store, ..default() };
+    far::forget_others(world);
     edit::replace_all(world, records);
     let first = lookers(world)[0];
     origin::follow(world, first);
@@ -1027,6 +1039,7 @@ pub fn mark_saved(world: &mut World, before: &Store, saved: Store) {
     }
     streamed.store = saved;
     streamed.touched.clear();
+    world.resource_mut::<far::Distance>().mark_saved(before);
 }
 
 /// While editing, has the cells there that a command looks at. Whether they are.

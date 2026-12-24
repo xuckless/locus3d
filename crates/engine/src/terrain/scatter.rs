@@ -13,7 +13,7 @@ use bevy_transform_interpolation::NoTransformEasing;
 use rayon::prelude::*;
 
 use super::tiles::Name;
-use super::{Ground, Land, Lands};
+use super::{Ground, Land, Lands, Plot};
 use crate::levels::{Far, Levels};
 use crate::model::{self, Model, Part};
 use crate::shape::{self, Solid};
@@ -195,11 +195,11 @@ fn pieces(world: &World, entity: Entity) -> Vec<Piece> {
 }
 
 /// SplitMix64 by Sebastiano Vigna, which is in the public domain.
-struct Chance(u64);
+pub struct Chance(pub u64);
 
 impl Chance {
     /// From 0 to below 1.
-    fn next(&mut self) -> f32 {
+    pub fn roll(&mut self) -> f32 {
         (self.bits() >> 40) as f32 / (1_u64 << 24) as f32
     }
 
@@ -227,22 +227,22 @@ impl Cells {
     }
 
     /// The copy of a cell, if one stands there.
-    fn copy(&self, scatter: &Scatter, land: &Land, cell: u32) -> Option<Transform> {
+    fn copy(&self, scatter: &Scatter, land: Plot, cell: u32) -> Option<Transform> {
         let at = uvec2(cell % self.count.x, cell / self.count.x);
         let mut chance = Chance(u64::from(scatter.seed) << 32 | u64::from(cell));
-        if let Some(tile) = Name::of(&land.version.terrain.heights) {
+        if let Some(tile) = Name::of(&land.terrain.heights) {
             // Else all tiles would have theirs in the same places.
             let [x, z] = tile.at.to_array().map(|at| u64::from(at as u32));
             chance.0 ^= Chance(x << 32 | z).bits();
         }
         // The first says little about what it began with.
-        chance.next();
-        let within = vec2(chance.next(), chance.next());
-        let (turn, size) = (chance.next(), chance.next());
+        chance.roll();
+        let within = vec2(chance.roll(), chance.roll());
+        let (turn, size) = (chance.roll(), chance.roll());
         let place = (at.as_vec2() + within) * self.side - self.size / 2.0;
         let (height, normal) = land.field.at(place)?;
         if let Some(surface) = scatter.surface
-            && chance.next() >= land.share(place, surface)
+            && chance.roll() >= land.share(place, surface)
         {
             return None;
         }
@@ -330,9 +330,22 @@ pub fn settle(world: &mut World) {
     }
 }
 
+/// More take minutes to make and more memory than there is.
+const MOST: u32 = 400_000;
+
+/// Where the copies stand on a terrain.
+pub(super) fn places(scatter: &Scatter, plot: Plot) -> Vec<Transform> {
+    let cells = Cells::new(scatter, plot.field.size);
+    let count = u64::from(cells.count.x) * u64::from(cells.count.y);
+    if count > u64::from(MOST) || scatter.surface.is_some_and(|surface| !plot.has(surface)) {
+        return Vec::new();
+    }
+    let all = (0..count as u32).into_par_iter();
+    all.filter_map(|cell| cells.copy(scatter, plot, cell))
+        .collect()
+}
+
 fn sow(world: &mut World, entity: Entity, on: (Entity, Ground)) {
-    /// More take minutes to make and more memory than there is.
-    const MOST: u32 = 400_000;
     let scatter = world.get::<Scatter>(entity).expect("asked for").clone();
     let pieces = pieces(world, entity);
     show_model(world, entity, Visibility::Hidden);
@@ -341,7 +354,7 @@ fn sow(world: &mut World, entity: Entity, on: (Entity, Ground)) {
         let cells = Cells::new(&scatter, land.field.size);
         let count = u64::from(cells.count.x) * u64::from(cells.count.y);
         let mut copies = BTreeMap::new();
-        if let Some(surface) = scatter.surface.filter(|surface| !land.has(*surface)) {
+        if let Some(surface) = scatter.surface.filter(|surface| !land.plot().has(*surface)) {
             error!("nothing of a Scatter is shown: its Terrain has no surface {surface}; the first is 0");
         }
         if count > u64::from(MOST) {
@@ -349,7 +362,7 @@ fn sow(world: &mut World, entity: Entity, on: (Entity, Ground)) {
         } else {
             let places: Vec<(u32, Transform)> = (0..count as u32)
                 .into_par_iter()
-                .filter_map(|cell| Some((cell, cells.copy(&scatter, land, cell)?)))
+                .filter_map(|cell| Some((cell, cells.copy(&scatter, land.plot(), cell)?)))
                 .collect();
             for (cell, copy) in places {
                 copies.insert(cell, spawn(world, entity, &scatter, &pieces, copy));
@@ -385,7 +398,7 @@ pub fn follow(world: &mut World, terrain: Entity, land: &Land, changed: &[Rect],
         touched.sort_unstable();
         touched.dedup();
         for cell in touched {
-            let copy = cells.copy(&scatter, land, cell);
+            let copy = cells.copy(&scatter, land.plot(), cell);
             match (sown.copies.get(&cell), copy) {
                 (Some(old), Some(copy)) => {
                     let copy = copy.compute_affine();

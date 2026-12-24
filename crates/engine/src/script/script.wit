@@ -1,7 +1,7 @@
 /// Everything a script can do. Both hosts (V8 for TypeScript, Wasmtime for components) implement this one file, and
 /// `locus.js` and `sdk.rs` give it the form that scripts see. All of it but `log` works only while an export runs.
 /// An error is a sentence that says what would have worked.
-package locus:script@0.7.0;
+package locus:script@0.8.0;
 
 interface entities {
     /// An entity's lasting id, the one commands use.
@@ -95,6 +95,16 @@ interface effects {
     burst: func(file: string, at: vec3, direction: vec3) -> result<_, string>;
 }
 
+interface sounds {
+    type vec3 = tuple<f32, f32, f32>;
+
+    /// Plays a sound file once, by its path in `assets/`: at a place, or without one everywhere alike. `sound` is the JSON
+    /// of fields of a Sound.
+    play: func(file: string, at: option<vec3>, sound: string) -> result<_, string>;
+    /// How loud a bus is from now on, from 0 to 1: "All", "Music", "Effects" or "Voices".
+    set-volume: func(bus: string, volume: f32) -> result<_, string>;
+}
+
 interface signals {
     use entities.{entity};
 
@@ -137,6 +147,7 @@ world script {
     import physics;
     import animation;
     import effects;
+    import sounds;
     import signals;
     import saves;
     import minds;

@@ -49,6 +49,8 @@ fn tick(mine: &[Id], dt: f32) {
     if pressed("jump").unwrap() { rumble(1.0, 0.5, 0.2).unwrap() } // went down since the last tick; motors, seconds
     let up = (0.0, 1.0, 0.0);
     if pressed("jump").unwrap() { burst("effects/dust.effect.json", up, up).unwrap() } // particles, once, at a place along a direction
+    if pressed("jump").unwrap() { play_sound("sounds/jump.wav", Some(up), json!({"volume": 0.5, "chance": 0.1})).unwrap() } // None: everywhere
+    if released("jump").unwrap() { set_volume("Music", 0.5).unwrap() } // or "Effects", "Voices", "All"
     if released("jump").unwrap() { use_context("walking", true).unwrap() } // turns a context of input.json on or off
     let moved = pointer().unwrap(); // pixels right and down since the last tick
 

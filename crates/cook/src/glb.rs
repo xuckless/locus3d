@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use gltf::Glb;
 use gltf::binary::Header;
+use image::RgbaImage;
 use rayon::prelude::*;
 use serde_json::{Map, Value, json};
 
-use crate::far;
+use crate::far::{self, Still};
 use crate::mesh::{self, Level, Stream};
 use crate::source::Source;
 use crate::texture::{self, Format, Role};
@@ -136,7 +137,34 @@ fn names(primitive: &Value) -> impl Iterator<Item = (&String, &Value)> {
     all.filter_map(Value::as_object).flatten()
 }
 
-impl Kitchen<'_> {
+impl<'a> Kitchen<'a> {
+    fn new(source: &'a Source<'a>) -> Result<Self, String> {
+        let buffers = list(&source.json["buffers"]).iter();
+        let buffers = buffers.map(|buffer| match buffer["uri"].as_str() {
+            Some(uri) => source.uri(uri),
+            None => Ok(Cow::Borrowed(&*source.blob)),
+        });
+        Ok(Self {
+            source,
+            buffers: buffers.collect::<Result<_, _>>()?,
+            accessors: Vec::new(),
+            views: Vec::new(),
+            blob: Vec::new(),
+            kept_accessors: BTreeMap::new(),
+            kept_views: BTreeMap::new(),
+            meshes: Vec::new(),
+        })
+    }
+
+    fn image(&self, index: usize) -> Option<RgbaImage> {
+        let image = &self.source.json["images"][index];
+        let bytes = match image["uri"].as_str() {
+            Some(uri) => self.source.uri(uri).ok()?,
+            None => self.view_bytes(number(&image["bufferView"])).ok()?.into(),
+        };
+        Some(image::load_from_memory(&bytes).ok()?.into_rgba8())
+    }
+
     fn view_bytes(&self, view: usize) -> Result<&[u8], String> {
         let view = &self.source.json["bufferViews"][view];
         let buffer = &self.buffers[number(&view["buffer"])];
@@ -485,14 +513,6 @@ impl Kitchen<'_> {
                     .collect::<Vec<_>>()
             })
             .collect();
-        let load = |index: usize| {
-            let image = &self.source.json["images"][index];
-            let bytes = match image["uri"].as_str() {
-                Some(uri) => self.source.uri(uri).ok()?,
-                None => self.view_bytes(number(&image["bufferView"])).ok()?.into(),
-            };
-            Some(image::load_from_memory(&bytes).ok()?.into_rgb8())
-        };
         let figure = |skin: gltf::Skin| {
             // Those that the first scene shows, as the others have no place in it.
             let nodes: Vec<gltf::Node> = (gltf.nodes())
@@ -507,7 +527,7 @@ impl Kitchen<'_> {
             };
             let above: Vec<Option<usize>> = bones.iter().map(above).collect();
             Some(Figure {
-                far: far::figure(&nodes, &self.buffers, &above, load)?,
+                far: far::figure(&nodes, &self.buffers, &above, |index| self.image(index))?,
                 skin: skin.index(),
                 nodes: nodes.iter().map(gltf::Node::index).collect(),
             })
@@ -665,25 +685,20 @@ fn places<'a>(things: &'a mut Value, keys: &'a [&str]) -> impl Iterator<Item = &
     })
 }
 
+/// What does not move of one of its scenes, for far away.
+pub fn still(source: &Source, scene: usize) -> Result<Option<Still>, String> {
+    let gltf = gltf::Gltf::from_slice(source.bytes).map_err(|error| error.to_string())?;
+    let kitchen = Kitchen::new(source)?;
+    let scene = gltf.scenes().nth(scene).ok_or("it has no such scene")?;
+    let load = |index| kitchen.image(index);
+    Ok(far::still(&scene, &kitchen.buffers, load))
+}
+
 pub fn cook(source: &Source, format: Format) -> Result<Made, String> {
     // Says what is wrong with a broken file, and sees to it that all that is named is there.
     gltf::Gltf::from_slice(source.bytes).map_err(|error| error.to_string())?;
     let mut json = source.json.clone();
-    let buffers = list(&source.json["buffers"]).iter();
-    let buffers = buffers.map(|buffer| match buffer["uri"].as_str() {
-        Some(uri) => source.uri(uri),
-        None => Ok(Cow::Borrowed(&*source.blob)),
-    });
-    let mut kitchen = Kitchen {
-        source,
-        buffers: buffers.collect::<Result<_, _>>()?,
-        accessors: Vec::new(),
-        views: Vec::new(),
-        blob: Vec::new(),
-        kept_accessors: BTreeMap::new(),
-        kept_views: BTreeMap::new(),
-        meshes: Vec::new(),
-    };
+    let mut kitchen = Kitchen::new(source)?;
 
     texture::split(&mut json);
     if json.get("materials").is_none() {

@@ -2,7 +2,7 @@
 //! textures compressed and their meshes ordered. What it makes is a cache in the project's `.locus`, which may be deleted at
 //! any time: the source stays the truth.
 
-mod far;
+pub mod far;
 mod glb;
 mod hidden;
 mod mesh;
@@ -19,7 +19,7 @@ pub use source::{Source, beside};
 pub use texture::{Format, Role, cook as cook_picture};
 
 /// To be raised with every change to what comes out for the same source.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// What a game is cooked for.
 pub struct Target {
@@ -82,6 +82,12 @@ pub fn cook(project: &Path, file: &str, format: Format) -> Report {
         file: file.into(),
         did: did.unwrap_or_else(|error| Did::Failed { error }),
     }
+}
+
+/// What does not move of a model from far away, by its path in the project and the number of one of its scenes.
+pub fn still(project: &Path, file: &str, scene: usize) -> Result<Option<far::Still>, String> {
+    let bytes = fs::read(project.join(file)).map_err(|error| error.to_string())?;
+    glb::still(&Source::open(project, file, &bytes)?, scene)
 }
 
 fn try_cook(project: &Path, file: &str, format: Format) -> Result<Did, String> {
