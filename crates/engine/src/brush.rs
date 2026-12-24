@@ -1,14 +1,16 @@
 //! The person's brush, while the tool is `sculpt`: a ring on the ground under the pointer, and strokes over it. A stroke is
 //! many passes, one a frame, and one undo step.
 
+use std::collections::VecDeque;
+
 use bevy::prelude::*;
 use bevy::time::Real;
 use bevy::window::PrimaryWindow;
 use locus_protocol::{Brush, CommandError, Hit, Id, Stroke, Tool};
 
 use crate::cameras::{HELP, eye_in_use};
-use crate::edit::{Gesture, History};
-use crate::execute::Using;
+use crate::edit::Gesture;
+use crate::execute::{self, Using};
 use crate::look;
 use crate::terrain::{self, Along};
 
@@ -27,9 +29,26 @@ pub struct Sweep {
     brush: Brush,
     /// Where the pass before ended; None while the pointer is beside the ground.
     last: Option<Vec3>,
-    /// Since that pass.
-    seconds: f32,
     gesture: Gesture,
+}
+
+/// What the hand did in one frame of a stroke.
+struct Pass {
+    ground: Id,
+    brush: Brush,
+    ends: [Vec3; 2],
+    radius: f32,
+    strength: f32,
+    gesture: Gesture,
+}
+
+/// The passes that the ground does not show yet. The first stroke gives a terrain its picture, and while that is read the
+/// hand goes on, or is done and begins another one.
+#[derive(Resource, Default)]
+struct Passes {
+    waiting: VecDeque<Pass>,
+    /// How many strokes there were.
+    strokes: u64,
 }
 
 #[derive(Default, Reflect, GizmoConfigGroup)]
@@ -37,6 +56,7 @@ struct Ring;
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Held>()
+        .init_resource::<Passes>()
         .insert_gizmo_config(
             Ring,
             GizmoConfig {
@@ -49,6 +69,13 @@ pub fn plugin(app: &mut App) {
                 render_layers: HELP,
                 ..default()
             },
+        )
+        .add_systems(
+            PreUpdate,
+            (|world: &mut World| {
+                lay(world);
+            })
+            .before(execute::work),
         )
         .add_systems(Update, ring.pipe(draw));
 }
@@ -85,61 +112,75 @@ impl Sweep {
             },
             brush => brush,
         };
+        let mut passes = world.resource_mut::<Passes>();
+        passes.strokes += 1;
         Some(Self {
             ground: hit.id,
             brush,
             last: Some(hit.point.into()),
-            seconds: 0.0,
             gesture: Gesture {
                 client: CLIENT,
-                // Two strokes have the same only if the first changed nothing.
-                number: world.resource::<History>().revision,
+                number: passes.strokes,
             },
         })
     }
 
     /// One frame of it. None when it can't go on.
     pub fn go_on(mut self, world: &mut World, point: Option<Vec2>) -> Option<Self> {
-        self.seconds += world.resource::<Time<Real>>().delta_secs();
-        // The first stroke gives the terrain its picture, which is then read.
-        if !terrain::settle(world) {
-            return Some(self);
-        }
         let hit = point.and_then(|point| under(world, point));
         let here = hit
             .filter(|hit| hit.id == self.ground)
             .map(|hit| Vec3::from(hit.point));
-        let seconds = std::mem::take(&mut self.seconds);
         let last = std::mem::replace(&mut self.last, here);
         let Some(here) = here else {
             return Some(self);
         };
+        let seconds = world.resource::<Time<Real>>().delta_secs();
         let Stroke {
             radius, strength, ..
         } = world.resource::<Held>().0;
-        let strength = match self.brush {
-            Brush::Raise | Brush::Lower => strength * seconds,
-            _ => (strength * seconds * HASTE).min(1.0),
-        };
-        let along = Along::Move([last.unwrap_or(here), here].map(Vec3::into));
-        let gesture = Some(self.gesture);
-        let done = terrain::sculpt(
-            world,
-            self.ground,
-            self.brush,
-            along,
+        let pass = Pass {
+            ground: self.ground,
+            brush: self.brush,
+            ends: [last.unwrap_or(here), here],
             radius,
-            strength,
-            gesture,
-        );
-        match done {
-            Ok(_) => Some(self),
-            Err(error) => {
-                error!("the brush does nothing: {error}");
-                None
-            }
+            strength: match self.brush {
+                Brush::Raise | Brush::Lower => strength * seconds,
+                _ => (strength * seconds * HASTE).min(1.0),
+            },
+            gesture: self.gesture,
+        };
+        world.resource_mut::<Passes>().waiting.push_back(pass);
+        lay(world).then_some(self)
+    }
+}
+
+/// Whether the ground is behind the hand.
+pub fn waits(world: &World) -> bool {
+    !world.resource::<Passes>().waiting.is_empty()
+}
+
+/// Makes of the ground what the hand did, as soon as the ground is there. False if it can't be done.
+fn lay(world: &mut World) -> bool {
+    while waits(world) && terrain::settle(world) {
+        let waiting = &mut world.resource_mut::<Passes>().waiting;
+        let pass = waiting.pop_front().expect("asked above");
+        let along = Along::Move(pass.ends.map(Vec3::into));
+        if let Err(error) = terrain::sculpt(
+            world,
+            pass.ground,
+            pass.brush,
+            along,
+            pass.radius,
+            pass.strength,
+            Some(pass.gesture),
+        ) {
+            error!("the brush does nothing: {error}");
+            world.resource_mut::<Passes>().waiting.clear();
+            return false;
         }
     }
+    true
 }
 
 /// The places on the ground that are as far from the pointer as the brush goes, all around; None beside the ground.

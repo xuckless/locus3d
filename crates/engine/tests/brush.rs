@@ -2,8 +2,11 @@
 
 mod common;
 
+use std::sync::{Arc, Barrier, Mutex, MutexGuard};
+
 use bevy::input::ButtonState;
 use bevy::prelude::KeyCode;
+use bevy::tasks::AsyncComputeTaskPool;
 use common::Engine;
 use locus_engine::script::Project;
 use locus_protocol::Reply;
@@ -66,6 +69,24 @@ fn a_stroke_shapes_the_ground_and_is_one_step() {
     assert_ne!(engine.eye(), turned);
 }
 
+/// Keeps whatever is to be done beside the game from being begun, until what it returns is dropped.
+fn hold_up(gate: &Arc<Mutex<()>>) -> MutexGuard<'_, ()> {
+    let closed = gate.lock().unwrap();
+    let pool = AsyncComputeTaskPool::get();
+    let all = Arc::new(Barrier::new(pool.thread_num() + 1));
+    for _ in 0..pool.thread_num() {
+        let (gate, all) = (gate.clone(), all.clone());
+        let stand = async move {
+            all.wait();
+            drop(gate.lock());
+        };
+        pool.spawn(stand).detach();
+    }
+    all.wait();
+    closed
+}
+
+/// Also when the hand is done before the ground can follow: the first stroke gives it a picture, which has to be read.
 #[test]
 fn an_even_drag_leaves_an_even_ridge_however_fast_it_is() {
     for pixels in [10.0, 60.0, 300.0] {
@@ -78,14 +99,23 @@ fn an_even_drag_leaves_an_even_ridge_however_fast_it_is() {
         let strength = pixels / 100.0;
         engine
             .call(json!({"do": "use_brush", "brush": "raise", "radius": 1, "strength": strength}));
-        // Of the ground at Z = 0.
-        let row = 360.0;
-        engine.point(40.0, row);
-        engine.button(ButtonState::Pressed);
-        for step in 1..=(1200.0 / pixels) as u32 {
-            engine.point(40.0 + step as f32 * pixels, row);
-        }
-        engine.button(ButtonState::Released);
+        let mut stroke = || {
+            // Of the ground at Z = 0.
+            let row = 360.0;
+            engine.point(40.0, row);
+            engine.button(ButtonState::Pressed);
+            for step in 1..=(1200.0 / pixels) as u32 {
+                engine.point(40.0 + step as f32 * pixels, row);
+            }
+            engine.button(ButtonState::Released);
+        };
+        let gate = Arc::new(Mutex::new(()));
+        let closed = hold_up(&gate);
+        stroke();
+        // Another one in the meantime is a step of its own.
+        stroke();
+        drop(closed);
+        engine.call(json!({"do": "undo"}));
         let ridge: Vec<f32> = (-12..=12)
             .map(|x| height(&mut engine, x as f32 / 4.0))
             .collect();
@@ -93,5 +123,9 @@ fn an_even_drag_leaves_an_even_ridge_however_fast_it_is() {
             (low.min(*height), high.max(*height))
         });
         assert!(low > 0.9 * high && high > 0.005, "{pixels}: {ridge:?}");
+        engine.call(json!({"do": "undo"}));
+        assert_eq!(height(&mut engine, 0.0), 0.0, "{pixels}");
+        engine.call(json!({"do": "redo"}));
+        assert_eq!(height(&mut engine, 0.0), ridge[12], "{pixels}");
     }
 }

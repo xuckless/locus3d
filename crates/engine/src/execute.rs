@@ -166,7 +166,7 @@ pub fn work(world: &mut World) {
     }
 }
 
-/// Whether a command has to wait for what is made in the background: scripts, or the picture of a file.
+/// Whether a command has to wait for what is made in the background: scripts, the picture of a file, the ground.
 fn waits(world: &mut World, command: &Command) -> bool {
     match command {
         Command::Step { .. } => {
@@ -174,8 +174,9 @@ fn waits(world: &mut World, command: &Command) -> bool {
         }
         Command::Scripts {} | Command::Connections {} => !script::checked(world),
         Command::Preview { file } => !preview::ready(world, file),
-        Command::Sculpt { id, .. } => terrain::waits(world, *id),
-        _ => false,
+        Command::Sculpt { id, .. } => brush::waits(world) || terrain::waits(world, *id),
+        // What was done by hand before it comes first.
+        _ => !only_looks(command) && brush::waits(world),
     }
 }
 
@@ -230,6 +231,7 @@ fn observe(world: &mut World, command: Command) -> Progress {
     let is_there = model::settle(world)
         && material::settle(world)
         && terrain::settle(world)
+        && !brush::waits(world)
         && environment::is_there(world.resource());
     if !is_there || !settled {
         return Progress::Later(Job::Settling(command));
