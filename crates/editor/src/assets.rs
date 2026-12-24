@@ -24,7 +24,7 @@ use crate::{
     actions::{Act, Do},
     files::{self, File, Kind, Listing},
     look::{BOX, FIELD, ICON, INNER, LARGE_ICON, PICTURE, SMALL_ICON, TILE, Tone, WORDS},
-    model::{Model, Refused, ShowText},
+    model::{Model, Refused},
     panel::{bar, carried, dock_panel, empty, small_field},
     project,
     source::Spot,
@@ -53,11 +53,6 @@ impl Render for Asset {
     }
 }
 
-/// The person wants this scene opened. The editor asks about unsaved changes first.
-pub struct OpenScene(pub PathBuf);
-
-impl EventEmitter<OpenScene> for Assets {}
-
 /// A file or folder has another name now. Both from the project's directory.
 pub struct Renamed {
     pub from: PathBuf,
@@ -77,7 +72,6 @@ type Thumbnail = (Option<SystemTime>, Option<Arc<RenderImage>>);
 
 pub struct Assets {
     model: Entity<Model>,
-    listing: Listing,
     /// The folder that is shown, from the project's directory.
     folder: PathBuf,
     search: Entity<TextField>,
@@ -123,7 +117,6 @@ impl Assets {
         .detach();
         Self {
             model,
-            listing: Listing::default(),
             folder: PathBuf::new(),
             search,
             selected: None,
@@ -136,11 +129,10 @@ impl Assets {
 
     /// What the disk holds now.
     fn saw(&mut self, listing: Listing, cx: &mut Context<Self>) {
-        if self.listing == listing {
+        if self.model.read(cx).files == listing {
             return;
         }
-        self.listing = listing;
-        let is_there = |path: &Path| self.listing.files.iter().any(|file| file.path == path);
+        let is_there = |path: &Path| listing.files.iter().any(|file| file.path == path);
         while !self.folder.as_os_str().is_empty() && !is_there(&self.folder) {
             self.folder.pop();
         }
@@ -151,6 +143,10 @@ impl Assets {
         for path in gone {
             self.discard(&path, cx);
         }
+        self.model.update(cx, |model, cx| {
+            model.files = listing;
+            cx.notify();
+        });
         cx.notify();
     }
 
@@ -171,7 +167,7 @@ impl Assets {
             file.kind == Kind::Image
                 && (self.thumbnails.get(&file.path)).is_none_or(|(of, _)| *of != file.changed)
         };
-        let shown = self.listing.shown(&self.folder, &words);
+        let shown = self.model.read(cx).files.shown(&self.folder, &words);
         let Some(file) = shown.iter().find(missing).map(|file| (*file).clone()) else {
             return;
         };
@@ -207,15 +203,9 @@ impl Assets {
     }
 
     fn open(&mut self, file: &File, window: &mut Window, cx: &mut Context<Self>) {
-        let path = self.model.read(cx).project.join(&file.path);
         match file.kind {
             Kind::Folder => self.enter(file.path.clone(), window, cx),
-            Kind::Scene => cx.emit(OpenScene(path)),
-            Kind::Script | Kind::Text => {
-                let place = Spot::of_file(&file.path);
-                self.model.update(cx, |_, cx| cx.emit(ShowText(place)));
-            }
-            _ => cx.open_with_system(&path),
+            _ => (self.model).update(cx, |model, cx| model.open(&file.path, cx)),
         }
     }
 
@@ -505,9 +495,9 @@ impl Render for Assets {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.draw(cx);
         let words = self.search.read(cx).text().to_string();
-        let shown: Vec<File> = (self.listing.shown(&self.folder, &words).into_iter())
-            .cloned()
-            .collect();
+        let files = &self.model.read(cx).files;
+        let shown = files.shown(&self.folder, &words);
+        let (shown, cut) = (shown.into_iter().cloned().collect::<Vec<File>>(), files.cut);
         let bar = bar()
             .child(
                 div()
@@ -517,7 +507,7 @@ impl Render for Assets {
                     .overflow_hidden()
                     .children(self.way(cx)),
             )
-            .when(self.listing.cut, |this| {
+            .when(cut, |this| {
                 this.child(
                     div()
                         .text_xs()

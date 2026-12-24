@@ -3,6 +3,7 @@
 
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
+use std::{fs, io};
 
 use futures_channel::mpsc::{UnboundedSender, unbounded};
 use futures_util::StreamExt;
@@ -16,9 +17,10 @@ use serde_json::{Value, json};
 
 use crate::{
     engine::{Engine, News},
-    files::Kind,
-    known::{Branch, ICONS, Known},
+    files::{Kind, Listing, write_whole},
+    known::{Branch, ICONS, Known, label},
     life::{Happening, Life},
+    presets::Preset,
     project,
     schema::{self, Place},
     source::{self, Spot},
@@ -59,6 +61,8 @@ pub struct Model {
     binary: PathBuf,
     /// The directory the engine runs in.
     pub project: PathBuf,
+    /// Its files, as the asset browser last saw them.
+    pub files: Listing,
     /// The name of the GPU that draws the editor.
     gpu: Option<String>,
     /// What a restart opens.
@@ -105,6 +109,11 @@ impl From<CommandError> for Refused {
 
 impl EventEmitter<Refused> for Model {}
 
+/// The person wants this scene opened. The editor asks about unsaved changes first.
+pub struct OpenScene(pub PathBuf);
+
+impl EventEmitter<OpenScene> for Model {}
+
 /// A panel names a place in a text that the person wants to see. The editor has the texts.
 pub struct ShowText(pub Spot);
 
@@ -139,6 +148,7 @@ impl Model {
         let mut model = Self {
             binary,
             project,
+            files: Listing::default(),
             gpu,
             scene,
             life: Life::Starting,
@@ -348,8 +358,17 @@ impl Model {
             .map(|id| self.quietly(Command::Get { id }, None));
         cx.spawn(async move |model, cx| {
             let entities = entities.await;
+            // Deleted meanwhile, or nothing selected: nothing to show.
             let shown = match shown {
-                Some(get) => get.await,
+                Some(get) => match get.await {
+                    Some(Ok(Reply::Entity(entity))) => Some(entity),
+                    _ => None,
+                },
+                None => None,
+            };
+            let plays = (shown.as_ref()).filter(|shown| shown.components.contains_key("Model"));
+            let animations = match plays.map(|shown| Command::Animations { id: shown.id }) {
+                Some(ask) => (model.read_with(cx, |model, _| model.quietly(ask, None))?).await,
                 None => None,
             };
             model.update(cx, |model, cx| {
@@ -359,10 +378,10 @@ impl Model {
                 if let Some(Reply::Entities(entities)) = entities {
                     model.known.entities = entities;
                 }
-                // Deleted meanwhile, or nothing selected: nothing to show.
-                model.known.shown = match shown {
-                    Some(Ok(Reply::Entity(entity))) => Some(entity),
-                    _ => None,
+                model.known.shown = shown;
+                model.known.animations = match animations {
+                    Some(Ok(Reply::Animations(animations))) => animations,
+                    _ => Vec::new(),
                 };
                 if std::mem::replace(&mut model.reading, Reading::Idle) == Reading::Outdated {
                     model.read(cx);
@@ -403,6 +422,16 @@ impl Model {
             })
         })
         .detach();
+    }
+
+    /// Opens a file of the project where files of its kind are changed.
+    pub fn open(&self, file: &Path, cx: &mut Context<Self>) {
+        let path = self.project.join(file);
+        match Kind::of(file) {
+            Kind::Scene => cx.emit(OpenScene(path)),
+            Kind::Script | Kind::Text => cx.emit(ShowText(Spot::of_file(file))),
+            _ => cx.open_with_system(&path),
+        }
     }
 
     /// Shows a text of the project in the person's own editor.
@@ -580,6 +609,59 @@ impl Model {
             }
         })
         .detach();
+    }
+
+    /// Makes a preset's entities, the first under `parent` and the others at the top, and selects the first. One gesture,
+    /// so one undo step.
+    pub fn add_preset(
+        &mut self,
+        preset: &'static Preset,
+        parent: Option<Id>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(script) = preset.script
+            && let Err(error) = self.write_script(script)
+        {
+            return cx.emit(Refused::Because(format!("{}: {error}", script.0)));
+        }
+        let is_camera = |entity: &&Thing| entity.components.contains_key("Camera3d");
+        let first = self.known.entities.iter().find(is_camera);
+        if let Some(first) = first.filter(|_| preset.has("Camera3d")) {
+            cx.emit(Refused::Because(format!(
+                "The game is seen through the scene's first camera, {}. Delete it to look through the new one.",
+                label(first)
+            )));
+        }
+        let gesture = self.new_gesture();
+        let pieces = preset.pieces;
+        cx.spawn(async move |model, cx| {
+            let mut made = None;
+            for piece in pieces {
+                let components = piece.components(made);
+                let parent = parent.filter(|_| made.is_none());
+                let spawn = Command::Spawn { components, parent };
+                let spawned = model.update(cx, |model, cx| {
+                    model.ask_in_gesture(spawn, Some(gesture), cx)
+                })?;
+                let Some(Reply::Spawned(id)) = spawned.await else {
+                    return Ok(());
+                };
+                made.get_or_insert(id);
+            }
+            let ids = made.into_iter().collect();
+            model.update(cx, |model, cx| model.tell(Command::Select { ids }, cx))
+        })
+        .detach();
+    }
+
+    /// Writes the script of a preset, unless the project has it already.
+    fn write_script(&self, (file, text): (&str, &str)) -> io::Result<()> {
+        let path = self.project.join(file);
+        if path.exists() {
+            return Ok(());
+        }
+        fs::create_dir_all(path.parent().expect("it is in the project"))?;
+        write_whole(&path, text)
     }
 
     /// Puts a file of the project into the scene: a script onto `target`, anything else as an entity of its own, under

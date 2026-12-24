@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use locus_protocol::{Entity, Id, Mode, Script, ScriptError, Status, Type};
+use locus_protocol::{Animation, Entity, Id, Mode, Script, ScriptError, Status, Type};
 
 use crate::look::Tone;
 
@@ -15,6 +15,8 @@ pub struct Known {
     pub types: Vec<Type>,
     /// The first selected entity with all its values: what the inspector shows.
     pub shown: Option<Entity>,
+    /// What the model of that entity can play.
+    pub animations: Vec<Animation>,
     /// Those that entities use.
     pub scripts: Vec<Script>,
 }
@@ -27,27 +29,41 @@ pub struct Branch {
 }
 
 /// The first of these types an entity has tells what it is, with an icon and a colour. A type the engine lacks is skipped.
-pub const ICONS: [(&str, &str, Tone); 10] = [
+pub const ICONS: [(&str, &str, Tone); 12] = [
     ("Instance", "clapperboard", Tone::Scene),
     ("Camera3d", "video", Tone::Camera),
     ("DirectionalLight", "sun", Tone::Light),
     ("Environment", "cloud-sun", Tone::Light),
     ("PointLight", "lightbulb", Tone::Light),
     ("SpotLight", "lamp", Tone::Light),
+    ("Character", "person-standing", Tone::Body),
     ("Model", "package", Tone::Model),
+    ("Trigger", "square-dashed", Tone::Body),
     ("RigidBody", "weight", Tone::Body),
     ("Shape", "shapes", Tone::Mesh),
     ("Script", "file-code", Tone::Script),
 ];
 
 /// The other types that people meet often, for their sections in the inspector.
-const ASPECTS: [(&str, &str, Tone); 6] = [
+const ASPECTS: [(&str, &str, Tone); 18] = [
     ("Name", "tag", Tone::Quiet),
     ("Transform", "move-3d", Tone::Quiet),
     ("Visibility", "eye", Tone::Quiet),
     ("Surface", "palette", Tone::Mesh),
     ("Solid", "shield", Tone::Body),
     ("Lens", "aperture", Tone::Camera),
+    ("Follow", "crosshair", Tone::Camera),
+    ("Orbit", "orbit", Tone::Camera),
+    ("Mass", "dumbbell", Tone::Body),
+    ("Joint", "bone", Tone::Body),
+    ("Steer", "navigation", Tone::Body),
+    ("Stance", "accessibility", Tone::Body),
+    ("Animation", "film", Tone::Model),
+    ("AnimationGraph", "workflow", Tone::Model),
+    ("AnimationState", "activity", Tone::Model),
+    ("Feet", "footprints", Tone::Model),
+    ("Footing", "footprints", Tone::Model),
+    ("Connections", "cable", Tone::Script),
 ];
 
 /// A shape is seen by its icon.

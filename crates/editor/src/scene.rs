@@ -1,6 +1,6 @@
 //! The scene panel: the entities as a tree, to choose, rename, move, add, copy and delete.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, path::PathBuf};
 
 use locus_protocol::{Command, Components, Id};
 use parallax::{
@@ -14,54 +14,18 @@ use parallax::{
         tree::{TreeEntry, TreeEvent, TreeItem, TreeState, UnstyledTree},
     },
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     actions::Act,
-    assets::{Asset, OpenScene},
+    assets::Asset,
     editor::action_item,
     known::{Branch, Known, entity_icon, label},
     look::{FIELD, FOLD, ICON, INDENT, ROW, SMALL_ICON, Tone, glyph},
     model::Model,
     panel::{bar, carried, dock_panel, empty, small_field},
+    presets::PRESETS,
 };
-
-type Preset = (
-    &'static str,
-    &'static str,
-    &'static [(&'static str, &'static str)],
-);
-
-/// What the add menu makes: a name, an icon and the components as JSON, where fields left out get the engine's defaults.
-/// A row with a type the engine lacks is not offered.
-const PRESETS: [Preset; 10] = [
-    ("Empty", "circle-dashed", &[]),
-    (
-        "Cube",
-        "box",
-        &[("Shape", r#"{"Cuboid": {"size": [1, 1, 1]}}"#)],
-    ),
-    (
-        "Sphere",
-        "circle",
-        &[("Shape", r#"{"Sphere": {"radius": 0.5}}"#)],
-    ),
-    (
-        "Capsule",
-        "pill",
-        &[("Shape", r#"{"Capsule": {"radius": 0.4, "length": 1}}"#)],
-    ),
-    (
-        "Plane",
-        "square",
-        &[("Shape", r#"{"Plane": {"size": [10, 10]}}"#)],
-    ),
-    ("Camera", "video", &[("Camera3d", "{}")]),
-    ("Sun", "sun", &[("DirectionalLight", "{}")]),
-    ("Point Light", "lightbulb", &[("PointLight", "{}")]),
-    ("Spot Light", "lamp", &[("SpotLight", "{}")]),
-    ("Environment", "cloud-sun", &[("Environment", "{}")]),
-];
 
 pub struct ScenePanel {
     model: Entity<Model>,
@@ -96,8 +60,6 @@ impl Render for Dragged {
 }
 
 dock_panel!(ScenePanel, "scene", "Scene");
-
-impl EventEmitter<OpenScene> for ScenePanel {}
 
 fn tree_id(id: Id) -> SharedString {
     id.0.to_string().into()
@@ -230,20 +192,13 @@ impl ScenePanel {
     /// The add menu's rows; what they make goes under `parent`.
     fn presets(&self, parent: Option<Id>, cx: &App) -> Vec<MenuItem> {
         let known = &self.model.read(cx).known;
-        (PRESETS.iter())
-            .filter(|(_, _, types)| types.iter().all(|(name, _)| known.has_type(name)))
-            .map(|(name, image, types)| {
-                let mut components = Components::from([("Name".into(), json!(name))]);
-                components.extend(types.iter().map(|(name, value)| {
-                    let value = serde_json::from_str(value)
-                        .expect("PRESETS holds JSON, which a test reads");
-                    (name.to_string(), value)
-                }));
+        (PRESETS.iter().filter(|preset| preset.fits(known)))
+            .map(|preset| {
                 let model = self.model.clone();
-                MenuItem::new(*name)
-                    .leading(|_, _| icon(*image).size(ICON))
+                MenuItem::new(preset.pieces[0].0)
+                    .leading(|_, _| icon(preset.icon).size(ICON))
                     .on_select(move |_, cx| {
-                        model.update(cx, |model, cx| model.add(components.clone(), parent, cx));
+                        model.update(cx, |model, cx| model.add_preset(preset, parent, cx));
                     })
             })
             .collect()
@@ -388,11 +343,11 @@ impl ScenePanel {
         .into_iter()
         .chain(acts.map(|act| action_item(act.row(), known)))
         .chain(known.instanced(id).into_iter().flat_map(|file| {
-            let (panel, path) = (cx.entity(), self.model.read(cx).project.join(file));
+            let (model, path) = (self.model.clone(), PathBuf::from(file));
             let open = MenuItem::new(format!("Open {file}"))
                 .leading(|_, _| icon("clapperboard").size(ICON))
                 .on_select(move |_, cx| {
-                    panel.update(cx, |_, cx| cx.emit(OpenScene(path.clone())));
+                    model.update(cx, |model, cx| model.open(&path, cx));
                 });
             [MenuItem::separator(), open]
         }));
@@ -463,24 +418,5 @@ impl Render for ScenePanel {
                         ),
                     }),
             )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn presets_hold_json_and_real_icons() {
-        for (name, image, components) in PRESETS {
-            assert!(
-                parallax::icons::lookup(image).is_some(),
-                "{name}: no icon {image}"
-            );
-            for (component, value) in components {
-                let value: Result<Value, _> = serde_json::from_str(value);
-                assert!(value.is_ok(), "{name}: {component}: {value:?}");
-            }
-        }
     }
 }

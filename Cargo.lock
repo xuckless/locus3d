@@ -6064,6 +6064,7 @@ dependencies = [
  "bevy",
  "bevy_enhanced_input",
  "bevy_transform_interpolation",
+ "blake3",
  "bytemuck",
  "image",
  "jackdaw_bsn",

@@ -3,6 +3,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::Path,
     time::Duration,
 };
 
@@ -28,6 +29,7 @@ use crate::{
     known::{component_icon, entity_icon, label},
     look::{BAR, BOX, FIELD, ICON, INNER, LABEL, ROW, SCROLLBAR, SMALL_ICON, Tone, WORDS, glyph},
     model::{Model, ShowText},
+    names::{self, Names},
     panel::{dock_panel, empty, small_field},
     schema::{self, Kind, Limits, Place},
     source,
@@ -442,20 +444,22 @@ impl Inspector {
             .into_any_element()
     }
 
-    /// One of several words. `make` turns the one chosen into the new value.
+    /// One of several words, each with the value that it stands for.
     fn choice(
         &self,
         place: &Place,
-        words: impl Iterator<Item = String>,
+        words: impl IntoIterator<Item = (String, Value)>,
         chosen: &str,
-        make: impl Fn(&str) -> Value + Clone + 'static,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let items: Vec<_> = words
-            .map(|word| {
-                let (inspector, place, make) = (cx.entity(), place.clone(), make.clone());
-                MenuItem::radio(word.clone(), word == chosen).on_select(move |_, cx| {
-                    inspector.update(cx, |inspector, cx| inspector.edit(&place, make(&word), cx));
+        let items: Vec<_> = (words.into_iter())
+            .map(|(word, value)| {
+                let (inspector, place) = (cx.entity(), place.clone());
+                let is_chosen = word == chosen;
+                MenuItem::radio(word, is_chosen).on_select(move |_, cx| {
+                    inspector.update(cx, |inspector, cx| {
+                        inspector.edit(&place, value.clone(), cx);
+                    });
                 })
             })
             .collect();
@@ -482,6 +486,41 @@ impl Inspector {
         (div().flex_1().min_w_0().mx_neg_0p5())
             .child(menu)
             .into_any_element()
+    }
+
+    /// What a field names, chosen from what there is, and a button that opens it if it is a file.
+    fn naming(&self, names: Names, place: &Place, value: &Value, cx: &Context<Self>) -> AnyElement {
+        let model = self.model.read(cx);
+        let choices = names.choices(&model.known, &model.files);
+        let chosen = choices.iter().find(|(_, choice)| choice == value);
+        let chosen = match (chosen, value) {
+            (Some((name, _)), _) => name.clone(),
+            // It is gone, or is a part of something, as in "tree.glb#Scene1".
+            (None, Value::String(name)) => name.clone(),
+            (None, value) => value.to_string(),
+        };
+        let choice = self.choice(place, choices, &chosen, cx);
+        let file = match (names, value.as_str()) {
+            (Names::File { from, .. }, Some(name)) if !name.is_empty() => {
+                let name = name.split('#').next().unwrap_or_default();
+                Path::new(from).join(name)
+            }
+            _ => return choice,
+        };
+        let open = Button::new(SharedString::from(format!("{}-open", place.name())))
+            .icon(
+                icon("external-link")
+                    .size(SMALL_ICON)
+                    .color(Tone::Quiet.of(cx)),
+            )
+            .accessibility_label(format!("Open {chosen}"))
+            .variant(ButtonVariant::Ghost)
+            .size(ControlSize::Small)
+            .my_neg_1()
+            .on_click(cx.listener(move |inspector, _, _, cx| {
+                (inspector.model).update(cx, |model, cx| model.open(&file, cx));
+            }));
+        across([choice, open.into_any_element()].into_iter())
     }
 
     fn color(&self, place: &Place, value: &Value, cx: &Context<Self>) -> AnyElement {
@@ -549,6 +588,9 @@ impl Inspector {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let one = |editor: AnyElement| vec![row(name, depth, editor, cx)];
+        if let Some(names) = names::named(place) {
+            return one(self.naming(names, place, value, cx));
+        }
         match kind {
             Kind::Bool => {
                 let (inspector, at) = (cx.entity(), place.clone());
@@ -569,9 +611,8 @@ impl Inspector {
             },
             Kind::Choice(words) => one(self.choice(
                 place,
-                words.iter().cloned(),
+                words.iter().map(|word| (word.clone(), json!(word))),
                 value.as_str().unwrap_or("–"),
-                |word| json!(word),
                 cx,
             )),
             Kind::Vector(axes) => {
@@ -638,17 +679,13 @@ impl Inspector {
                         .map_or(("–", None), |(name, inner)| (name.as_str(), Some(inner))),
                     _ => (value.as_str().unwrap_or("–"), None),
                 };
-                let words = shapes.iter().map(|(name, _)| name.clone());
-                let made: HashMap<String, Value> = (shapes.iter())
-                    .map(|(name, inner)| {
-                        let value = inner
-                            .as_ref()
-                            .map_or(json!(name), |inner| json!({ name: schema::blank(inner) }));
-                        (name.clone(), value)
-                    })
-                    .collect();
-                let mut rows =
-                    one(self.choice(place, words, chosen, move |word| made[word].clone(), cx));
+                let words = shapes.iter().map(|(name, inner)| {
+                    let value = inner
+                        .as_ref()
+                        .map_or(json!(name), |inner| json!({ name: schema::blank(inner) }));
+                    (name.clone(), value)
+                });
+                let mut rows = one(self.choice(place, words, chosen, cx));
                 if let Some((_, Some(inner))) = shapes.iter().find(|(name, _)| name == chosen)
                     && let Some(inside) = inside
                 {

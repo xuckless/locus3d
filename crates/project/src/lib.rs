@@ -33,6 +33,8 @@ pub const TYPESCRIPT: Language = Language {
     ],
     guide: include_str!("../template/typescript.md"),
 };
+/// Walks a `Character` by the actions of `input.json`.
+pub const PLAYER: &str = TYPESCRIPT.scripts[0].1;
 pub const RUST: Language = Language {
     extension: "rs",
     scripts: [
