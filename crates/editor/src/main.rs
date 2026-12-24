@@ -17,6 +17,7 @@ mod keys;
 mod known;
 mod life;
 mod look;
+mod making;
 mod model;
 mod names;
 mod panel;

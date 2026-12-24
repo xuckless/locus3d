@@ -20,8 +20,9 @@ use serde_json::{Value, json};
 use ureq::Agent;
 
 use super::worker::{Line, Model, Question};
+use crate::program;
 
-/// Names the program llama-server. No file of the project can, as opening a stranger's project would then run any program.
+/// Names the program llama-server.
 const SERVER: &str = "LOCUS_LLAMA_SERVER";
 /// What the server says, for whoever looks for a mistake.
 const LOG: &str = ".locus/llama.log";
@@ -53,26 +54,12 @@ fn no_program<'de, D: Deserializer<'de>>(_: D) -> Result<(), D::Error> {
     )))
 }
 
-/// The program on this machine. It is not in the project, whichever way it is named and wherever its links lead.
+/// The program on this machine.
 fn program(server: Option<PathBuf>, project: &Path) -> Result<PathBuf, String> {
     let server = server.ok_or(format!(
         "there is no llama.cpp: name its program llama-server in the variable {SERVER}"
     ))?;
-    let failed = |why: &str| format!("{SERVER} names {}, {why}", server.display());
-    if !server.is_absolute() {
-        return Err(failed("which has to be a whole path"));
-    }
-    let whole = |path: &Path| path.canonicalize().ok();
-    let found = whole(&server).filter(|found| found.is_file());
-    let found = found.ok_or_else(|| failed("which is not there"))?;
-    let project = whole(project).ok_or("the project's directory is gone")?;
-    let place = server.parent().and_then(whole);
-    if found.starts_with(&project) || place.is_some_and(|place| place.starts_with(&project)) {
-        return Err(failed(
-            "which is within the project: no program of a project is started",
-        ));
-    }
-    Ok(found)
+    program::outside(SERVER, &server, project)
 }
 
 /// Ended by `end`, as this process never ends by coming to the end of what it does.
@@ -141,16 +128,7 @@ impl Setting {
 
 /// It is to end with this process, however that ends.
 fn start(command: &mut Command) -> io::Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        use std::os::unix::process::CommandExt;
-
-        use rustix::process::{Signal, set_parent_process_death_signal};
-        // SAFETY: between fork and exec only this one system call is made.
-        unsafe {
-            command.pre_exec(|| Ok(set_parent_process_death_signal(Some(Signal::KILL))?));
-        }
-    }
+    program::tie(command);
     let child = command.spawn()?;
     *RUNNING.lock().expect("nobody panics with it") = Some(child);
     Ok(())
