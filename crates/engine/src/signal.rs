@@ -138,6 +138,11 @@ pub fn map_targets(components: &mut Components, mut to: impl FnMut(Id) -> Id) {
     for shot in shots.into_iter().flatten() {
         change(&mut shot["camera"]);
     }
+    let timeline = components.get_mut("Timeline");
+    let tracks = timeline.and_then(|timeline| timeline["tracks"].as_array_mut());
+    for track in tracks.into_iter().flatten() {
+        change(&mut track["entity"]);
+    }
     let navigator = components.get_mut("Navigator");
     if let Some(goal) = navigator.and_then(|navigator| navigator.pointer_mut("/goal/Entity")) {
         change(goal);

@@ -70,6 +70,33 @@ pub enum Command {
         #[serde(default)]
         seconds: f32,
     },
+    /// Show the scene as an entity's Timeline has it at a time, to look at while the scene is being edited. As with `pose`
+    /// nothing is changed by it. One moment at a time, until the next `seek` or the beginning of the game. What a person moves
+    /// in the view while it is shown gets keys at that time.
+    Seek {
+        id: Id,
+        /// None: the scene is again as it is.
+        #[serde(default)]
+        seconds: Option<f32>,
+    },
+    /// Make a key in a Timeline: from `value`, or from the field as it is seen, in the moment of the Timeline that is shown or
+    /// else in the scene. A key that is there at that time gets the value. The `ease` is that of the key before; `set` changes it, and moves and takes
+    /// away keys. One undo step.
+    Key {
+        /// The entity with the Timeline.
+        id: Id,
+        /// What it moves or changes. Also itself.
+        entity: Id,
+        seconds: f32,
+        /// None, with `path`: where the entity is and how it is turned.
+        #[serde(default)]
+        component: Option<String>,
+        /// Such as "translation.x".
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        value: Option<Value>,
+    },
     /// Bend a limb of a model so that its end comes to a place: a hand, a foot, any node with two others above it, as an
     /// arm has the upper arm and the forearm. The end stays turned as it is. Answers with how far it is from there still, in
     /// metres, as a limb is only so long. One undo step. The nodes stay so, in the scene and in the game, as far as no

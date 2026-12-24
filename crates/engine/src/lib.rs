@@ -57,10 +57,12 @@ mod solids;
 pub mod sound;
 mod strike;
 pub mod terrain;
+pub mod timeline;
 mod touch;
 pub mod trust;
 #[cfg(any(test, target_os = "android"))]
 mod unpack;
+mod upscale;
 pub mod view;
 mod words;
 
@@ -111,6 +113,7 @@ use signal::Connections;
 use sound::Sound;
 use terrain::Terrain;
 use terrain::scatter::{self, Scatter};
+use timeline::{Passed, Timeline};
 
 /// Simulation ticks per second; rendering runs at its own rate.
 pub const TICK_HZ: f64 = 60.0;
@@ -193,6 +196,15 @@ impl Plugin for EnginePlugin {
         if self.screen == Screen::Editor {
             app.insert_resource(view::vulkan_settings());
         }
+        #[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
+        let plugins = {
+            app.insert_resource(upscale::project());
+            match self.screen {
+                // It looks for the renderer, which is not there.
+                Screen::NoGpu => plugins.disable::<bevy::anti_alias::AntiAliasPlugin>(),
+                _ => plugins,
+            }
+        };
         app.insert_resource(self.screen)
             .add_plugins(plugins)
             .add_plugins(
@@ -232,8 +244,9 @@ impl Plugin for EnginePlugin {
                 character::plugin,
                 (
                     cameras::plugin,
-                    shots::plugin,
+                    (shots::plugin, timeline::plugin),
                     environment::plugin,
+                    upscale::UpscalePlugin,
                     terrain::plugin,
                 ),
                 picture::plugin,
@@ -318,6 +331,8 @@ impl Plugin for EnginePlugin {
             .author::<Socket>()
             .author_checked::<Shots>(shots::check_shots)
             .author::<Showing>()
+            .author_checked::<Timeline>(timeline::check_timeline)
+            .author::<Passed>()
             .author_checked::<Panel>(interface::check_panel)
             .author_checked::<Label>(interface::check_label)
             .author_checked::<Bar>(interface::check_bar)

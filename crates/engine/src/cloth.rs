@@ -782,8 +782,10 @@ fn show(
     mut worn: Query<(Entity, &mut Worn, &GlobalTransform)>,
     looks: Query<Ref<MeshMaterial3d<StandardMaterial>>>,
     mut shown: Query<(&ViewVisibility, &mut Aabb), With<Shown>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut hairs: ResMut<Assets<HairMaterial>>,
+    (mut materials, mut hairs): (
+        ResMut<Assets<StandardMaterial>>,
+        ResMut<Assets<HairMaterial>>,
+    ),
     mut commands: Commands,
 ) {
     // Without an audience nothing sleeps: whoever takes a picture wants to see what the ticks before it led to.

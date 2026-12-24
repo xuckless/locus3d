@@ -3,6 +3,7 @@
 //! spatiotemporal variance-guided filtering of Schied and others (2017).
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
+use bevy::camera::MainPassResolutionOverride;
 use bevy::core_pipeline::core_3d::main_opaque_pass_3d;
 use bevy::core_pipeline::deferred::copy_lighting_id::DeferredLightingIdDepthTexture;
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
@@ -272,14 +273,21 @@ fn tell(
     told.0 = Some(buffer);
 }
 
+/// What was drawn of a view, and in how large a corner of the pictures if not in all of them.
+type Seen = (
+    &'static ViewPrepassTextures,
+    Option<&'static MainPassResolutionOverride>,
+);
+
 /// Makes the pictures of a new view, or of one that has another size.
 fn make(
-    mut views: Query<(Entity, &ViewPrepassTextures, Option<&mut Pictures>), With<Rays>>,
+    mut views: Query<(Entity, Seen, Option<&mut Pictures>), With<Rays>>,
     device: Res<RenderDevice>,
     mut commands: Commands,
 ) {
-    for (entity, seen, pictures) in &mut views {
-        let size = (uvec2(seen.size.width, seen.size.height) + 1) / 2;
+    for (entity, (seen, drawn), pictures) in &mut views {
+        let drawn = drawn.map_or(uvec2(seen.size.width, seen.size.height), |drawn| drawn.0);
+        let size = (drawn + 1) / 2;
         if let Some(mut pictures) = pictures
             && pictures.size == size
         {

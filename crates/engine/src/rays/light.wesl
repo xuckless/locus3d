@@ -56,7 +56,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var frag_coord = vec4(in.position.xy, 0.0, 0.0);
     let look = textureLoad(deferred_prepass_texture, vec2<i32>(frag_coord.xy), 0);
     frag_coord.z = prepass_utils::prepass_depth(in.position, 0u);
-    var pbr = pbr_input_from_deferred_gbuffer(frag_coord, look);
+    // Bevy works out the place and the lamps from where the pixel is in the whole picture, and this can be a smaller one.
+    let whole = vec4((frag_coord.xy - view.viewport.xy) * view.viewport.zw / view.main_pass_viewport.zw + view.viewport.xy, frag_coord.zw);
+    var pbr = pbr_input_from_deferred_gbuffer(whole, look);
     if (pbr.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u {
         return pbr_functions::main_pass_post_lighting_processing(pbr, pbr.material.base_color);
     }
