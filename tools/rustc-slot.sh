@@ -3,7 +3,8 @@
 # compilers than the machine has memory for. tools/agent-limits.sh puts it to use. Without sccache: its server throttles
 # by itself, and shares little between checkouts, as crates such as serde have the path of their target directory in them.
 slots=${LOCUS_RUSTC_SLOTS:-6}
-places=${XDG_RUNTIME_DIR:?}/locus-rustc
+# Not XDG_RUNTIME_DIR, which tests set to a directory of their own.
+places=/run/user/$(id -u)/locus-rustc
 mkdir -p "$places"
 while :; do
   slot=1
