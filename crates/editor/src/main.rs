@@ -26,6 +26,7 @@ mod scene;
 mod schema;
 mod shell;
 mod source;
+mod staging;
 mod start;
 mod text;
 mod typings;

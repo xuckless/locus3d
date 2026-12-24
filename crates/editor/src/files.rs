@@ -14,6 +14,7 @@ pub enum Kind {
     Scene,
     Model,
     Material,
+    Pose,
     Script,
     Image,
     Sound,
@@ -23,15 +24,17 @@ pub enum Kind {
 
 /// What the engine calls a material by.
 const MATERIAL: &str = "material.json";
+const POSE: &str = "pose.json";
 
 type Row = (Kind, &'static str, Tone, &'static [&'static str]);
 
 /// Each kind's icon, colour and file extensions. A new kind of file is a new row. The first that fits counts.
-const KINDS: [Row; 9] = [
+const KINDS: [Row; 10] = [
     (Kind::Folder, "folder", Tone::Quiet, &[]),
     (Kind::Scene, "clapperboard", Tone::Scene, &["bsn"]),
     (Kind::Model, "package", Tone::Model, &["glb", "gltf"]),
     (Kind::Material, "palette", Tone::Mesh, &[MATERIAL]),
+    (Kind::Pose, "bone", Tone::Model, &[POSE]),
     (Kind::Script, "file-code", Tone::Script, &["ts", "js", "rs"]),
     (
         Kind::Image,
@@ -112,6 +115,7 @@ impl File {
         let name = self.name();
         let at = match self.kind {
             Kind::Material => name.len() - MATERIAL.len() - 1,
+            Kind::Pose => name.len() - POSE.len() - 1,
             _ => name.len(),
         };
         let (title, end) = name.split_at(at);

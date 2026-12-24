@@ -923,7 +923,12 @@ pub fn settle(world: &mut World, command: &Command) -> bool {
         return true;
     }
     let from = match command {
-        Command::Look { from } | Command::Screenshot { from, .. } => from.map(|from| from.eye),
+        Command::Look { from, camera } | Command::Screenshot { from, camera, .. } => {
+            let camera = camera.and_then(|camera| world.resource::<Ids>().get(camera));
+            let camera = camera.map(|camera| origin::true_place(world, camera).translation);
+            from.map(|from| from.eye)
+                .or(camera.map(|at| at.as_vec3().to_array()))
+        }
         Command::Cast { from, .. } => Some(*from),
         _ => None,
     };

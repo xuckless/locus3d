@@ -70,6 +70,34 @@ pub enum Command {
         #[serde(default)]
         seconds: f32,
     },
+    /// Bend a limb of a model so that its end comes to a place: a hand, a foot, any node with two others above it, as an
+    /// arm has the upper arm and the forearm. The end stays turned as it is. Answers with how far it is from there still, in
+    /// metres, as a limb is only so long. One undo step. The nodes stay so, in the scene and in the game, as far as no
+    /// animation moves them. Find the nodes by `query` with the component Name.
+    Reach {
+        id: Id,
+        /// In the world.
+        to: [f32; 3],
+    },
+    /// Have a model stand as a pose does: one from a file, a moment of one of its animations, or as its own file has it. For
+    /// one of its nodes, only what is from there down, such as a hand or the head. Also in a mirror, by the names of the
+    /// bones: a hand that is named takes then what the other one does in the pose. One undo step.
+    UsePose {
+        id: Id,
+        from: PoseFrom,
+        #[serde(default)]
+        mirrored: bool,
+        /// How much of the way there, from 0 to 1.
+        #[serde(default = "whole")]
+        amount: f32,
+    },
+    /// Write how a model stands to a pose file: all of its nodes that are elsewhere than its own file has them. For one of its
+    /// nodes, only those from there down. Another model with nodes of these names can take it too.
+    SavePose {
+        id: Id,
+        /// In the project, such as "poses/wave.pose.json".
+        file: String,
+    },
     /// Show nodes of a model elsewhere than its file has them, wherever it stands in the scene: for a program such as Blender
     /// in which they are just being moved. That lasts until the next `live` for this model or a new version of its file.
     /// It is no edit: undo and `save` don't know of it. What the scene places itself stays there, and in a running game
@@ -304,6 +332,57 @@ pub enum Command {
     Focus { ids: Vec<Id> },
     /// Choose what dragging in the view does.
     UseTool { tool: Tool },
+    /// Have the gizmo go in steps, to fit things together by hand.
+    UseSteps { steps: Steps },
+    /// Look through a camera of the scene in the editor's view, to place it: whatever moves the view then moves the camera, and
+    /// each drag is one undo step. The view goes back to where it was with no camera. Not for a headless engine: there
+    /// `frame` places a camera, and `screenshot` and `look` take the camera to look through.
+    UseCamera {
+        #[serde(default)]
+        id: Option<Id>,
+        /// Width by height of the picture that is meant, such as 2.39: all of it is then in the view, which marks its edges.
+        /// None: the view's own.
+        #[serde(default)]
+        ratio: Option<f32>,
+    },
+    /// Put a camera of the scene where it has these entities in its picture, by the kind of shot. Its Lens stays. Answers
+    /// with how far away it is, and what stands between, if anything does. One undo step.
+    Frame {
+        /// An entity with a Camera3d.
+        id: Id,
+        /// What is to be seen, all of it together. The first one's front, its -Z, is where the angles count from.
+        on: Vec<Id>,
+        #[serde(default)]
+        shot: Shot,
+        /// In degrees: 0 from the front, 90 from its right side, 180 from behind, -90 from its left side.
+        #[serde(default)]
+        around: f32,
+        /// In degrees: how far from above it looks down, or from below up.
+        #[serde(default)]
+        above: f32,
+        /// From behind the shoulder of this one, who is then at the edge of the picture. `shot` and the angles don't count.
+        #[serde(default)]
+        over: Option<Id>,
+    },
+    /// Move a piece of a kit so that two Sockets meet, each looking into the other. The piece is all that the Instance or Model
+    /// brings, or what the Socket is below. One undo step.
+    Join {
+        /// A Socket of the piece that moves, or the piece: then the two free Sockets of one kind that are nearest.
+        id: Id,
+        /// A Socket of the piece that stays, or the piece.
+        to: Id,
+    },
+    /// Put entities down, or up, onto what is below them: a table onto the floor, a lamp onto the table. They stay together as
+    /// they are to each other. One undo step.
+    PutDown { ids: Vec<Id> },
+    /// Make a scene file of these entities, with all below them, and put an Instance of it in their place: a house from the
+    /// pieces of a kit, to be used again. Signals and other references from outside go to them as before. Answers with
+    /// the id of the Instance. One undo step, which leaves the file.
+    Pack {
+        ids: Vec<Id>,
+        /// A new file in the project, such as "scenes/house.bsn".
+        file: String,
+    },
     /// Choose what the person's brush does, and with it the tool `sculpt`. To shape the ground yourself, `sculpt`.
     UseBrush {
         brush: Brush,
@@ -320,6 +399,9 @@ pub enum Command {
     Look {
         #[serde(default)]
         from: Option<Viewpoint>,
+        /// Through this camera of the scene, in place of the one that shows the game.
+        #[serde(default)]
+        camera: Option<Id>,
     },
     /// Find what a straight line from a point hits first: to measure, to place things on the ground, to test a line of
     /// sight.
@@ -345,6 +427,9 @@ pub enum Command {
         path: PathBuf,
         #[serde(default)]
         from: Option<Viewpoint>,
+        /// Through this camera of the scene, in place of the one that shows the game.
+        #[serde(default)]
+        camera: Option<Id>,
     },
     /// Have a small picture made of a file of the project, a scene, a model or a material, to see what is in it. A material
     /// is drawn on a sphere a metre wide. The open scene is not touched: a process of its own draws it, one after the
@@ -378,6 +463,26 @@ pub enum PointerButton {
     Left,
     Middle,
     Right,
+}
+
+/// Where a pose comes from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum PoseFrom {
+    /// The model's own file.
+    Rest,
+    /// A file of the project that `save_pose` wrote, such as "poses/wave.pose.json".
+    File(String),
+    /// Past its end, its last pose.
+    Animation {
+        name: String,
+        #[serde(default)]
+        seconds: f32,
+    },
+}
+
+fn whole() -> f32 {
+    1.0
 }
 
 /// Where a node is, as its file says it: below its parent, and in glTF's axes.
@@ -562,8 +667,65 @@ pub enum Tool {
     Move,
     Rotate,
     Scale,
+    /// The joints of the chosen model: a drag of one bends its limb, and the gizmo turns the one that is chosen.
+    Pose,
     /// No gizmo: a drag on a Terrain moves the brush of `use_brush` over it.
     Sculpt,
+}
+
+/// The steps in which the gizmo goes, each 0 for none.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Steps {
+    /// For moving, counted from where the drag began.
+    pub metres: f32,
+    pub degrees: f32,
+    /// For scaling, such as 0.1.
+    pub scale: f32,
+    /// Whether a piece that is moved with a free Socket near to another's jumps to it.
+    pub sockets: bool,
+}
+
+impl Default for Steps {
+    fn default() -> Self {
+        Self {
+            metres: 0.0,
+            degrees: 0.0,
+            scale: 0.0,
+            sockets: true,
+        }
+    }
+}
+
+/// Which camera the view looks through, as `use_camera` takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Through {
+    pub id: Id,
+    pub ratio: Option<f32>,
+}
+
+/// How much of what it is about a picture shows, named as in film.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Shot {
+    /// All of it, small, with much around it.
+    Wide,
+    /// All of it, from head to foot.
+    #[default]
+    Full,
+    /// The upper half.
+    Medium,
+    /// The uppermost fifth: a face.
+    CloseUp,
+}
+
+/// Where `frame` put a camera.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Framed {
+    /// To the middle of the picture, in metres.
+    pub distance: f32,
+    /// The entity that stands between, first from the camera.
+    pub hidden_by: Option<Id>,
 }
 
 /// The person's brush, as `use_brush` takes it.
@@ -599,6 +761,9 @@ pub struct Status {
     pub selected: Vec<Id>,
     pub tool: Tool,
     pub brush: Stroke,
+    pub steps: Steps,
+    /// The camera that the editor's view looks through.
+    pub through: Option<Through>,
 }
 
 /// How much of an action there is: one number for a button (1 is down) or an axis, right and up for a 2D axis.
@@ -888,6 +1053,9 @@ pub enum Reply {
     Path(Path),
     Actions(Actions),
     Questions(Questions),
+    /// How far the end of a limb is from where it was to go, in metres.
+    Reached(f32),
+    Framed(Framed),
     /// The path of a picture.
     Picture(PathBuf),
 }

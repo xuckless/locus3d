@@ -12,6 +12,8 @@ use crate::cameras;
 use crate::edit::{self, History, Records};
 use crate::execute::Using;
 use crate::ids::{Ids, owner};
+use crate::instance::Inner;
+use crate::kit::{self, Stepping};
 use crate::look::Selection;
 
 #[derive(Component)]
@@ -119,6 +121,14 @@ fn outermost(world: &World) -> Vec<Id> {
     chosen.iter().filter(|id| !carried(id)).copied().collect()
 }
 
+/// Whether a node of a model is chosen.
+fn is_node(world: &World) -> bool {
+    let first = world.resource::<Selection>().0.first();
+    let entity = first.and_then(|id| world.resource::<Ids>().get(*id));
+    let inner = entity.and_then(|entity| world.get::<Inner>(entity));
+    inner.is_some_and(|inner| inner.node.is_some())
+}
+
 /// Puts the grip on what is selected, or away.
 fn place(world: &mut World, grip: Entity) {
     let mode = match world.resource::<Using>().0 {
@@ -126,6 +136,7 @@ fn place(world: &mut World, grip: Entity) {
         Tool::Move => Some(TransformGizmoMode::Translate),
         Tool::Rotate => Some(TransformGizmoMode::Rotate),
         Tool::Scale => Some(TransformGizmoMode::Scale),
+        Tool::Pose => is_node(world).then_some(TransformGizmoMode::Rotate),
     };
     let in_view = cameras::eye_in_use(world).is_some();
     let ids = world.resource::<Ids>();
@@ -139,7 +150,13 @@ fn place(world: &mut World, grip: Entity) {
     };
     let middle = places.iter().map(|place| place.translation).sum::<Vec3>() / places.len() as f32;
     let place = Transform::from_translation(middle).with_rotation(first.rotation);
-    world.resource_mut::<TransformGizmoSettings>().mode = mode;
+    let steps = world.resource::<Stepping>().0;
+    let step = |size: f32| (size > 0.0).then_some(size);
+    let mut settings = world.resource_mut::<TransformGizmoSettings>();
+    settings.mode = mode;
+    settings.snap_translate = step(steps.metres);
+    settings.snap_rotate = step(steps.degrees.to_radians());
+    settings.snap_scale = step(steps.scale);
     world.entity_mut(grip).insert((place, TransformGizmoFocus));
 }
 
@@ -197,5 +214,9 @@ fn carry(world: &mut World, grip: Entity, drag: &Drag) {
             *transform = new;
             world.resource_mut::<History>().revision += 1;
         }
+    }
+    if world.resource::<Using>().0 == Tool::Move && now != *start {
+        let held: Vec<Id> = held.iter().map(|held| held.id).collect();
+        kit::jump(world, &held);
     }
 }

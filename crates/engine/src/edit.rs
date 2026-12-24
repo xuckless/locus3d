@@ -656,6 +656,20 @@ fn draft(
     (reply.map(|reply| (reply, draft.changed, draft.next)), needs)
 }
 
+/// An edit that is made on the entities themselves.
+pub fn by_hand(
+    world: &mut World,
+    ids: &[Id],
+    gesture: Option<Gesture>,
+    act: impl FnOnce(&mut World),
+) {
+    let all = |world: &World| ids.iter().map(|id| (*id, save(world, *id))).collect();
+    let before = all(world);
+    act(world);
+    let after = all(world);
+    record(world, before, after, gesture);
+}
+
 /// Notes a change of entities that is already in the world.
 pub fn record(world: &mut World, before: Records, after: Records, gesture: Option<Gesture>) {
     let [before, after] = [before, after].map(|records| State {
