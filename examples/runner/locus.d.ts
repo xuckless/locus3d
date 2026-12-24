@@ -111,6 +111,9 @@ declare module "locus" {
     "Material": Material;
     "Model": string;
     "Name": string;
+    "NavArea": NavArea;
+    "NavLink": NavLink;
+    "Navmesh": Navmesh;
     "Orbit": Orbit;
     "PointLight": PointLight;
     "Ragdoll": Ragdoll;
@@ -162,6 +165,9 @@ declare module "locus" {
   export type LinearRgba = { red: number; green: number; blue: number; alpha: number };
   export type Material = { file: string; named: { [name: string]: string } };
   export type MaterialFile = { pictures: Pictures; base_color: Color; metallic: null | number; roughness: null | number; emissive: null | LinearRgba; bumps: number; directx: boolean; occlusion: number; depth: number; tile: Vec2; offset: Vec2; turn: number; alpha: Alpha; both_sides: boolean };
+  export type NavArea = { size: Vec3; cost: number; closed: boolean };
+  export type NavLink = { to: Vec3; both_ways: boolean; width: number; cost: number; open: boolean };
+  export type Navmesh = { size: Vec3; radius: number; height: number; step_height: number; steepest_slope: number; cell: number };
   export type Okhsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Okhsva = { hue: number; saturation: number; value: number; alpha: number };
   export type Okhwba = { hue: number; whiteness: number; blackness: number; alpha: number };

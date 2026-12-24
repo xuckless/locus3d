@@ -31,7 +31,7 @@ const fn one(icon: &'static str, pieces: &'static [Piece]) -> Preset {
 }
 
 /// A row with a type the engine lacks is not offered.
-pub static PRESETS: [Preset; 14] = [
+pub static PRESETS: [Preset; 17] = [
     one("circle-dashed", &[Piece("Empty", &[])]),
     one(
         "box",
@@ -92,6 +92,12 @@ pub static PRESETS: [Preset; 14] = [
             &[("Trigger", r#"{"Of": {"Cuboid": {"size": [1, 1, 1]}}}"#)],
         )],
     ),
+    one("waypoints", &[Piece("Navmesh", &[("Navmesh", "{}")])]),
+    one(
+        "traffic-cone",
+        &[Piece("Navigation Area", &[("NavArea", "{}")])],
+    ),
+    one("route", &[Piece("Navigation Link", &[("NavLink", "{}")])]),
     // It walks by the actions of input.json, and the camera goes along.
     Preset {
         icon: "person-standing",
