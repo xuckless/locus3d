@@ -2,18 +2,22 @@
 //! NVIDIA's DLSS where the engine was built with it (`DLSS.md`).
 
 use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
-use bevy::asset::embedded_asset;
+use bevy::anti_alias::taa::{TemporalAntiAliasing, temporal_anti_alias};
+use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::MainPassResolutionOverride;
-use bevy::core_pipeline::Core3dSystems;
 use bevy::core_pipeline::fullscreen_material::{FullscreenMaterial, FullscreenMaterialPlugin};
+use bevy::core_pipeline::prepass::{MOTION_VECTOR_PREPASS_FORMAT, ViewPrepassTextures};
+use bevy::core_pipeline::{Core3d, Core3dSystems, FullscreenShader};
 use bevy::ecs::schedule::ScheduleConfigs;
 use bevy::ecs::system::{BoxedSystem, EntityCommands};
 use bevy::light::cluster::{ClusterConfig, ClusterZConfig};
 use bevy::prelude::*;
+use bevy::render::camera::ExtractedCamera;
 use bevy::render::extract_component::ExtractComponent;
-use bevy::render::render_resource::ShaderType;
+use bevy::render::render_resource::*;
+use bevy::render::renderer::{RenderContext, ViewQuery};
 use bevy::render::sync_world::RenderEntity;
-use bevy::render::{Extract, ExtractSchedule, RenderApp};
+use bevy::render::{Extract, ExtractSchedule, RenderApp, RenderStartup};
 use bevy::shader::ShaderRef;
 
 #[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
@@ -100,7 +104,9 @@ impl FullscreenMaterial for Enlarged {
 
     // Before bloom, which reads the picture as if it were whole.
     fn schedule_configs(system: ScheduleConfigs<BoxedSystem>) -> ScheduleConfigs<BoxedSystem> {
-        system.in_set(Core3dSystems::EarlyPostProcess)
+        system
+            .in_set(Core3dSystems::EarlyPostProcess)
+            .after(temporal_anti_alias)
     }
 }
 
@@ -109,9 +115,18 @@ pub struct UpscalePlugin;
 impl Plugin for UpscalePlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "enlarge.wesl");
+        embedded_asset!(app, "nothing.wesl");
         app.add_plugins(FullscreenMaterialPlugin::<Enlarged>::default());
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
-            render.add_systems(ExtractSchedule, shrink);
+            render
+                .add_systems(RenderStartup, begin)
+                .add_systems(ExtractSchedule, shrink)
+                .add_systems(
+                    Core3d,
+                    shorten
+                        .in_set(Core3dSystems::EarlyPostProcess)
+                        .before(temporal_anti_alias),
+                );
         }
     }
 
@@ -151,6 +166,86 @@ fn shrink(
             _ => {}
         }
     }
+}
+
+#[derive(Resource)]
+struct Shorten(CachedRenderPipelineId);
+
+fn begin(
+    mut commands: Commands,
+    cache: Res<PipelineCache>,
+    whole: Res<FullscreenShader>,
+    assets: Res<AssetServer>,
+) {
+    let kept = BlendComponent {
+        src_factor: BlendFactor::Zero,
+        dst_factor: BlendFactor::Constant,
+        operation: BlendOperation::Add,
+    };
+    commands.insert_resource(Shorten(cache.queue_render_pipeline(
+        RenderPipelineDescriptor {
+            label: Some("shorten_motion".into()),
+            vertex: whole.to_vertex_state(),
+            fragment: Some(FragmentState {
+                shader: load_embedded_asset!(assets.as_ref(), "nothing.wesl"),
+                targets: vec![Some(ColorTargetState {
+                    format: MOTION_VECTOR_PREPASS_FORMAT,
+                    blend: Some(BlendState {
+                        color: kept,
+                        alpha: kept,
+                    }),
+                    write_mask: ColorWrites::ALL,
+                })],
+                ..default()
+            }),
+            ..default()
+        },
+    )));
+}
+
+/// How far things moved is told as a part of the drawn picture. Bevy's smoothing over time looks that far back as a part of
+/// the whole texture, of which the picture is a corner. Nothing else asks for it after that.
+fn shorten(
+    view: ViewQuery<
+        (
+            &ViewPrepassTextures,
+            &ExtractedCamera,
+            &MainPassResolutionOverride,
+        ),
+        (With<Small>, With<TemporalAntiAliasing>),
+    >,
+    pass: Res<Shorten>,
+    cache: Res<PipelineCache>,
+    mut ctx: RenderContext,
+) {
+    let (seen, camera, drawn) = view.into_inner();
+    let (Some(pipeline), Some(motion), Some(size)) = (
+        cache.get_render_pipeline(pass.0),
+        &seen.motion_vectors,
+        camera.physical_viewport_size,
+    ) else {
+        return;
+    };
+    let share = drawn.0.as_dvec2() / size.as_dvec2();
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("shorten_motion"),
+        color_attachments: &[Some(RenderPassColorAttachment {
+            view: &motion.texture.default_view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: Operations {
+                load: LoadOp::Load,
+                store: StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_render_pipeline(pipeline);
+    pass.set_blend_constant(LinearRgba::rgb(share.x as f32, share.y as f32, 1.0));
+    pass.draw(0..3, 0..1);
 }
 
 /// Makes a camera do it. Not for one that others draw over before it is whole. With `raw` DLSS also evens out what rays bring.

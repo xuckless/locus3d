@@ -129,6 +129,22 @@ pub enum Edges {
     Multisampled,
 }
 
+impl Edges {
+    /// How they are made smooth, with what else is done to the picture.
+    fn possible(self, has_rays: bool, upscaling: Upscaling) -> Self {
+        match self {
+            // It does that itself.
+            _ if matches!(upscaling, Upscaling::Dlss(_)) => Self::Off,
+            // The light is put on once for each pixel.
+            Self::Multisampled if has_rays => Self::Smooth.possible(has_rays, upscaling),
+            // What is made large has to be smooth before, and that only comes after.
+            Self::Smooth if upscaling.is_smaller() && !has_rays => Self::Multisampled,
+            Self::Smooth if upscaling.is_smaller() => Self::Temporal,
+            other => other,
+        }
+    }
+}
+
 impl Default for Environment {
     fn default() -> Self {
         Self {
@@ -557,6 +573,7 @@ fn surround(
     let has_rays = around.rays && can.rays;
     let upscaling = around.upscaling.possible(can.dlss);
     let has_dlss = matches!(upscaling, Upscaling::Dlss(_));
+    let edges = around.edges.possible(has_rays, upscaling);
     let shadows = CascadeShadowConfigBuilder {
         first_cascade_far_bound: around.shadows / 15.0,
         maximum_distance: around.shadows,
@@ -580,8 +597,8 @@ fn surround(
             continue;
         }
         commands.entity(camera).insert(Surrounded);
-        let samples = match around.edges {
-            Edges::Multisampled if !has_rays && !has_dlss => Msaa::Sample4,
+        let samples = match edges {
+            Edges::Multisampled => Msaa::Sample4,
             _ => Msaa::Off,
         };
         // The gizmo's camera draws over the picture of another, and only into one of the same kind. That picture is
@@ -684,23 +701,11 @@ fn surround(
             camera.insert((rays, InTwoSteps::default()));
         }
         upscale::set(&mut camera, upscaling, raw);
-        match around.edges {
-            // It evens out noise as `Temporal` does, and takes edges as they are drawn.
-            _ if has_dlss => {
-                camera.insert(ShadowFilteringMethod::Temporal);
-            }
-            // The light is put on once for each pixel.
-            Edges::Multisampled if has_rays => {
-                camera.insert(Smaa {
-                    preset: SmaaPreset::Ultra,
-                });
-            }
-            // The pictures before are as large as the drawn one, and Bevy takes them for as large as the shown one.
-            Edges::Temporal if upscaling.is_smaller() => {
-                camera.insert(Smaa {
-                    preset: SmaaPreset::Ultra,
-                });
-            }
+        if has_dlss {
+            // It evens out noise as `Temporal` does.
+            camera.insert(ShadowFilteringMethod::Temporal);
+        }
+        match edges {
             Edges::Smooth => {
                 camera.insert(Smaa {
                     preset: SmaaPreset::Ultra,
@@ -711,8 +716,10 @@ fn surround(
                 camera.insert((
                     TemporalAntiAliasing::default(),
                     ShadowFilteringMethod::Temporal,
-                    ContactShadows::default(),
                 ));
+                if !upscaling.is_smaller() {
+                    camera.insert(ContactShadows::default());
+                }
             }
             Edges::Off | Edges::Multisampled => {}
         }
@@ -725,6 +732,26 @@ fn surround(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::upscale::Fineness;
+
+    #[test]
+    fn edges_are_smooth_before_the_picture_is_made_large() {
+        use Edges::*;
+        let small = Upscaling::Plain(Fineness::Performance);
+        let table = [
+            (Smooth, false, Upscaling::Off, Smooth),
+            (Smooth, false, small, Multisampled),
+            (Smooth, true, small, Temporal),
+            (Temporal, false, small, Temporal),
+            (Multisampled, true, Upscaling::Off, Smooth),
+            (Multisampled, true, small, Temporal),
+            (Off, true, small, Off),
+            (Smooth, false, Upscaling::Dlss(Fineness::Whole), Off),
+        ];
+        for (asked, has_rays, upscaling, done) in table {
+            assert_eq!(asked.possible(has_rays, upscaling), done, "{asked:?}");
+        }
+    }
 
     #[test]
     fn a_phone_gets_the_light_kind_of_everything_heavy() {
