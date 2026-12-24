@@ -64,6 +64,10 @@ fn every_command_in_every_mode() {
         (json!({"do": "connections"}), ALWAYS),
         (json!({"do": "animations", "id": 0}), ALWAYS),
         (json!({"do": "pose", "id": 0}), EDIT),
+        (
+            json!({"do": "live", "model": "none.glb", "nodes": {}}),
+            ALWAYS,
+        ),
         (json!({"do": "graphs"}), ALWAYS),
         (
             json!({"do": "query", "with": ["Shape"], "fetch": ["Shape"]}),

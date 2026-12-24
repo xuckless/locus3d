@@ -38,7 +38,7 @@ def engine_socket(project):
 
 
 def ask(path, command, seconds=2.0):
-    """One command, its answer. This is also how a live drag would send `set`, over a connection that is kept."""
+    """One command, its answer."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as engine:
         engine.settimeout(seconds)
         engine.connect(str(path))

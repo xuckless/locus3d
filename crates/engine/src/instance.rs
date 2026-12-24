@@ -15,7 +15,8 @@ use std::time::SystemTime;
 use bevy::gltf::Gltf;
 use bevy::prelude::*;
 use bevy::reflect::TypeRegistry;
-use locus_protocol::{Animation, CommandError, Components, Id, Mode};
+use locus_protocol::{Animation, CommandError, Components, Id, Mode, Place};
+use serde_json::{Value, json};
 
 use crate::animation::Clip;
 use crate::author::Authored;
@@ -158,6 +159,8 @@ struct Template {
     clips: Vec<Arc<Clip>>,
     /// Keeps what a model looks like loaded while the scene may need it.
     _look: Option<Handle<Gltf>>,
+    /// Where its file has the nodes that `show_live` has put elsewhere.
+    moved: BTreeMap<Id, Value>,
     /// Why its newest version can't be read. What stands in the scene is still the last good one.
     trouble: Option<String>,
 }
@@ -289,6 +292,7 @@ impl Templates {
                 files,
                 clips,
                 _look: look.clone(),
+                moved: BTreeMap::new(),
                 trouble: None,
             };
             self.read.insert(file.into(), template);
@@ -508,7 +512,132 @@ fn renew(world: &mut World, old: &Templates, renewed: &[String]) {
     world.resource_mut::<History>().revision += 1;
 }
 
+/// The `Live` command: moves nodes of a model as a new version of its file would, but in the templates and the entities only.
+pub fn show_live(
+    world: &mut World,
+    model: &str,
+    nodes: &BTreeMap<String, Place>,
+) -> Result<(), CommandError> {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let kind = world.resource::<Authored>().find(PLACE)?;
+    let normal = |(name, place): (&String, &Place)| {
+        let value = kind.normalise(&registry.read(), &json!(place))?;
+        Ok((model::key(name), value))
+    };
+    let wanted = (nodes.iter().map(normal)).collect::<Result<_, CommandError>>()?;
+    if world.resource::<Game>().mode() != Mode::Edit {
+        mode::finish_easing(world);
+    }
+    let file = model::name_of(model);
+    let moves = world.resource_mut::<Templates>().move_nodes(&file, &wanted);
+    if moves.is_empty() {
+        return Ok(());
+    }
+    let runs = world.resource::<Game>().mode() != Mode::Edit;
+    let ids = world.resource::<Ids>();
+    let mut inners = world.try_query::<(&SceneId, &Inner)>().expect("known");
+    let mut made = BTreeMap::new();
+    let mut models: BTreeMap<Id, Option<String>> = BTreeMap::new();
+    for (id, inner) in inners.iter(world) {
+        let Some(Node {
+            model: Some(of),
+            key,
+        }) = inner.node
+        else {
+            continue;
+        };
+        let file = (models.entry(of)).or_insert_with(|| file_at(world, ids.get(of)?));
+        let Some(Move { from, to }) = (file.as_ref()).and_then(|file| moves.get(file)?.get(&key))
+        else {
+            continue;
+        };
+        // The scene that stands in this one has it elsewhere.
+        if inner.components.get(PLACE) != Some(from) {
+            continue;
+        }
+        let mut inner = inner.clone();
+        inner.components.insert(PLACE.into(), to.clone());
+        let mut record = edit::read(world, id.0).expect("it has an id");
+        let is_thrown = runs && record.components.get("RigidBody") == Some(&json!("Dynamic"));
+        if record.components.get(PLACE) == Some(from) && !is_thrown {
+            record.components.insert(PLACE.into(), to.clone());
+        }
+        let inner = Some(inner);
+        made.insert(id.0, Placed { record, inner });
+    }
+    edit::realise(world, &Records::new(), &made, Vec::new());
+    world.resource_mut::<History>().revision += 1;
+    Ok(())
+}
+
+const PLACE: &str = "Transform";
+
+/// What a node's place becomes that was so.
+struct Move {
+    from: Value,
+    to: Value,
+}
+
 impl Templates {
+    /// Puts these nodes of a model's file there, and the others back. Gives what changed, by the file with its scene and the
+    /// node.
+    fn move_nodes(
+        &mut self,
+        file: &str,
+        wanted: &BTreeMap<Id, Value>,
+    ) -> BTreeMap<String, BTreeMap<Id, Move>> {
+        let mut moves: BTreeMap<String, BTreeMap<Id, Move>> = BTreeMap::new();
+        for (name, template) in &mut self.read {
+            if name.split('#').next() != Some(file) {
+                continue;
+            }
+            let in_file = std::mem::take(&mut template.moved);
+            let mut goals = in_file.clone();
+            goals.extend(wanted.clone());
+            for (key, goal) in goals {
+                let Some((record, _)) = template.records.get_mut(&key) else {
+                    continue;
+                };
+                let now = (record.components.get_mut(PLACE)).expect("every node has one");
+                let from = std::mem::replace(now, goal.clone());
+                if wanted.contains_key(&key) {
+                    let in_file = in_file.get(&key).unwrap_or(&from);
+                    template.moved.insert(key, in_file.clone());
+                }
+                if from != goal {
+                    let of = moves.entry(name.clone()).or_default();
+                    of.insert(key, Move { from, to: goal });
+                }
+            }
+        }
+        if moves.is_empty() {
+            return moves;
+        }
+        // Those that stand in scenes which stand in this one.
+        for template in (self.read.iter_mut())
+            .filter(|(name, _)| !model::is_model(name))
+            .map(|(_, template)| template)
+        {
+            let models: BTreeMap<Id, String> = (template.records.iter())
+                .filter_map(|(id, (record, _))| Some((*id, file_of(&record.components)?)))
+                .collect();
+            for (record, node) in template.records.values_mut() {
+                if let Some(Node {
+                    model: Some(of),
+                    key,
+                }) = node
+                    && let Some(Move { from, to }) =
+                        (models.get(of)).and_then(|file| moves.get(file)?.get(key))
+                    && let Some(now) = record.components.get_mut(PLACE)
+                    && now == from
+                {
+                    *now = to.clone();
+                }
+            }
+        }
+        moves
+    }
+
     /// Without what is to be read anew, and that by name; `None` if nothing is. Only of files that `shows` lets through.
     fn clone_if_changed(
         &self,

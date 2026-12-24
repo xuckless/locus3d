@@ -269,6 +269,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             animation,
             seconds,
         } => done(pose::show(world, id, animation, seconds)),
+        Command::Live { model, nodes } => done(instance::show_live(world, &model, &nodes)),
         Command::Graphs {} => Ok(Reply::Graphs(graph::list(world))),
         Command::Preview { file } => preview::take(world, &file).map(Reply::Picture),
         Command::Emit { .. } if mode == Mode::Edit => Err(CommandError::WrongMode(mode)),
@@ -371,6 +372,7 @@ fn only_looks(command: &Command) -> bool {
             | Command::Connections {}
             | Command::Animations { .. }
             | Command::Pose { .. }
+            | Command::Live { .. }
             | Command::Graphs {}
             | Command::Preview { .. }
             | Command::Emit { .. }

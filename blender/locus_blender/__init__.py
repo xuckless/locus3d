@@ -5,7 +5,7 @@ from pathlib import Path
 import bpy
 from bpy.app.handlers import persistent
 
-from . import components, export
+from . import components, export, live
 from . import project as projects
 from .job import Job, failures
 from .project import Trouble
@@ -54,6 +54,7 @@ def finish():
     if job is None:
         return
     Exporting.report = job.report()
+    live.exported()
     # The export asked a running engine for its types.
     components.refresh(bpy.context.scene)
     lines = failures(Exporting.report)
@@ -123,6 +124,9 @@ class ExportPanel(bpy.types.Panel):
         layout.prop(settings, "project")
         layout.prop(settings, "folder")
         layout.prop(settings, "bake_size")
+        layout.prop(context.window_manager, "locus_live")
+        if live.Link.on and live.Link.trouble:
+            layout.label(text=live.Link.trouble, icon="INFO")
         files, trouble = files_of(context.scene)
         if trouble:
             layout.label(text=trouble, icon="ERROR")
@@ -157,6 +161,7 @@ def first_refresh():
 def register():
     export.register()
     components.register()
+    live.register()
     bpy.utils.register_class(ExportNow)
     bpy.utils.register_class(ExportPanel)
     for handlers, handler in HANDLERS:
@@ -173,5 +178,6 @@ def unregister():
             bpy.app.timers.unregister(timer)
     bpy.utils.unregister_class(ExportPanel)
     bpy.utils.unregister_class(ExportNow)
+    live.unregister()
     components.unregister()
     export.unregister()

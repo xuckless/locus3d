@@ -369,6 +369,11 @@ class Bridge(unittest.TestCase):
         self.assertLess(worst[0], 0.0002, worst)
 
     @unittest.skipUnless(ENGINE.is_file(), "needs an engine: cargo build -p locus-engine, or LOCUS_ENGINE")
+    def test_what_moves_in_blender_moves_in_the_engine(self):
+        self.real_engine()
+        self.blender("live.py", self.project, PACKAGE)
+
+    @unittest.skipUnless(ENGINE.is_file(), "needs an engine: cargo build -p locus-engine, or LOCUS_ENGINE")
     def test_a_walk_gets_on_by_its_root_and_tells_its_steps(self):
         _, report = self.job(self.make("strider"))
         self.assertEqual(report["files"][0]["state"], "written", report)
