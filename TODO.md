@@ -58,6 +58,8 @@ Begun: blending (branch `motion`).
 
 - [x] Kinematic controller (`Character`, steered by `Steer`, its state in `Stance`): slopes, steps, platforms, pushing, crouching; `Trigger` volumes
 - [x] Playing an action by its name, the same pose at the same tick in every run
+- [x] Third-person camera (`Follow`, `Orbit`): turned by mouse and stick, stays out of walls
+- [ ] The pointer caught in the engine's own window while a camera turns by it
 - [ ] Animation graph and blending, root motion, foot IK by raycast
 - [ ] Active ragdoll: PD torque toward the animated pose, impact reactions, get up. Drives run per substep, 60 Hz with 12 substeps
 - [ ] Fix Avian's spherical joint limits (patch, then a PR): swing is measured on the wrong axis, twist is distorted at large swing (0.44 rad past the limit in the spike)

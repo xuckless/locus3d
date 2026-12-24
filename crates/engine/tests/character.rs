@@ -1,4 +1,5 @@
-//! Playtests of small worlds: where a character can go and where not, with the numbers that their geometry gives.
+//! Playtests of small worlds: where a character and the camera behind it can go and where not, with the numbers that their
+//! geometry gives.
 
 mod common;
 
@@ -922,4 +923,171 @@ fn what_does_not_fit_is_refused() {
             .refused(json!({"do": "spawn", "components": components}));
         assert!(error.to_string().contains(reason), "{components}: {error}");
     }
+}
+
+/// A world with a camera behind the character, and the actions that turn it.
+fn followed(others: Vec<Value>, at: [f32; 3], follow: Value) -> (World, Id, tempfile::TempDir) {
+    let project = tempfile::tempdir().unwrap();
+    let input =
+        json!({"contexts": [{"name": "walking", "actions": [{"name": "look", "kind": "axis2"}]}]});
+    std::fs::write(project.path().join("input.json"), input.to_string()).unwrap();
+    let mut world = World::new(others, at);
+    world.engine.call(json!({"do": "stop"}));
+    let directory = locus_engine::script::Project(project.path().into());
+    world.engine.0.insert_resource(directory);
+    let mut camera = json!({"Camera3d": {}, "Follow": follow, "Orbit": {"pitch": 0}});
+    camera["Follow"]["target"] = json!(world.who);
+    let camera = world.engine.spawn(camera);
+    world.engine.enter(Mode::Paused);
+    (world, camera, project)
+}
+
+fn look(world: &mut World, turn: [f32; 2]) {
+    (world.engine).call(json!({"do": "hold", "actions": {"look": turn}}));
+}
+
+#[test]
+fn the_camera_turns_about_it_and_looks_at_it() {
+    let start = [0.0, STANDS, 0.0];
+    let rows = [
+        // How much it is turned in 30 ticks, and the yaw and pitch that come of it.
+        ([0.0, 0.0], 0.0, 0.0),
+        ([3.0, 0.0], -90.0, 0.0),
+        ([-1.0, -1.0], 30.0, -30.0),
+        ([9.0, 5.0], 90.0, 40.0),
+        ([0.0, -5.0], 0.0, -70.0),
+    ];
+    for (turn, yaw, pitch) in rows {
+        let (mut world, camera, _project) = followed(
+            // It looks through a Trigger.
+            vec![
+                json!({"Trigger": "AsSeen", "Shape": {"Cuboid": {"size": [9, 9, 0.2]}}, "Transform": {"translation": [0, 6, 2]}}),
+            ],
+            start,
+            json!({"distance": 4, "height": 5}),
+        );
+        world.step(5);
+        look(&mut world, turn);
+        world.step(30);
+        look(&mut world, [0.0, 0.0]);
+        world.step(5);
+        let components = world.engine.get(camera).components;
+        let number = |name: &str| components["Orbit"][name].as_f64().unwrap() as f32;
+        assert!(
+            (number("yaw") - yaw).abs() < 0.01,
+            "{turn:?}: {components:?}"
+        );
+        assert!(
+            (number("pitch") - pitch).abs() < 0.01,
+            "{turn:?}: {components:?}"
+        );
+        let place: Transform = Transform {
+            translation: world.at(camera),
+            rotation: serde_json::from_value(components["Transform"]["rotation"].clone()).unwrap(),
+            ..default()
+        };
+        let seen = place.translation + place.forward() * 4.0;
+        close(
+            seen,
+            [0.0, STANDS + 5.0, 0.0],
+            0.01,
+            "the point it looks at",
+        );
+
+        // Forward is away from the camera.
+        world.steer(json!({"go": [0, 1], "heading": yaw}));
+        world.step(60);
+        let went = world.me().with_y(0.0).normalize();
+        assert!(
+            went.dot(place.forward().with_y(0.0).normalize()) > 0.9999,
+            "{turn:?}: {went}"
+        );
+    }
+}
+
+/// In a room of 5 by 5 by 3 metres it stays in the room, whichever way it is turned and wherever the character runs.
+#[test]
+fn the_camera_goes_through_no_wall() {
+    let room = vec![
+        solid([0.2, 3.0, 5.0], [2.6, 1.5, 0.0]),
+        solid([0.2, 3.0, 5.0], [-2.6, 1.5, 0.0]),
+        solid([5.4, 3.0, 0.2], [0.0, 1.5, 2.6]),
+        solid([5.4, 3.0, 0.2], [0.0, 1.5, -2.6]),
+        solid([5.4, 0.2, 5.4], [0.0, 3.1, 0.0]),
+        // A crate that is about does not matter to it.
+        json!({"Shape": {}, "Solid": "AsSeen", "RigidBody": "Dynamic", "Transform": {"translation": [1.5, 0.5, 1.5]}}),
+    ];
+    let (mut world, camera, _project) = followed(room, [0.0, STANDS, 0.0], json!({"distance": 6}));
+    for (go, turn) in [
+        ([0, 1], [4.0, 1.0]),
+        ([1, 0], [-7.0, -2.0]),
+        ([-1, -1], [2.0, 3.0]),
+        ([0, 1], [11.0, -3.0]),
+    ] {
+        world.steer(json!({"go": go, "jump": true}));
+        look(&mut world, turn);
+        for _ in 0..90 {
+            world.step(1);
+            let at = world.at(camera);
+            let inside = 2.5 - 0.2 + 0.005;
+            assert!(at.x.abs() < inside && at.z.abs() < inside, "{at}");
+            assert!(at.y > 0.2 - 0.005 && at.y < 2.8 + 0.005, "{at}");
+        }
+    }
+}
+
+/// Up a step in one tick, it follows in many; and between two ticks it is drawn between them.
+#[test]
+fn the_camera_moves_smoothly() {
+    let (mut world, camera, _project) =
+        followed(vec![block(-2.0, 0.3)], [0.0, STANDS, 0.0], json!({}));
+    world.step(10);
+    world.steer(json!({"go": [0, 1]}));
+    let mut before = (world.me().y, world.at(camera).y);
+    let mut steepest = (0.0_f32, 0.0_f32);
+    for _ in 0..60 {
+        world.step(1);
+        let now = (world.me().y, world.at(camera).y);
+        steepest = (
+            steepest.0.max(now.0 - before.0),
+            steepest.1.max(now.1 - before.1),
+        );
+        before = now;
+    }
+    assert!(steepest.0 > 0.1 && steepest.1 < 0.07, "{steepest:?}");
+
+    world.engine.call(json!({"do": "play"}));
+    let frame = Duration::from_secs_f64(0.25 / TICK_HZ);
+    world
+        .engine
+        .0
+        .insert_resource(TimeUpdateStrategy::ManualDuration(frame));
+    let id = world
+        .engine
+        .0
+        .world_mut()
+        .query_filtered::<bevy::prelude::Entity, With<Camera3d>>();
+    let mut id = id;
+    let mut places = Vec::new();
+    for _ in 0..40 {
+        world.engine.0.update();
+        let engine = world.engine.0.world_mut();
+        let cameras = id.iter(engine).filter(|entity| {
+            engine
+                .get::<locus_engine::follow::Follow>(*entity)
+                .is_some()
+        });
+        let camera = cameras.collect::<Vec<_>>()[0];
+        places.push(engine.get::<Transform>(camera).unwrap().translation.z);
+    }
+    let steps: Vec<f32> = places
+        .windows(2)
+        .skip(8)
+        .map(|pair| pair[0] - pair[1])
+        .collect();
+    let quarter = 5.0 / 60.0 / 4.0;
+    assert!(
+        steps.iter().all(|step| (step - quarter).abs() < 0.003),
+        "{steps:?}"
+    );
 }

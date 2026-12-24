@@ -8,6 +8,7 @@ pub mod character;
 mod cooked;
 pub mod edit;
 pub mod execute;
+pub mod follow;
 mod gizmo;
 mod ids;
 mod input;
@@ -45,6 +46,7 @@ use animation::Animation;
 use author::{Author, Authored};
 use character::{Character, Stance, Steer};
 use execute::Inbox;
+use follow::{Follow, Orbit};
 use instance::Instance;
 use model::Model;
 use script::{Project, Script};
@@ -194,6 +196,8 @@ impl Plugin for EnginePlugin {
             .author_checked::<Character>(character::check_character)
             .author::<Steer>()
             .author::<Stance>()
+            .author_checked::<Follow>(follow::check_follow)
+            .author::<Orbit>()
             .author_checked::<Script>(script::check_script)
             .author::<Connections>()
             .author_checked::<Instance>(instance::check_instance);
