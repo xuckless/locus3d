@@ -14,7 +14,9 @@ use crate::character::Stance;
 use crate::ids::{Ids, owner};
 use crate::origin::{self, Origin};
 use crate::script::Project;
-use crate::{action, animation, behaviour, cameras, edit, graph, input, mind, shape, signal};
+use crate::{
+    action, animation, behaviour, cameras, edit, effect, graph, input, mind, shape, signal,
+};
 
 wasmtime::component::bindgen!({
     path: "src/script/script.wit",
@@ -391,6 +393,20 @@ impl wit::animation::Host for Host {
         let world = self.world()?;
         let entity = entity(world, id)?;
         graph::animate(world, entity, parameters.into_iter().collect())
+    }
+}
+
+impl wit::effects::Host for Host {
+    fn burst(
+        &mut self,
+        file: String,
+        at: wit::effects::Vec3,
+        direction: wit::effects::Vec3,
+    ) -> Outcome<()> {
+        let (at, direction) = (vec3(at)?, vec3(direction)?);
+        let world = self.world()?;
+        let at = at - world.resource::<Origin>().0;
+        effect::burst(world, &file, at, direction).map_err(told)
     }
 }
 

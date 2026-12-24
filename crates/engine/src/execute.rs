@@ -23,8 +23,8 @@ use crate::scene::{self, SceneFile};
 use crate::schema::schema;
 use crate::terrain::Along;
 use crate::{
-    TICK_HZ, action, brush, cells, data_file, environment, gizmo, input, instance, material, mind,
-    model, nav, pointer, preview, script, signal, terrain,
+    TICK_HZ, action, brush, cells, data_file, effect, environment, gizmo, input, instance,
+    material, mind, model, nav, pointer, preview, script, signal, terrain,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -86,6 +86,11 @@ impl Inbox {
         let mut line = self.line();
         line.new = false;
         line.asked.len()
+    }
+
+    /// Has the next frame begin at once.
+    pub fn hurry(&self) {
+        self.line().new = true;
     }
 
     /// Returns when a new command waits, or at `until`.
@@ -219,9 +224,19 @@ fn step(world: &mut World, ticks: u32) -> Progress {
     /// The longest stretch of ticks in one frame. A long Step must not look like a hang to an editor that waits for
     /// frames. How the ticks are cut up makes no difference to them.
     const STRETCH: Duration = Duration::from_millis(50);
+    // Particles that are ready only some frames later would be others than in the last run.
+    if !effect::is_ready(world) {
+        world.resource::<Inbox>().hurry();
+        return Progress::Later(Job::Stepping { left: ticks });
+    }
     let start = Instant::now();
     for done in 0..ticks {
-        if start.elapsed() > STRETCH {
+        // Particles go on by frames, so each tick gets one.
+        let is_shown = done > 0 && effect::is_drawn(world);
+        if is_shown {
+            world.resource::<Inbox>().hurry();
+        }
+        if is_shown || start.elapsed() > STRETCH {
             mode::finish_easing(world);
             return Progress::Later(Job::Stepping { left: ticks - done });
         }
@@ -331,6 +346,15 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         }
         Command::SetMaterial { file, path, value } => {
             material::set(world, file, &path, value, gesture)
+        }
+        Command::Effects {} => Ok(Reply::Effects(effect::list(world))),
+        Command::Burst {
+            file,
+            at,
+            direction,
+        } => {
+            let at = Vec3::from(at) - world.resource::<Origin>().0;
+            done(effect::burst(world, &file, at, direction.into()))
         }
         Command::Preview { file } => preview::take(world, &file).map(Reply::Picture),
         Command::Emit { .. } | Command::Ask { .. } if mode == Mode::Edit => {
@@ -445,6 +469,8 @@ fn only_looks(command: &Command) -> bool {
             | Command::Behaviours {}
             | Command::Cells {}
             | Command::Materials { .. }
+            | Command::Effects {}
+            | Command::Burst { .. }
             | Command::Preview { .. }
             | Command::Emit { .. }
             | Command::Ask { .. }

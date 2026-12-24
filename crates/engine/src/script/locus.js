@@ -39,6 +39,8 @@ export const rumble = (strong, weak, seconds) => host.rumble(strong, weak, secon
 export const animate = (entity, parameters) =>
   host.animate(entity, Object.entries(parameters).map(([name, value]) => [name, typeof value === "boolean" ? +value : value]));
 
+export const burst = (file, at, direction = [0, 1, 0]) => host.burst(file, at, direction);
+
 export const emit = (entity, signal, data = null) => host.emit(entity, signal, json(data));
 
 export const ask = (entity, question) => host.ask(entity, json(question));

@@ -83,8 +83,11 @@ fn a_picture_is_made_when_what_it_shows_is_new() {
     let rows = [
         ("shed.bsn", "shed.bsn: it is broken"),
         ("gone.bsn", "No such file"),
-        ("readme.md", "of scenes, models and materials"),
-        (outside.to_str().unwrap(), "of scenes, models and materials"),
+        ("readme.md", "pictures of scenes, models, materials"),
+        (
+            outside.to_str().unwrap(),
+            "pictures of scenes, models, materials",
+        ),
     ];
     for (file, reason) in rows {
         let error = engine.refused(json!({"do": "preview", "file": file}));
