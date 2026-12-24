@@ -59,6 +59,15 @@ fn mark_drawing(app: &mut App) {
         last: Instant::now(),
         all: BTreeMap::new(),
     });
+    let mut extract = render.take_extract().expect("drawing takes from the world");
+    render.set_extract(move |main, render| {
+        render.resource_mut::<Spent>().last = Instant::now();
+        extract(main, render);
+        let mut spent = render.resource_mut::<Spent>();
+        let time = spent.last.elapsed();
+        spent.last = Instant::now();
+        *spent.all.entry("Extract").or_default() += time;
+    });
     let took = |name: &'static str| {
         move |mut spent: ResMut<Spent>| {
             let time = std::mem::replace(&mut spent.last, Instant::now()).elapsed();
@@ -84,7 +93,10 @@ fn mark_drawing(app: &mut App) {
         ("BindGroups", PrepareBindGroups, Render),
         ("Render", Render, Cleanup),
     ];
-    render.add_systems(DrawSchedule, took("all else").before(ExtractCommands));
+    render.add_systems(
+        DrawSchedule,
+        took("before CreateViews").before(ExtractCommands),
+    );
     for (name, of, next) in parts {
         render.add_systems(DrawSchedule, took(name).after(of).before(next));
     }
@@ -128,6 +140,7 @@ fn size(app: &mut App, width: u32, height: u32) {
 /// The time of a frame in milliseconds: that of the CPU, and with what the GPU took after it.
 fn frame(app: &mut App) -> [f64; 2] {
     let start = Instant::now();
+    app.world_mut().resource_mut::<Spent>().last = start;
     app.update();
     let cpu = start.elapsed();
     let device = app.sub_app(RenderApp).world().resource::<RenderDevice>();
@@ -234,7 +247,7 @@ fn main() {
         "fps": 1000.0 / mean,
         "ms": {"mean": mean, "half": at(&all, 0.5), "99%": at(&all, 0.99), "worst": at(&all, 1.0)},
         "cpu_ms": {"half": at(&cpu, 0.5), "99%": at(&cpu, 0.99)},
-        // Of a frame. What is not in them is the drawing, and its beginning is in First.
+        // Of a frame. What is not in them is the drawing.
         "schedules_ms": spent,
         "drawing_ms": drawing,
         "passes": passes,

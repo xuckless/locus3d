@@ -45,7 +45,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Live link: an object dragged in Blender moves in the running game, by the command `live`; meshes and bones come with the save
 - [x] Cooker (`crates/cook`): tangents, BC7 and ASTC textures with mips, ordered meshes; in the background, or `locus cook`. Textured models load about five times faster. ASTC seen in an emulator, not on a phone
 - [ ] Cooked collision BVHs: a mesh `Solid` of 2 million triangles stops the main thread for 1.8 s. Zero-copy meshes and meshlets when a measurement asks for them (phase 4)
-- [ ] Many characters: animation is no longer what holds 40 Rains back (`examples/speed.rs`), drawing is. Each of her 23 meshes brings the matrices of all 392 bones: a skin of only those it uses, made by the cooker. And 3 million triangles, drawn again for each shadow: levels of detail (phase 4)
+- [x] Many characters, their skins: the cooker gives each mesh a skin of only the bones it uses. A frame of 40 Rains takes 23 ms, not 50 (`crates/cook/README.md`)
 - [x] Rigs from Blender: a Rigify character arrives as its deform bones, within 0.04 mm of Blender's; every action by name, shape keys, constraints baked
 - [x] Nodes that glTF can't express baked to textures. OpenPBR/MaterialX when a material needs it (`blender/README.md`)
 - [x] Physics from Blender: colliders, masses and joint limits on bones. The limits wait for the ragdoll
@@ -92,7 +92,7 @@ Begun: terrain and sky (branch `world`).
 - [x] Levels of detail for every model, made by the cooker and chosen by the error in pixels; a figure is one mesh with few bones far away
 - [x] Cells that are away are seen as one mesh each (HLOD), ground, buildings and trees, simpler with each doubling of the distance; leafy trees in them as four pictures on two crossed squares. Made beside the game and kept nowhere
 - [x] The copies of a `Scatter` are drawn as patches: by themselves near the eye, else all of a patch as one mesh, simpler with each doubling of the distance. A forest of 55 000 trees is 9 000 entities, not 113 000
-- [ ] Figures of fewer entities: each bone of a model is one, 392 of the 450 of a Rain. Bevy reads the skin from them, so fewer need a skin of our own that takes a pose from one component, with an entity only for a bone that a script, an attachment or the feet ask for
+- [ ] Figures of fewer entities: each bone of a model is one, 392 of the 450 of a Rain. Bevy reads the skin from them, so fewer need a skin of our own that takes a pose from one component, with an entity only for a bone that a script, an attachment or the feet ask for. 160 walking Rains seen from afar take 104 ms a frame, and 21 without entities for their bones
 - [ ] Far things, further: characters that stand in a cell that is away are not seen
 - [x] Large coordinates: no shaking 100 km from the middle, in physics and picture. The engine's own zero moves along with the camera (`origin.rs`), unseen from outside; `big_space` would have made every Transform another, and Avian does not know it
 - [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget

@@ -59,12 +59,22 @@ What the time went to before, on one core:
 
 So tangents came first, then textures, then the order of the triangles, which does nothing for loading.
 
+## What fewer bones bring
+
+Measured by hand on 2026-12-24 on the same machine, with `examples/speed.rs` in a release build: 40 copies of Blender Studio's Rain, 23 meshes and 392 bones each, all walking, at 1920 by 1080. Other work ran beside it, so these are the best of four runs and more. Her 18 skins have 551 bones together, where each had 392.
+
+| Milliseconds a frame | All bones | Those used |
+| --- | --- | --- |
+| Half of all frames are faster than | 50 | **23** |
+| Taking what is drawn from the world | 6.9 | 0.7 |
+| Preparing it for the GPU | 9.3 | 0.7 |
+
 ## What was left out
 
 For phase 4 (`TODO.md`), as these numbers do not ask for it yet:
 
 - **Zero-copy meshes** would save at most what is left of `scan`: 0.2 s for 2 million triangles, off the main thread. No frame took longer than 6 ms while a model went to the GPU. Vertices in smaller numbers would do more, as meshes are now a third of `hall`'s memory and all of `scan`'s; Bevy has `MeshCompressionArgs` for that.
 - **A BVH** is what a large `Solid` now waits for. Making a body from the triangles that are seen takes 0.35 s for `statue` and 1.8 s for `hall`, on the main thread, with or without cooking. A model with that many triangles wants a simpler form as its `Solid`; if large ones become common, the BVH is the first thing to cook.
-- **Meshlets** are for drawing, and nothing here measured that. **Bone matrices** were not measured, as no model had bones.
+- **Meshlets** are for drawing, and nothing here measured that.
 
 The same source gives the same bytes on the same machine, with any number of threads. astcenc picks its code by the processor, so on another one an ASTC file may differ in its last bits.
