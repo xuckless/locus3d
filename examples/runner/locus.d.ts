@@ -97,9 +97,11 @@ declare module "locus" {
     "AnimationGraph": AnimationGraph;
     "AnimationState": AnimationState;
     "Camera3d": Camera3d;
+    "Character": Character;
     "Connections": Connections;
     "DirectionalLight": DirectionalLight;
     "Feet": Feet;
+    "Follow": Follow;
     "Footing": Footing;
     "Instance": string;
     "Joint": Joint;
@@ -107,14 +109,18 @@ declare module "locus" {
     "Mass": number;
     "Model": string;
     "Name": string;
+    "Orbit": Orbit;
     "PointLight": PointLight;
     "RigidBody": RigidBody;
     "Script": Script;
     "Shape": Shape;
     "Solid": Solid;
     "SpotLight": SpotLight;
+    "Stance": Stance;
+    "Steer": Steer;
     "Surface": Surface;
     "Transform": Transform;
+    "Trigger": Trigger;
     "Visibility": Visibility;
   }
 
@@ -123,13 +129,16 @@ declare module "locus" {
   export type AnimationState = { layers: Array<LayerState>; velocity: Vec3; turn: number };
   export type Camera3d = { depth_load_op: Camera3dDepthLoadOp; depth_texture_usages: number };
   export type Camera3dDepthLoadOp = { Clear: number } | "Load";
+  export type Character = { speed: number; crouch_speed: number; air_speed: number; acceleration: number; air_acceleration: number; jump_height: number; steepest_slope: number; step_height: number; ground_hold: number; crouch_height: number; push_force: number; turn_speed: number; coyote_time: number; jump_buffer: number };
   export type Color = { Srgba: Srgba } | { LinearRgba: LinearRgba } | { Hsla: Hsla } | { Hsva: Hsva } | { Hwba: Hwba } | { Laba: Laba } | { Lcha: Lcha } | { Oklaba: Oklaba } | { Oklcha: Oklcha } | { Xyza: Xyza } | { Okhsla: Okhsla } | { Okhsva: Okhsva } | { Okhwba: Okhwba };
   export type Connection = { signal: string; target: number; function: string };
   export type Connections = Array<Connection>;
   export type DirectionalLight = { color: Color; illuminance: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number };
   export type Feet = { hips: string; legs: Array<Leg>; reach: number; steepest: number };
+  export type Follow = { target: number; height: number; distance: number; turned_by: string; lowest: number; highest: number; room: number; lag: number };
   export type Foothold = { height: number; normal: Vec3 };
   export type Footing = Array<Foothold>;
+  export type Ground = { entity: number; point: Vec3; normal: Vec3 };
   export type Hsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Hsva = { hue: number; saturation: number; value: number; alpha: number };
   export type Hwba = { hue: number; whiteness: number; blackness: number; alpha: number };
@@ -145,6 +154,7 @@ declare module "locus" {
   export type Okhwba = { hue: number; whiteness: number; blackness: number; alpha: number };
   export type Oklaba = { lightness: number; a: number; b: number; alpha: number };
   export type Oklcha = { lightness: number; chroma: number; hue: number; alpha: number };
+  export type Orbit = { yaw: number; pitch: number; at: null | Vec3; reach: number };
   export type Playing = { state: string; over: number; since: number; fade: number; in_step: boolean; speed: number; looped: boolean; root_motion: RootMotion };
   export type PointLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number };
   export type Quat = [number, number, number, number];
@@ -155,8 +165,11 @@ declare module "locus" {
   export type Solid = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };
   export type SpotLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number; outer_angle: number; inner_angle: number };
   export type Srgba = { red: number; green: number; blue: number; alpha: number };
+  export type Stance = { velocity: Vec3; ground: null | Ground; crouching: boolean; may_jump: number; wants_jump: number };
+  export type Steer = { go: Vec2; heading: number; jump: boolean; crouch: boolean };
   export type Surface = { base_color: Color; metallic: number; roughness: number; emissive: LinearRgba };
   export type Transform = { translation: Vec3; rotation: Quat; scale: Vec3 };
+  export type Trigger = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };
   export type Vec2 = [number, number];
   export type Vec3 = [number, number, number];
   export type Visibility = "Inherited" | "Hidden" | "Visible";
@@ -365,7 +378,9 @@ declare module "locus" {
 declare module "locus" {
   /** What the project's input.json has. */
   export interface Actions {
+    "crouch": number;
     "jump": number;
+    "look": [number, number];
     "move": [number, number];
   }
   export type Context = "walking";

@@ -1,32 +1,51 @@
 {"do": "open", "path": "scenes/main.bsn"}
-{"command": {"do": "scripts"}, "expect": {"value": [{"file": "scripts/coin.ts", "state": "ready", "error": null}, {"file": "scripts/player.ts", "entities": [1], "state": "ready", "error": null}]}}
+{"command": {"do": "scripts"}, "expect": {"value": [{"file": "scripts/coin.ts", "state": "ready", "error": null}, {"file": "scripts/platform.ts", "entities": [10], "state": "ready", "error": null}, {"file": "scripts/player.ts", "entities": [1], "state": "ready", "error": null}]}}
 {"command": {"do": "connections"}, "expect": {"value": [{"signal": "touched", "function": "take", "error": null}]}}
 
 {"do": "pause"}
 {"do": "hold", "actions": {"move": [0, 1]}}
 {"do": "step", "ticks": 36}
-{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 0.9, 1.029]}}}}, "within": 0.01}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 0.91, 1.322]}}}}, "within": 0.01}
 {"do": "hold", "actions": {"move": [0, 1], "jump": 1}}
-{"do": "step", "ticks": 56}
-{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 2.214, -3.638]}}}}, "within": 0.01}
+{"do": "step", "ticks": 24}
 {"do": "hold"}
-{"do": "step", "ticks": 60}
-{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 0.9, -3.638]}}}}, "within": 0.01}
-{"do": "hold", "keys": ["Space"]}
-{"do": "step", "ticks": 10}
-{"do": "hold"}
-{"do": "step", "ticks": 5}
-{"do": "hold", "keys": ["Space"]}
-{"do": "step", "ticks": 15}
-{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 2.667, -3.638]}}}}, "within": 0.01}
+{"do": "step", "ticks": 40}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 1.91, -2.367]}, "Stance": {"ground": {"entity": 2}}}}}, "within": 0.01}
+{"do": "hold", "actions": {"look": [3, 0]}}
+{"do": "step", "ticks": 30}
+{"do": "hold", "actions": {"move": [0, 1]}}
+{"do": "step", "ticks": 12}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0.728, 1.91, -2.367]}}}}, "within": 0.01}
 {"command": {"do": "query", "with": ["Connections"]}, "expect": {"value": [{"name": "Coin"}]}}
 {"do": "stop"}
 
 {"do": "pause"}
-{"do": "hold", "actions": {"move": [1, 0]}}
-{"do": "step", "ticks": 30}
-{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [2.4, 0.9, 4]}}}}, "within": 0.05}
-{"command": {"do": "query", "with": ["Connections"]}, "expect": {"value": []}}
-{"command": {"do": "scripts"}, "expect": {"value": [{"state": "running", "error": null}]}}
+{"do": "hold", "actions": {"move": [-1, 0]}}
+{"do": "step", "ticks": 24}
+{"do": "hold"}
+{"do": "step", "ticks": 5}
+{"do": "hold", "actions": {"move": [0, 1]}}
+{"do": "step", "ticks": 75}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [-2, 1.91, -1.8]}, "Stance": {"ground": {"entity": 2}}}}}, "within": 0.2}
 {"do": "stop"}
-{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 0.9, 4]}}}}, "within": 0.001}
+
+{"do": "pause"}
+{"do": "hold", "actions": {"move": [1, 0]}}
+{"do": "step", "ticks": 24}
+{"do": "hold"}
+{"do": "step", "ticks": 5}
+{"command": {"do": "query", "with": ["Connections"]}, "expect": {"value": []}}
+{"do": "hold", "actions": {"move": [0, 1]}}
+{"do": "step", "ticks": 75}
+{"do": "hold"}
+{"do": "step", "ticks": 116}
+{"do": "hold", "actions": {"move": [1, 0]}}
+{"do": "step", "ticks": 28}
+{"do": "hold"}
+{"do": "step", "ticks": 12}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [4.357, 1.91, -1.603]}, "Stance": {"ground": {"entity": 10}}}}}, "within": 0.01}
+{"do": "step", "ticks": 60}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [4.357, 1.91, -0.103]}, "Stance": {"ground": {"entity": 10}}}}}, "within": 0.01}
+{"command": {"do": "scripts"}, "expect": {"value": [{"state": "running", "error": null}, {"state": "running", "error": null}]}}
+{"do": "stop"}
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"components": {"Transform": {"translation": [0, 0.91, 4]}}}}, "within": 0.001}

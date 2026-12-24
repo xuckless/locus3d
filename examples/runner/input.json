@@ -20,6 +20,21 @@
           "name": "jump",
           "kind": "button",
           "bindings": [{ "input": "Space" }, { "input": "GamepadSouth" }]
+        },
+        {
+          "name": "crouch",
+          "kind": "button",
+          "bindings": [{ "input": "ControlLeft" }, { "input": "GamepadEast" }]
+        },
+        {
+          "name": "look",
+          "kind": "axis2",
+          "bindings": [
+            { "input": "MouseX", "to": [0.15, 0] },
+            { "input": "MouseY", "to": [0, -0.15] },
+            { "input": "GamepadRightStickX", "to": [3, 0], "dead_zone": { "lower": 0.15 } },
+            { "input": "GamepadRightStickY", "to": [0, 2], "dead_zone": { "lower": 0.15 } }
+          ]
         }
       ]
     }

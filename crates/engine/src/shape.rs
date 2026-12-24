@@ -1,8 +1,9 @@
 //! What people and agents say about an entity's look and body, and the Bevy and Avian components derived from it.
 
-use avian3d::prelude::{Collider, Mass as BodyMass, RigidBody, TrimeshFlags};
+use avian3d::prelude::{Collider, Mass as BodyMass, RigidBody, Sensor, TrimeshFlags};
 use bevy::prelude::*;
 
+use crate::character::{self, Character, Stance};
 use crate::ids::owner;
 use crate::instance::Inner;
 use crate::model::{self, Model, Part};
@@ -111,6 +112,14 @@ impl Default for Joint {
     }
 }
 
+/// Solid to nobody, but it tells who comes and goes: its signals are "touched" and "parted". It has the forms that a `Solid`
+/// has. Meshes count as their convex hull.
+#[derive(Component, Reflect, Clone, Debug, Default)]
+#[reflect(Component, Default)]
+#[type_path = "locus"]
+#[require(Transform)]
+pub struct Trigger(pub Solid);
+
 /// The camera's optics.
 #[derive(Component, Reflect, Clone, Debug)]
 #[reflect(Component, Default)]
@@ -179,6 +188,10 @@ pub fn check_joint(joint: &mut Joint) -> Result<(), String> {
         .ok_or("a joint turns from min to max, between -180 and 180 degrees".into())
 }
 
+pub fn check_trigger(trigger: &mut Trigger) -> Result<(), String> {
+    check_solid(&mut trigger.0)
+}
+
 pub fn check_transform(transform: &mut Transform) -> Result<(), String> {
     if transform.rotation.is_normalized() {
         return Ok(());
@@ -206,6 +219,9 @@ pub fn plugin(app: &mut App) {
         .add_observer(|solid: On<Insert<Solid>>, mut commands: Commands| {
             commands.entity(solid.entity).queue_silenced(harden);
         })
+        .add_observer(|trigger: On<Insert<Trigger>>, mut commands: Commands| {
+            commands.entity(trigger.entity).queue_silenced(harden);
+        })
         // The body it is of says which form a mesh gets.
         .add_observer(|body: On<Insert<RigidBody>>, mut commands: Commands| {
             commands.entity(body.entity).queue_silenced(harden_meshes);
@@ -221,7 +237,10 @@ pub fn plugin(app: &mut App) {
             },
         )
         .add_observer(|solid: On<Remove<Solid>>, mut commands: Commands| {
-            commands.entity(solid.entity).try_remove::<Collider>();
+            commands.entity(solid.entity).queue_silenced(soften);
+        })
+        .add_observer(|trigger: On<Remove<Trigger>>, mut commands: Commands| {
+            commands.entity(trigger.entity).queue_silenced(soften);
         })
         .add_observer(
             |insert: On<Insert<Mass>>, masses: Query<&Mass>, mut commands: Commands| {
@@ -284,25 +303,62 @@ fn collider(shape: &Shape, center: Vec3) -> Collider {
     }
 }
 
-/// Derives the collider from Solid and Shape or, without a Shape, from the meshes.
-fn harden(mut entity: EntityWorldMut) {
-    let shape = match entity.get::<Solid>() {
-        Some(Solid::Of(shape)) => Some((shape, Vec3::ZERO)),
-        Some(Solid::At { shape, center }) => Some((shape, *center)),
-        Some(Solid::AsSeen) => entity.get::<Shape>().map(|shape| (shape, Vec3::ZERO)),
-        None => return,
+/// What a `Solid` or a `Trigger` says of an entity.
+fn felt(world: &World, entity: Entity) -> Option<&Solid> {
+    let trigger = world.get::<Trigger>(entity).map(|trigger| &trigger.0);
+    world.get::<Solid>(entity).or(trigger)
+}
+
+/// Works the collider out from what is `felt` and the Shape or, without a Shape, from the meshes.
+pub fn form(world: &World, entity: Entity) -> Option<Collider> {
+    let shape = match felt(world, entity)? {
+        Solid::Of(shape) => Some((shape, Vec3::ZERO)),
+        Solid::At { shape, center } => Some((shape, *center)),
+        Solid::AsSeen => world.get::<Shape>(entity).map(|shape| (shape, Vec3::ZERO)),
     };
-    let collider = match shape {
+    match shape {
         Some((shape, center)) => Some(collider(shape, center)),
-        None => {
-            let id = entity.id();
-            of_meshes(entity.world(), id)
-        }
+        None => of_meshes(world, entity),
+    }
+}
+
+/// Gives an entity the collider that it should have now.
+pub fn harden(mut entity: EntityWorldMut) {
+    let id = entity.id();
+    let world = entity.world();
+    if felt(world, id).is_none() {
+        return;
+    }
+    let mut collider = form(world, id);
+    if let (Some(character), Some(stance)) = (entity.get::<Character>(), entity.get::<Stance>())
+        && stance.crouching
+    {
+        collider = collider.map(|form| character::lower(&form, character.crouch_height));
+    }
+    match entity.contains::<Solid>() {
+        true => entity.remove::<Sensor>(),
+        false => entity.insert(Sensor),
     };
     match collider {
         Some(collider) => entity.insert(collider),
         None => entity.remove::<Collider>(),
     };
+    // Avian takes the scale from the place that was last drawn, where rounding makes 1 into 0.9999999: a capsule is then a
+    // hull of a few corners until the next tick, and another one with other frames.
+    if !entity.contains::<ChildOf>()
+        && let Some(scale) = entity.get::<Transform>().map(|place| place.scale)
+        && let Some(mut collider) = entity.get_mut::<Collider>()
+    {
+        /// Avian's own, for what a scale makes into a hull.
+        const CORNERS: u32 = 10;
+        collider.set_scale(scale, CORNERS);
+    }
+}
+
+/// For an entity that lost its Solid or its Trigger.
+fn soften(mut entity: EntityWorldMut) {
+    entity.remove::<(Collider, Sensor)>();
+    harden(entity);
 }
 
 /// Anew for an entity and all below it that are as solid as their meshes.
@@ -315,7 +371,8 @@ pub fn harden_below(world: &mut World, entity: Entity) {
     let mut below = vec![entity];
     while let Some(entity) = below.pop() {
         below.extend(world.get::<Children>(entity).into_iter().flatten());
-        if matches!(world.get(entity), Some(Solid::AsSeen)) && world.get::<Shape>(entity).is_none()
+        if matches!(felt(world, entity), Some(Solid::AsSeen))
+            && world.get::<Shape>(entity).is_none()
         {
             harden(world.entity_mut(entity));
         }
@@ -335,14 +392,16 @@ fn of_meshes(world: &World, entity: Entity) -> Option<Collider> {
         .into_iter()
         .find_map(|entity| world.get::<RigidBody>(entity));
     let triangles = model::triangles(world, entity);
+    // It is to be felt inside too, where triangles have nothing.
+    let is_trigger = world.get::<Solid>(entity).is_none();
     let form = match body {
         _ if triangles.is_empty() => Err("it shows no mesh"),
         // Triangles have no inside: a body made of them would fall through others.
-        Some(RigidBody::Dynamic | RigidBody::Kinematic) => {
+        body if is_trigger || body.is_some_and(|body| !body.is_static()) => {
             Collider::convex_hull(triangles.as_flattened())
                 .ok_or("its mesh is flat, and a body that moves needs some thickness")
         }
-        Some(RigidBody::Static) | None => {
+        _ => {
             let corners = triangles.len() as u32 * 3;
             let indices = (0..corners).step_by(3).map(|at| [at, at + 1, at + 2]);
             // Else a body that slides over it stumbles at the edges between its triangles.

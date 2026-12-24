@@ -114,7 +114,7 @@ fn all_that_the_guide_shows_works() {
                         r#"{"do": "open", "path": "scenes/guide.bsn"}
 {"do": "pause"}
 {"do": "step", "ticks": 60}
-{"command": {"do": "get", "id": 1}, "expect": {"value": {"name": "Player", "components": {"Transform": {"translation": [0, 0.9, 0]}}}}, "within": 0.01}"#,
+{"command": {"do": "get", "id": 1}, "expect": {"value": {"name": "Player", "components": {"Transform": {"translation": [0, 0.91, 0]}}}}, "within": 0.01}"#,
                     );
                 }
                 "jsonl" => desk.plays(code),
@@ -151,7 +151,7 @@ fn all_that_the_guide_shows_works() {
 {{"do": "step", "ticks": 2}}
 {{"do": "hold"}}
 {{"do": "step", "ticks": 2}}
-{{"command": {{"do": "scripts"}}, "expect": {{"value": [{{"state": "running"}}, {{"file": "{file}", "state": "running", "error": null}}]}}}}
+{{"command": {{"do": "scripts"}}, "expect": {{"value": [{{"state": "running"}}, {{"file": "{file}", "state": "running", "error": null}}, {{"state": "running"}}]}}}}
 {{"command": {{"do": "connections"}}, "expect": {{"value": [{{"error": null}}, {{"error": null}}]}}}}"#
                     ));
                 }

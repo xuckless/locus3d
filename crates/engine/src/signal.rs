@@ -12,9 +12,10 @@ use bevy::prelude::*;
 use locus_protocol::{CommandError, Components, Id, Level};
 use serde_json::{Value, json};
 
+use crate::character::Near;
 use crate::ids::{Ids, owner};
 use crate::instance::inner_id;
-use crate::{script, server};
+use crate::{follow, script, server};
 
 /// The engine's own signals. The data of the first two is the other's id.
 const TOUCHED: &str = "touched";
@@ -74,7 +75,10 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<Signals>().add_systems(
         FixedPostUpdate,
         // Before the end of the tick is taken for what is drawn, which is in FixedLast.
-        (touch, script::deliver).chain().after(PhysicsSystems::Last),
+        // The camera first, so that a function that is called finds it where this tick leaves it.
+        (follow::follow, touch, script::deliver)
+            .chain()
+            .after(PhysicsSystems::Last),
     );
 }
 
@@ -85,6 +89,10 @@ pub fn move_targets(components: &mut Components, instance: Id) {
     for connection in connections.into_iter().flatten() {
         let target = connection["target"].as_u64().expect("normalised");
         connection["target"] = json!(inner_id(instance, Id(target)));
+    }
+    if let Some(follow) = components.get_mut("Follow") {
+        let target = follow["target"].as_u64().expect("normalised");
+        follow["target"] = json!(inner_id(instance, Id(target)));
     }
 }
 
@@ -120,16 +128,31 @@ pub fn emit(
     Ok(())
 }
 
+/// The pairs that touched at the end of the last tick, the lower id first.
+pub fn touching(world: &World) -> &[(Id, Id)] {
+    &world.resource::<Signals>().touching
+}
+
 /// Emits what bodies do to each other. An entity's parts, such as a model's, are one with it.
 fn touch(world: &mut World) {
+    let mut characters = world.query::<(Entity, &Near)>();
+    let near: Vec<(Entity, Entity)> = (characters.iter(world))
+        .flat_map(|(character, near)| near.0.iter().map(move |body| (character, *body)))
+        .collect();
     let contacts = world.resource::<ContactGraph>();
     let touching = contacts
         .iter_active_touching()
         .chain(contacts.iter_sleeping_touching());
     let mut now: Vec<(Id, Id)> = touching
-        .filter_map(|pair| {
-            let one = owner(world, pair.body1.unwrap_or(pair.collider1))?;
-            let two = owner(world, pair.body2.unwrap_or(pair.collider2))?;
+        .map(|pair| {
+            (
+                pair.body1.unwrap_or(pair.collider1),
+                pair.body2.unwrap_or(pair.collider2),
+            )
+        })
+        .chain(near)
+        .filter_map(|(one, two)| {
+            let (one, two) = (owner(world, one)?, owner(world, two)?);
             (one != two).then_some((one.min(two), one.max(two)))
         })
         .collect();

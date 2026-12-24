@@ -4,10 +4,12 @@ pub mod action;
 pub mod animation;
 pub mod author;
 mod cameras;
+pub mod character;
 mod cooked;
 pub mod edit;
 pub mod execute;
 pub mod feet;
+pub mod follow;
 mod gizmo;
 mod graph;
 mod ids;
@@ -44,13 +46,15 @@ use bevy::winit::WinitPlugin;
 
 use animation::{Animation, AnimationState};
 use author::{Author, Authored};
+use character::{Character, Stance, Steer};
 use execute::Inbox;
 use feet::{Feet, Footing};
+use follow::{Follow, Orbit};
 use graph::AnimationGraph;
 use instance::Instance;
 use model::Model;
 use script::{Project, Script};
-use shape::{Joint, Lens, Mass, Shape, Solid, Surface};
+use shape::{Joint, Lens, Mass, Shape, Solid, Surface, Trigger};
 use signal::Connections;
 
 /// Simulation ticks per second; rendering runs at its own rate.
@@ -164,6 +168,7 @@ impl Plugin for EnginePlugin {
                 input::plugin,
                 action::plugin,
                 shape::plugin,
+                character::plugin,
                 cameras::plugin,
                 picture::plugin,
                 gizmo::plugin,
@@ -187,6 +192,7 @@ impl Plugin for EnginePlugin {
             .author_checked::<Solid>(shape::check_solid)
             .author_checked::<Mass>(shape::check_mass)
             .author_checked::<Joint>(shape::check_joint)
+            .author_checked::<Trigger>(shape::check_trigger)
             .author_checked::<Shape>(shape::check_shape)
             .author::<Surface>()
             .author_checked::<Model>(model::check_model)
@@ -195,6 +201,11 @@ impl Plugin for EnginePlugin {
             .author::<AnimationState>()
             .author_checked::<Feet>(feet::check_feet)
             .author::<Footing>()
+            .author_checked::<Character>(character::check_character)
+            .author::<Steer>()
+            .author::<Stance>()
+            .author_checked::<Follow>(follow::check_follow)
+            .author::<Orbit>()
             .author_checked::<Script>(script::check_script)
             .author::<Connections>()
             .author_checked::<Instance>(instance::check_instance);

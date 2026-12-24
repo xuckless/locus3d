@@ -2,12 +2,12 @@
 
 A game made with locus3d. `locus` and `locus-engine` come from `cargo build -p locus-engine -p locus-mcp` in the engine's repository, in `target/debug`; put that directory on your `PATH`.
 
-- `locus-engine scenes/main.bsn` opens the scene in a window; the editor or `locus do '{"do": "play"}'` starts the game. W, A, S and D run, Space jumps.
+- `locus-engine scenes/main.bsn` opens the scene in a window; the editor or `locus do '{"do": "play"}'` starts the game. W, A, S and D run, Space jumps, the left Ctrl key crouches, the mouse turns the camera. A gamepad does too.
 - `locus run playtest.jsonl` plays it without a window and checks where the player gets to.
 
 | Where | What |
 | --- | --- |
-| `scenes/` | Scenes. `main.bsn` has a ground, a player, a block, a sun, a camera and a coin, which is an instance of `coin.bsn` |
+| `scenes/` | Scenes. `main.bsn` has a ground, a player, a camera that follows it, a sun, a block with steps and a ramp, a moving platform and a coin, which is an instance of `coin.bsn` |
 | `scripts/` | What entities do. Saved changes take over while the game runs |
 | `input.json` | What the player can do, and with which keys and buttons |
 | `assets/` | Models and textures |

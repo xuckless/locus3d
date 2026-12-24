@@ -1,7 +1,6 @@
 #Coin
 locus::Id(0)
 locus::Connections([locus::Connection { signal: "touched", target: 0, function: "take" }])
-avian3d::dynamics::rigid_body::RigidBody::Static
 locus::Script {
     file: "scripts/coin.ts",
 }
@@ -9,10 +8,10 @@ locus::Shape::Cylinder {
     radius: 0.1,
     height: 0.6,
 }
-locus::Solid::AsSeen
 locus::Surface {
     base_color: bevy_color::color::Color::Srgba(bevy_color::srgba::Srgba { red: 1.0, green: 0.8, blue: 0.1, alpha: 1.0 }),
     metallic: 1.0,
 }
+locus::Trigger(locus::Solid::AsSeen)
 bevy_transform::components::transform::Transform
 bevy_camera::visibility::Visibility::Inherited
