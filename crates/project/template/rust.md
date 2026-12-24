@@ -66,7 +66,14 @@ fn tick(mine: &[Id], dt: f32) {
 fn heard(this: Id, data: Value, from: Id) {
     info!("{this} {data} {from}");
 }
-script!(tick, heard); // the tick, then every function for signals
+// For a `call` in a behaviour file: true or nothing is done, false failed, "running" asks for more time.
+fn strike(this: Id, data: Value, _from: Id) -> Value {
+    if data["first"] == true {
+        animate(this, &[("strike", 1.0)]).unwrap();
+    }
+    if data["seconds"].as_f64() > Some(0.6) { json!(true) } else { json!("running") }
+}
+script!(tick, heard, strike); // the tick, then every function for signals and behaviours
 ```
 
 There are no files, threads, clocks or other crates. A tick that takes more than 2 seconds is ended.

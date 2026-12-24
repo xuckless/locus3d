@@ -96,6 +96,8 @@ A world too large to be there at once stands below an entity with `Cells`: `{"Ce
 
 `Senses` notice those that have a `Presence`: `{"Senses": {"sight": 20, "cone": 110, "sides": ["player"]}}` on a guard and `{"Presence": {"side": "player"}}` on the player. It sees along its -Z, but not through what is `Solid`, and feels who touches it. What it knows is in its `Noticed`, the most certain first: of each `entity` the `state` (`Suspected`, `Present`, `Remembered`), the `certainty`, the `place` where it was last and the `age` of that. Its signals, with the other's id: "noticed", "unseen", "forgotten". Lower `visible` for one that hides. While its cell is away no time goes by for one with `Senses`: it comes back with what it knew. One whose own cell goes away is as one out of sight: remembered where it was, forgotten in time, and the same `entity` when it is back.
 
+A `Behaviour` has somebody act by itself, by a tree in a file: see "Behaviour" below.
+
 An `Instance` shows another scene file below its entity: `{"Instance": "scenes/coin.bsn"}`. A change of that file shows wherever it stands. `query` gives the ids of what is in it; changes you make there are kept in the scene around it. `get` says in `changed` which components differ from the file, and `revert` takes them back to it.
 
 A `Model` does the same with a glTF file in `assets/`: `{"Model": "models/tree.glb"}`. Each save from Blender shows at once, also while the game runs. A mesh is `Solid` with `AsSeen`, and `animations` lists what the model can play; `{"do": "pose", "id": 7, "animation": "Walk", "seconds": 0.4}` shows it at that moment, for a `screenshot`, while you edit, and changes nothing. Bones and objects of the model move as entities: scripts read their `Transform`, and a `Solid` on one goes along. The engine has each model cooked in the background, in `.locus/`, so that it loads faster and takes less memory; nothing but that depends on it. `locus cook` does it for all models at once.
@@ -186,6 +188,37 @@ Give `at` the speed that each action was made for, or the feet slide. An action 
 - Its signals: "recovered", "fell", "rested" when it lies still, "stood". Connect "rested" to a function that sets `GettingUp`.
 
 A `Character` above it does not walk while it lies, goes along with it, and walks again from where it stands. While it gets up its `Steer` is cleared.
+
+## Behaviour
+
+`{"Behaviour": {"file": "behaviours/guard.behaviour.json", "marks": {"round": [12, 13]}}, "Navigator": {}, "Senses": {"sides": ["player"]}}` on a `Character` has it act by itself while the game runs. Write the file:
+
+```json
+{
+  "values": {"health": 100},
+  "do": {"first": [
+    {"name": "flee", "when": [{"value": "health", "below": 30}], "go": "home", "speed": 1},
+    {"name": "fight", "when": [{"noticed": "player", "state": "Present"}], "all": [
+      {"go": "noticed", "speed": 1, "near": 1.5},
+      {"call": "strike"}, {"wait": 0.5}
+    ]},
+    {"name": "search", "when": [{"noticed": "player", "state": "Remembered"}], "all": [
+      {"go": "noticed", "speed": 0.6},
+      {"wait": [1, 3]}
+    ]},
+    {"name": "patrol", "all": [{"go": {"mark": "round"}, "speed": 0.4}, {"wait": 2}]}
+  ]}
+}
+```
+
+- The tree is asked from the top ten times a second. Each thing to do is done, failed, or still at it. What is no longer asked has stopped, so what stands first takes over as soon as its `when` holds.
+- Each has exactly one of these. `first`: the first that does not fail. `all`: one after the other, until one fails. `best`: that which is worth most by its `score`. `any`: one by chance. `go`: `"noticed"`, `"home"` (where it began), `{"mark": "round"}`, the next of the entities of that name in its `marks`, or `{"wander": 8}`, somewhere within 8 metres of its home. `wait`: seconds, or two numbers that they are between. `call`: a function of its script. `emit`: a signal, with the id of whom it noticed. `animate`: parameters of its `AnimationGraph` or that of its model. `set`: its values.
+- And any of these: `name`; `when`, all of which has to hold, all the time; `limit`, seconds after which it fails; `rest`, seconds before it can begin again. Until then it fails, and so does an `all` it is in; to pause between two strokes, `wait`.
+- A condition has one of `noticed` (a side, `""` for any; with `state` and `within`, metres), `value` (with `above` and `below`), `call` and `chance`, and `"not": true` turns it around.
+- A `score` is a list, multiplied: each has one of `value`, `noticed` (how certain it is), `distance` (to somebody of that side) and `call`, made 0 to 1 between `from` and `to`, which may be the lesser: `[{"distance": "player", "from": 20, "to": 2}, {"value": "anger", "to": 100}]`. What it is at counts a tenth more.
+- A function gets its own id and `{first, seconds, noticed, with}`: whether it begins now, how long it is at it, the id of whom it noticed, and what the file says in `with`. To `call` as a thing to do it answers true or nothing for done, false for failed, `"running"` to be asked again; as a condition true or false; in a `score` a number.
+- Scripts change its values with `set(id, "Behaviour", { values: { ...get(id, "Behaviour")!.values, health: 20 } })`.
+- What it thinks: `Thoughts` of the entity (`{"do": "get", "id": 7}`), with all that was asked, each with its `answer` and `why`. What is wrong with a file or missing on an entity, and where: `{"do": "behaviours"}`. A change of the file shows at once; one that is broken goes on as it was.
 
 ## Scripts
 

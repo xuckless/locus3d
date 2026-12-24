@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::animation;
 use crate::author::Authored;
+use crate::behaviour;
 use crate::cameras;
 use crate::cells::{self, Store};
 use crate::edit::{self, History, Record, Records, Saved, complete};
@@ -99,6 +100,7 @@ pub fn open(world: &mut World, path: &Path) -> Result<(), CommandError> {
             // Renamed in Blender since; the rest of the scene is as good as ever.
             if let Some(Saved::Own(record)) = saved
                 && let Err(error) = animation::check(&templates, project, &record.components)
+                    .and_then(|()| behaviour::check(project, &record.components))
             {
                 warn!("entity {}: {error}", id.0);
             }

@@ -53,6 +53,12 @@ export function tick(mine: Id[], dt: number): void {
 export function heard(self: Id, data: unknown, from: Id): void {
   console.log(self, data, from);
 }
+
+// For a `call` in a behaviour file: true or nothing is done, false failed.
+export function strike(self: Id, data: { first: boolean; seconds: number; noticed: Id | null }): boolean | "running" {
+  if (data.first) animate(self, { strike: 1 });
+  return data.seconds > 0.6 ? true : "running";
+}
 ```
 
 There is no `fetch`, timer or npm, and no `enum`. `Date` and `Math.random` give the same in every run. A tick that takes more than 2 seconds is ended. The engine runs scripts without checking types: run `tsc` if you have it.

@@ -39,7 +39,7 @@ const PICTURES: &[&str] = &[".png", ".jpg", ".jpeg"];
 const MATERIALS: Names = asset(&[".material.json"]);
 
 /// By component and field, as `Place::ends` has it; the field is empty for a component that is nothing but the name.
-const FIELDS: [(&str, &str, Names); 24] = [
+const FIELDS: [(&str, &str, Names); 26] = [
     (
         "Script",
         "file",
@@ -81,9 +81,20 @@ const FIELDS: [(&str, &str, Names); 24] = [
                 "package.json",
                 "package-lock.json",
                 ".material.json",
+                ".behaviour.json",
             ],
         },
     ),
+    (
+        "Behaviour",
+        "file",
+        Names::File {
+            from: "",
+            ends: &[".behaviour.json"],
+            but: &[],
+        },
+    ),
+    ("Behaviour", "marks.*.*", Names::Entity),
     ("Animation", "name", Names::Animation),
     (
         "Environment",
@@ -176,6 +187,7 @@ mod tests {
             "locus.d.ts",
             "input.json",
             "animations/hero.json",
+            "behaviours/guard.behaviour.json",
             "tree.glb",
             "assets/noon.hdr",
             "assets/grass.jpg",
@@ -200,6 +212,16 @@ mod tests {
             (
                 whole("AnimationGraph").field("file"),
                 Some("None animations/hero.json"),
+            ),
+            (
+                whole("Behaviour").field("file"),
+                Some("None behaviours/guard.behaviour.json"),
+            ),
+            (
+                (whole("Behaviour").field("marks"))
+                    .inside("round")
+                    .inside("0"),
+                Some("Player (1) Entity 2 (2)"),
             ),
             (
                 whole("Environment").field("sky").inside("Picture"),

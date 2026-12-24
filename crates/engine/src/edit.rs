@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::animation;
 use crate::author::{Authored, component_of};
+use crate::behaviour;
 use crate::cells::{self, Cell};
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Placed, Source, Templates};
@@ -372,6 +373,11 @@ impl Draft<'_> {
             let Project(project) = self.world.resource();
             animation::check(self.templates, project, &record.components)
                 .map_err(CommandError::BadValue)?;
+        }
+        let acts = |record: &Record| record.components.get("Behaviour").cloned();
+        if was.as_ref().and_then(acts) != acts(&record) {
+            let Project(project) = self.world.resource();
+            behaviour::check(project, &record.components).map_err(CommandError::BadValue)?;
         }
         let looks = |record: &Record| {
             ["Material", "Model", "Terrain"].map(|name| record.components.get(name).cloned())

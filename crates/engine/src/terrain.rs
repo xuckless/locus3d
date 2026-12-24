@@ -8,6 +8,7 @@ mod field;
 mod files;
 mod pictures;
 pub mod scatter;
+mod sun;
 mod tiles;
 mod upload;
 
@@ -453,6 +454,7 @@ pub fn plugin(app: &mut App) {
     embedded_asset!(app, "terrain/ground.wesl");
     app.add_plugins((
         MaterialPlugin::<GroundMaterial>::default(),
+        sun::plugin,
         upload::plugin,
         scatter::plugin,
     ))

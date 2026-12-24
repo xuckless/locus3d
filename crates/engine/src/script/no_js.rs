@@ -3,6 +3,7 @@
 
 use bevy::prelude::World;
 use locus_protocol::{Level, ScriptError};
+use serde_json::Value;
 
 use super::Program;
 use super::build::unplaced;
@@ -28,7 +29,7 @@ impl Program for JsProgram {
         match *self {}
     }
 
-    fn receive(&mut self, _: &mut World, _: &Call) -> Result<(), ScriptError> {
+    fn receive(&mut self, _: &mut World, _: &Call) -> Result<Value, ScriptError> {
         match *self {}
     }
 

@@ -73,12 +73,14 @@ fn vertex(in: Vertex) -> VertexOutput {
     let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
     let seen = in_world(world_from_local, place, height);
 
-    // The sun, which looks straight, has no place to measure from; it takes the grid as it is.
-    let looks_straight = view.clip_from_view[3].w == 1.0;
-    if level + 1u < ground.levels && !looks_straight {
+    // Light measures from the camera too, or the ground that throws a shadow would lie above the ground that is seen. The
+    // sun is told where that is in place of colours, which it has no use for (`sun.rs`).
+    let sun = view.color_grading;
+    let eye = select(view.lod_view_world_position, sun.saturation, sun.gamma.x < 0.0);
+    if level + 1u < ground.levels {
         let end = ground.reach * f32(step) - ground.room;
         let start = select(0.5 * ground.reach * f32(step) + ground.room, end * 0.5, level == 0u);
-        let part = saturate((distance(view.world_position, seen.xyz) - start) / (end - start));
+        let part = saturate((distance(eye, seen.xyz) - start) / (end - start));
         // Corners that the wider grid has not go all the way to one that it has. In the middle of its edges they would, by
         // rounding, leave holes of a pixel.
         let goal = at - ((at / step) & vec2(1)) * step;

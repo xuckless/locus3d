@@ -25,6 +25,7 @@ use bevy::prelude::*;
 use locus_protocol::{
     CommandError, Connection, Id, Level, Mode, Script as Listed, ScriptError, ScriptState,
 };
+use serde_json::Value;
 
 pub use host::wit::input::Moment;
 
@@ -54,8 +55,8 @@ trait Program {
     fn tick(&mut self, world: &mut World, mine: &[u64], dt: f32) -> Result<(), ScriptError>;
     /// The functions that signals can call.
     fn functions(&self) -> &[String];
-    /// Calls one of them.
-    fn receive(&mut self, world: &mut World, call: &Call) -> Result<(), ScriptError>;
+    /// Calls one of them and gives its answer.
+    fn receive(&mut self, world: &mut World, call: &Call) -> Result<Value, ScriptError>;
     /// Takes what it said since the last time.
     fn said(&mut self) -> Vec<(Level, String)>;
 }
@@ -450,10 +451,33 @@ pub fn deliver(world: &mut World) {
             let name = name.expect("without one there is trouble");
             let file = scripts.files.get_mut(&name).expect("asked above");
             file.run(world, &name, &scripts.wasm, |program, world| {
-                program.receive(world, &call)
+                program.receive(world, &call).map(drop)
             });
         }
     });
+}
+
+/// Calls a function of an entity's script for its answer.
+pub fn ask(world: &mut World, id: Id, function: &str, data: Value) -> Result<Value, String> {
+    with(world, |world, scripts| {
+        if let Some(trouble) = trouble(world, scripts, id, function) {
+            return Err(trouble);
+        }
+        let name = script_of(world, id).expect("without one there is trouble");
+        let name = name.to_owned();
+        let file = scripts.files.get_mut(&name).expect("asked above");
+        let (call, mut answer) = (Call::question(id, function, &data), None);
+        file.run(world, &name, &scripts.wasm, |program, world| {
+            answer = Some(program.receive(world, &call)?);
+            Ok(())
+        });
+        answer.ok_or_else(|| format!("{name} has failed; `scripts` says why"))
+    })
+}
+
+/// Why a function of an entity's script can't be called.
+pub fn lacks(world: &World, id: Id, function: &str) -> Option<String> {
+    trouble(world, world.non_send::<Scripts>(), id, function)
 }
 
 /// For a game that has just begun: the files as they are now, and nothing of an earlier run.
@@ -471,7 +495,7 @@ pub fn end(world: &mut World) {
 }
 
 /// Runs every script in use once.
-fn tick(world: &mut World) {
+pub fn tick(world: &mut World) {
     let used = used(world);
     let dt = world.resource::<Time>().delta_secs();
     with(world, |world, Scripts { files, wasm }| {
