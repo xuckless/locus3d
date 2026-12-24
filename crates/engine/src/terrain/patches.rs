@@ -119,6 +119,7 @@ pub fn settle(world: &mut World) -> bool {
         let mut sown = (world.entity_mut(entity).take::<Sown>()).expect("just seen");
         let is_done = tend(world, entity, &scatter, &mut sown, &eyes);
         sown.done = is_done.then_some(moment);
+        sown.is_shown |= is_done;
         is_all &= is_done;
         world.entity_mut(entity).insert(sown);
     }

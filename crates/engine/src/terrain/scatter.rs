@@ -121,6 +121,8 @@ pub struct Sown {
     pub form: Form,
     /// Where the eyes were, to a few metres, for which all is shown as it should be.
     pub done: Option<Vec<IVec3>>,
+    /// All of them have been shown once.
+    pub is_shown: bool,
 }
 
 pub struct Copy {
@@ -422,6 +424,7 @@ fn sow(world: &mut World, entity: Entity, on: (Entity, Ground)) {
             patches: default(),
             form: default(),
             done: None,
+            is_shown: false,
         };
         if let Some(surface) = scatter.surface.filter(|surface| !land.plot().has(*surface)) {
             error!("nothing of a Scatter is shown: its Terrain has no surface {surface}; the first is 0");

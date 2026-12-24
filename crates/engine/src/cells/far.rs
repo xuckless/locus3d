@@ -21,7 +21,7 @@ use crate::material::{self, Material};
 use crate::model::{self, ASSETS, Looks, Model};
 use crate::script::Project;
 use crate::shape::{self, Shape, Surface};
-use crate::terrain::scatter::Scatter;
+use crate::terrain::scatter::{Scatter, Sown};
 use crate::terrain::{Afar, Files, Ground, Terrain};
 
 /// From which version of a cell it was made.
@@ -208,6 +208,9 @@ fn is_whole(world: &World, spot: Spot) -> bool {
         let is_ground = world.get::<Terrain>(*entity).is_some();
         (!is_ground || world.get::<Ground>(*entity).is_some())
             && (world.get::<Model>(*entity).is_none() || !model::is_loading(world, *entity))
+            && (world.get::<Children>(*entity).into_iter().flatten())
+                .filter(|below| world.get::<Scatter>(**below).is_some())
+                .all(|below| world.get::<Sown>(*below).is_some_and(|sown| sown.is_shown))
     })
 }
 

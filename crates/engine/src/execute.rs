@@ -22,7 +22,7 @@ use crate::origin::Origin;
 use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
-use crate::terrain::Along;
+use crate::terrain::{Along, patches};
 use crate::{
     TICK_HZ, action, brush, cells, data_file, effect, environment, gizmo, input, instance,
     material, mind, model, nav, pointer, preview, script, signal, sound, terrain,
@@ -270,7 +270,7 @@ fn observe(world: &mut World, command: Command) -> Progress {
         && environment::is_there(world.resource())
         && (!asks_for_ways(&command) || nav::settle(world))
         && (!matches!(command, Command::Screenshot { .. })
-            || cells::far::settle(world) && crate::terrain::patches::settle(world));
+            || patches::settle(world) && cells::far::settle(world));
     if !is_there || !settled {
         return Progress::Later(Job::Settling(command));
     }
