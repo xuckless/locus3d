@@ -296,6 +296,17 @@ pub enum Command {
         /// Any length but zero.
         direction: [f32; 3],
     },
+    /// List the navmeshes, each an entity with the component Navmesh, with how much ground they have and which NavLinks don't
+    /// reach it. Waits until all are made.
+    Navmeshes {},
+    /// Find the way that a walker would take between two places on the ground of a navmesh. Waits until all are made.
+    Path {
+        from: [f32; 3],
+        to: [f32; 3],
+        /// None: the first that has ground at `from`.
+        #[serde(default)]
+        navmesh: Option<Id>,
+    },
     /// Save a picture as a PNG: what the scene's camera sees, or the view from any other place. Answers once the file is
     /// written.
     Screenshot {
@@ -402,6 +413,45 @@ pub struct Hit {
     /// Which way the surface faces there.
     pub normal: [f32; 3],
     pub distance: f32,
+}
+
+/// Where walkers of one size can go.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Navmesh {
+    /// The entity with the component.
+    pub id: Id,
+    pub polygons: u32,
+    /// Square metres of ground, seen from above.
+    pub area: f32,
+    /// The NavLinks that begin or end in its box.
+    pub links: Vec<NavmeshLink>,
+    /// Why some of it could not be made.
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct NavmeshLink {
+    pub id: Id,
+    /// Why nobody can use it.
+    pub error: Option<String>,
+}
+
+/// A way over a navmesh.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Path {
+    /// Whether it leads there. If not, it ends as near as one can get.
+    pub arrives: bool,
+    /// How long it is.
+    pub metres: f32,
+    /// Straight from each to the next.
+    pub points: Vec<PathPoint>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PathPoint {
+    pub point: [f32; 3],
+    /// The entity whose NavLink leads from here to the next point.
+    pub link: Option<Id>,
 }
 
 /// What is at a point of the view.
@@ -721,6 +771,8 @@ pub enum Reply {
     Batch(Vec<Reply>),
     Seen(Vec<Seen>),
     Hit(Option<Hit>),
+    Navmeshes(Vec<Navmesh>),
+    Path(Path),
     Actions(Actions),
     /// The path of a picture.
     Picture(PathBuf),

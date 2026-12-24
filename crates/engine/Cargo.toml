@@ -20,6 +20,7 @@ jackdaw_bsn.workspace = true
 locus-cook.workspace = true
 locus-protocol.workspace = true
 locus-view.workspace = true
+navmesh-rs.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true

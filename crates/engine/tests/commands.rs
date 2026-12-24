@@ -144,6 +144,12 @@ fn every_command_in_every_mode() {
             json!({"do": "cast", "from": [0, 9, 0], "direction": [0, -1, 0]}),
             ALWAYS,
         ),
+        (json!({"do": "navmeshes"}), ALWAYS),
+        // There is no navmesh.
+        (
+            json!({"do": "path", "from": [0, 0, 0], "to": [1, 0, 0]}),
+            ALWAYS,
+        ),
         // It needs a GPU, which this engine has none of; that is its answer in every mode.
         (
             json!({"do": "screenshot", "path": dir.path().join("a.png")}),
@@ -153,7 +159,7 @@ fn every_command_in_every_mode() {
         (json!({"do": "quit"}), ALWAYS),
     ];
     // These are refused in every mode, for reasons of their own.
-    const REFUSED: [&str; 4] = ["screenshot", "focus", "revert", "preview"];
+    const REFUSED: [&str; 5] = ["screenshot", "focus", "revert", "preview", "path"];
     let schema = schema_for!(Command).to_value();
     let all: BTreeSet<&str> = (schema["oneOf"].as_array().unwrap().iter())
         .map(|of| of["properties"]["do"]["const"].as_str().unwrap())
@@ -798,10 +804,15 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Material",
         "Model",
         "Name",
+        "NavArea",
+        "NavLink",
+        "Navigator",
+        "Navmesh",
         "Orbit",
         "PointLight",
         "Ragdoll",
         "RigidBody",
+        "Route",
         "Scatter",
         "Script",
         "Shape",

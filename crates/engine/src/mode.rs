@@ -37,7 +37,7 @@ use bevy_transform_interpolation::{
 use locus_protocol::{Command, CommandError, Mode};
 
 use crate::edit::{self, Records};
-use crate::{TICK_HZ, action, effect, input, script};
+use crate::{TICK_HZ, action, effect, input, nav, script};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
@@ -215,6 +215,7 @@ fn begin(world: &mut World) -> Run {
     world.insert_resource(Time::new_with(Substeps));
     input::forget(world);
     action::reset(world);
+    nav::begin(world);
     Run { tick: 0, before }
 }
 

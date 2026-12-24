@@ -5,8 +5,8 @@
 //! An effect goes on by the game's ticks. While they are stepped, each tick is a frame of its own (`execute`), so that the
 //! same seed and the same ticks give the same particles.
 
-mod look;
 mod ground;
+mod look;
 
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,8 +41,8 @@ use crate::model::ASSETS;
 use crate::schema::schema;
 use crate::script::{Project, inside};
 use crate::{Screen, TICK_HZ, picture, server};
-use look::Ask;
 use ground::{Square, Squares};
+use look::Ask;
 
 /// What the files are called, so that they are told from other JSON.
 pub const ENDING: &str = ".effect.json";
@@ -529,8 +529,7 @@ pub fn plugin(app: &mut App) {
     app.add_plugins(HanabiPlugin).add_systems(
         PostUpdate,
         // Hanabi counts how many come, and this says it better.
-        (play_there.after(EffectSystems::TickSpawners))
-            .before(EffectSystems::CompileEffects),
+        (play_there.after(EffectSystems::TickSpawners)).before(EffectSystems::CompileEffects),
     );
     app.add_systems(PostUpdate, drive.after(play));
     let mut images = app.world_mut().resource_mut::<Assets<Image>>();

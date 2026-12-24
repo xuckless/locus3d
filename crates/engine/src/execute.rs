@@ -19,7 +19,7 @@ use crate::schema::schema;
 use crate::terrain::Along;
 use crate::{
     TICK_HZ, action, brush, effect, environment, gizmo, graph, input, instance, material, model,
-    pointer, preview, script, signal, terrain,
+    nav, pointer, preview, script, signal, terrain,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -247,7 +247,8 @@ fn observe(world: &mut World, command: Command) -> Progress {
         && material::settle(world)
         && terrain::settle(world)
         && !brush::waits(world)
-        && environment::is_there(world.resource());
+        && environment::is_there(world.resource())
+        && (!asks_for_ways(&command) || nav::settle(world));
     if !is_there || !settled {
         return Progress::Later(Job::Settling(command));
     }
@@ -258,12 +259,21 @@ fn observe(world: &mut World, command: Command) -> Progress {
             look::cast(world, from.into(), direction.into()).map(Reply::Hit)
         }
         Command::Focus { ids } => pointer::focus(world, &ids).map(|()| Reply::Done),
+        Command::Navmeshes {} => Ok(Reply::Navmeshes(nav::list(world))),
+        Command::Path { from, to, navmesh } => {
+            nav::path(world, from.into(), to.into(), navmesh).map(Reply::Path)
+        }
         Command::Screenshot { path, from } => match Picture::start(world, path, from) {
             Ok(picture) => return Progress::Later(Job::Picture(picture)),
             Err(error) => Err(error),
         },
         _ => unreachable!("execute sends only the commands above here"),
     })
+}
+
+/// Whether a command waits for the navmeshes too.
+fn asks_for_ways(command: &Command) -> bool {
+    matches!(command, Command::Navmeshes {} | Command::Path { .. })
 }
 
 /// Every command is a row here. One that fails has changed nothing.
@@ -383,6 +393,8 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         | Command::Pick { .. }
         | Command::Look { .. }
         | Command::Cast { .. }
+        | Command::Navmeshes {}
+        | Command::Path { .. }
         | Command::Screenshot { .. } => {
             return observe(world, command);
         }
@@ -418,6 +430,8 @@ fn only_looks(command: &Command) -> bool {
             | Command::Pick { .. }
             | Command::Look { .. }
             | Command::Cast { .. }
+            | Command::Navmeshes {}
+            | Command::Path { .. }
             | Command::Screenshot { .. }
             | Command::Hold { .. }
             | Command::Quit {}
