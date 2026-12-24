@@ -223,8 +223,16 @@ pub enum Command {
     /// Turn the editor's view to these entities, near enough to fill it. The scene's own cameras stay where they are.
     /// Fails in a headless engine, which has no such view: `look` and `screenshot` take a viewpoint instead.
     Focus { ids: Vec<Id> },
-    /// Choose what dragging the gizmo in the view does.
+    /// Choose what dragging in the view does.
     UseTool { tool: Tool },
+    /// Choose what the person's brush does, and with it the tool `sculpt`. To shape the ground yourself, `sculpt`.
+    UseBrush {
+        brush: Brush,
+        /// In metres.
+        radius: f32,
+        /// In a second under the pointer: metres for raise and lower; for the others how fast, up to 1.
+        strength: f32,
+    },
     /// What is seen at a point of the view, in pixels from its top left: the entity, and where in the world its surface is
     /// hit, to put something there. Where no entity is, the ground: the plane at height 0. Nothing for the sky.
     Pick { x: f32, y: f32 },
@@ -353,6 +361,26 @@ pub enum Tool {
     Move,
     Rotate,
     Scale,
+    /// No gizmo: a drag on a Terrain moves the brush of `use_brush` over it.
+    Sculpt,
+}
+
+/// The person's brush, as `use_brush` takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Stroke {
+    pub brush: Brush,
+    pub radius: f32,
+    pub strength: f32,
+}
+
+impl Default for Stroke {
+    fn default() -> Self {
+        Self {
+            brush: Brush::Raise,
+            radius: 10.0,
+            strength: 5.0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -369,6 +397,7 @@ pub struct Status {
     pub can_redo: bool,
     pub selected: Vec<Id>,
     pub tool: Tool,
+    pub brush: Stroke,
 }
 
 /// How much of an action there is: one number for a button (1 is down) or an axis, right and up for a 2D axis.

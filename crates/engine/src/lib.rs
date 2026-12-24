@@ -3,6 +3,7 @@
 pub mod action;
 pub mod animation;
 pub mod author;
+mod brush;
 mod cameras;
 pub mod character;
 mod cooked;
@@ -177,7 +178,7 @@ impl Plugin for EnginePlugin {
                 character::plugin,
                 (cameras::plugin, environment::plugin, terrain::plugin),
                 picture::plugin,
-                gizmo::plugin,
+                (gizmo::plugin, brush::plugin),
                 pointer::plugin,
                 execute::plugin,
                 script::plugin,

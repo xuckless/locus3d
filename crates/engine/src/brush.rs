@@ -1,0 +1,170 @@
+//! The person's brush, while the tool is `sculpt`: a ring on the ground under the pointer, and strokes over it. A stroke is
+//! many passes of the command `sculpt`, one a frame, and one undo step.
+
+use bevy::prelude::*;
+use bevy::time::Real;
+use bevy::window::PrimaryWindow;
+use locus_protocol::{Brush, Command, CommandError, Hit, Id, Stroke, Tool};
+
+use crate::cameras::{HELP, eye_in_use};
+use crate::edit::{Gesture, History};
+use crate::execute::{self, Using};
+use crate::{look, terrain};
+
+/// Of the gestures of the pointer. Those that come by the socket count from 1.
+const CLIENT: u64 = u64::MAX;
+/// How much faster than once a second smoothing, flattening and painting go all the way at full strength.
+const HASTE: f32 = 10.0;
+
+#[derive(Resource, Default)]
+pub struct Held(pub Stroke);
+
+/// A stroke that is under way.
+#[derive(Clone, Copy)]
+pub struct Sweep {
+    ground: Id,
+    brush: Brush,
+    /// Where the pass before ended; None while the pointer is beside the ground.
+    last: Option<Vec3>,
+    /// Since that pass.
+    seconds: f32,
+    gesture: Gesture,
+}
+
+#[derive(Default, Reflect, GizmoConfigGroup)]
+struct Ring;
+
+pub fn plugin(app: &mut App) {
+    app.init_resource::<Held>()
+        .insert_gizmo_config(
+            Ring,
+            GizmoConfig {
+                line: GizmoLineConfig {
+                    width: 3.0,
+                    ..default()
+                },
+                // Else hills would hide it, and the ground it lies on.
+                depth_bias: -1.0,
+                render_layers: HELP,
+                ..default()
+            },
+        )
+        .add_systems(Update, ring.pipe(draw));
+}
+
+pub fn take(world: &mut World, stroke: Stroke) -> Result<(), CommandError> {
+    let fits = |size: f32| size.is_finite() && size >= 0.0;
+    if !(fits(stroke.radius) && fits(stroke.strength) && stroke.radius > 0.0) {
+        return Err(CommandError::BadValue(
+            "a brush's radius is above zero, and its strength not below".into(),
+        ));
+    }
+    world.insert_resource(Held(stroke));
+    world.insert_resource(Using(Tool::Sculpt));
+    Ok(())
+}
+
+/// The ground at a point of the view, whatever stands on it.
+fn under(world: &mut World, point: Vec2) -> Option<Hit> {
+    let ray = look::view_ray(world, point).ok()??;
+    terrain::first_hit(world, ray)
+}
+
+impl Sweep {
+    /// None if the brush is not in use, or there is no ground.
+    pub fn begin(world: &mut World, point: Vec2) -> Option<Self> {
+        if world.resource::<Using>().0 != Tool::Sculpt {
+            return None;
+        }
+        let hit = under(world, point)?;
+        let brush = match world.resource::<Held>().0.brush {
+            // Else each pass would take that of its own first place.
+            Brush::Flatten { height: None } => Brush::Flatten {
+                height: Some(hit.point[1]),
+            },
+            brush => brush,
+        };
+        Some(Self {
+            ground: hit.id,
+            brush,
+            last: Some(hit.point.into()),
+            seconds: 0.0,
+            gesture: Gesture {
+                client: CLIENT,
+                // Two strokes have the same only if the first changed nothing.
+                number: world.resource::<History>().revision,
+            },
+        })
+    }
+
+    /// One frame of it. None when it can't go on.
+    pub fn go_on(mut self, world: &mut World, point: Option<Vec2>) -> Option<Self> {
+        self.seconds += world.resource::<Time<Real>>().delta_secs();
+        // The first stroke gives the terrain its picture, which is then read.
+        if !terrain::settle(world) {
+            return Some(self);
+        }
+        let hit = point.and_then(|point| under(world, point));
+        let here = hit
+            .filter(|hit| hit.id == self.ground)
+            .map(|hit| Vec3::from(hit.point));
+        let seconds = std::mem::take(&mut self.seconds);
+        let last = std::mem::replace(&mut self.last, here);
+        let Some(here) = here else {
+            return Some(self);
+        };
+        let Stroke {
+            radius, strength, ..
+        } = world.resource::<Held>().0;
+        let pass = Command::Sculpt {
+            id: self.ground,
+            brush: self.brush,
+            along: (last.into_iter().chain([here]))
+                .map(|at| at.to_array())
+                .collect(),
+            radius,
+            strength: match self.brush {
+                Brush::Raise | Brush::Lower => strength * seconds,
+                _ => (strength * seconds * HASTE).min(1.0),
+            },
+        };
+        match execute::at_once(world, pass, Some(self.gesture)) {
+            Ok(_) => Some(self),
+            Err(error) => {
+                error!("the brush does nothing: {error}");
+                None
+            }
+        }
+    }
+}
+
+/// The places on the ground that are as far from the pointer as the brush goes, all around; None beside the ground.
+fn ring(world: &mut World) -> Vec<Option<Vec3>> {
+    const CORNERS: usize = 96;
+    /// Above any ground.
+    const HIGH: f32 = 1e4;
+    if world.resource::<Using>().0 != Tool::Sculpt || eye_in_use(world).is_none() {
+        return Vec::new();
+    }
+    let mut windows = world.query_filtered::<&Window, With<PrimaryWindow>>();
+    let pointer = (windows.single(world).ok()).and_then(Window::physical_cursor_position);
+    let Some(middle) = pointer.and_then(|point| under(world, point)) else {
+        return Vec::new();
+    };
+    let radius = world.resource::<Held>().0.radius;
+    let around = (0..=CORNERS).map(|corner| {
+        let angle = corner as f32 / CORNERS as f32 * std::f32::consts::TAU;
+        let at = Vec3::from(middle.point) + vec3(angle.cos(), 0.0, angle.sin()) * radius;
+        let down = Ray3d::new(at.with_y(HIGH), Dir3::NEG_Y);
+        terrain::first_hit(world, down).map(|hit| Vec3::from(hit.point))
+    });
+    around.collect()
+}
+
+fn draw(In(ring): In<Vec<Option<Vec3>>>, mut gizmos: Gizmos<Ring>) {
+    for side in ring.windows(2) {
+        if let [Some(from), Some(to)] = side {
+            gizmos.line(*from, *to, Color::WHITE);
+        }
+    }
+}

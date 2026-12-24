@@ -6,7 +6,7 @@ use parallax::{gpui::Action, prelude::*};
 
 use parallax_code_editor::editor_view::{Redo, ShowCompletions};
 
-use crate::known::Known;
+use crate::{brushes::resized, known::Known};
 
 /// The one GPUI action: which row to run.
 #[derive(Clone, Debug, PartialEq, Action)]
@@ -37,6 +37,9 @@ pub enum Act {
     Move,
     Rotate,
     Scale,
+    Sculpt,
+    Narrower,
+    Wider,
     Play,
     Pause,
     Step,
@@ -75,7 +78,7 @@ pub struct Row {
 }
 
 /// Keys follow Godot where it has one.
-pub const ACTIONS: [Row; 27] = [
+pub const ACTIONS: [Row; 30] = [
     row(
         Act::New,
         "New Scene",
@@ -284,6 +287,33 @@ pub const ACTIONS: [Row; 27] = [
         Run::Command(|known| tool(known, Tool::Scale)),
     ),
     row(
+        Act::Sculpt,
+        "Sculpt",
+        "mountain",
+        Menu::View,
+        false,
+        Some("t"),
+        Run::Command(|known| tool(known.terrain().and(Some(known))?, Tool::Sculpt)),
+    ),
+    row(
+        Act::Narrower,
+        "Narrower Brush",
+        "minus",
+        Menu::View,
+        false,
+        Some("["),
+        Run::Command(|known| resized(sculpting(known)?, false)),
+    ),
+    row(
+        Act::Wider,
+        "Wider Brush",
+        "plus",
+        Menu::View,
+        false,
+        Some("]"),
+        Run::Command(|known| resized(sculpting(known)?, true)),
+    ),
+    row(
         Act::Play,
         "Play",
         "play",
@@ -363,6 +393,10 @@ fn has_selection(known: &Known) -> bool {
     !known.selected().is_empty()
 }
 
+fn sculpting(known: &Known) -> Option<&Known> {
+    (known.status.as_ref()?.tool == Tool::Sculpt).then_some(known)
+}
+
 fn tool(known: &Known, tool: Tool) -> Option<Command> {
     has_engine(known).then_some(Command::UseTool { tool })
 }
@@ -390,6 +424,7 @@ impl Act {
             Self::Move => status.tool == Tool::Move,
             Self::Rotate => status.tool == Tool::Rotate,
             Self::Scale => status.tool == Tool::Scale,
+            Self::Sculpt => status.tool == Tool::Sculpt,
             Self::Play => status.mode == Mode::Playing,
             Self::Pause => status.mode == Mode::Paused,
             _ => false,

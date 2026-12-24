@@ -4,6 +4,7 @@
 //! |---|---|
 //! | left click | chooses what is there, of a model first the whole |
 //! | left drag on a handle | the gizmo's |
+//! | left drag on a terrain, with the tool for it | the brush's |
 //! | left drag | orbits the selection, or what was last looked at |
 //! | Shift and left drag, or middle drag | pans |
 //! | right button | flies: the pointer turns, W A S D go, Q goes down and E up |
@@ -19,6 +20,7 @@ use bevy::window::PrimaryWindow;
 use locus_protocol::{CommandError, Id, Mode};
 
 use crate::Screen;
+use crate::brush::Sweep;
 use crate::cameras::{self, Eye, eye_in_use};
 use crate::gizmo;
 use crate::ids::Ids;
@@ -66,13 +68,18 @@ enum Hand {
     #[default]
     Free,
     /// The left button is down. It may still become a click.
-    Down { at: Vec2, moved: Vec2, way: Way },
+    Down {
+        at: Vec2,
+        moved: Vec2,
+        way: Way,
+    },
     Dragging {
         button: MouseButton,
         way: Way,
         /// From the Eye to the pivot at the start, which is also how far a second of flight goes.
         reach: f32,
     },
+    Sculpting(Sweep),
     /// What is down is the gizmo's or the game's.
     NotOurs,
 }
@@ -111,7 +118,18 @@ fn take(world: &mut World, mut hand: Local<Hand>) {
     let begun = WAYS
         .into_iter()
         .find(|(button, with_shift, _)| buttons.just_pressed(*button) && (shift || !with_shift));
+    let sweep = match (*hand, begun, pointer) {
+        (Hand::Free, Some((MouseButton::Left, false, _)), Some(at)) => Sweep::begin(world, at),
+        _ => None,
+    };
     *hand = match (*hand, begun, pointer) {
+        (Hand::Free, ..) if let Some(sweep) = sweep => {
+            (sweep.go_on(world, pointer)).map_or(Hand::NotOurs, Hand::Sculpting)
+        }
+        (Hand::Sculpting(_), ..) if !buttons.pressed(MouseButton::Left) => Hand::Free,
+        (Hand::Sculpting(sweep), ..) => {
+            (sweep.go_on(world, pointer)).map_or(Hand::NotOurs, Hand::Sculpting)
+        }
         (Hand::Free, Some((MouseButton::Left, ..)), _) if gizmo::is_under_pointer(world) => {
             Hand::NotOurs
         }

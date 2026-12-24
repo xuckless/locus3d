@@ -70,6 +70,7 @@ pub fn stand_in(socket: PathBuf) -> Receiver<Command> {
                             can_redo: false,
                             selected: vec![],
                             tool: Tool::Select,
+                            brush: Default::default(),
                         })),
                         _ => Ok(Reply::Done),
                     };

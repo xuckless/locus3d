@@ -3,8 +3,12 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use bevy::gizmos::transform_gizmo::TransformGizmoCamera;
+use bevy::input::ButtonState;
+use bevy::input::mouse::{MouseButtonInput, MouseMotion};
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
+use bevy::window::PrimaryWindow;
 use locus_engine::edit::Gesture;
 use locus_engine::execute::{Answer, Inbox};
 use locus_engine::{EnginePlugin, Screen, TICK_HZ};
@@ -42,6 +46,55 @@ impl Engine {
         locus_engine::finish(&mut app);
         app.update();
         Self(app)
+    }
+
+    /// With the view of the editor, without its frames.
+    pub fn with_view() -> Self {
+        let mut engine = Self::with(|app| {
+            app.insert_resource(Screen::Editor);
+        });
+        engine.call(json!({"do": "new_scene"}));
+        engine
+    }
+    pub fn point(&mut self, x: f32, y: f32) {
+        let mut windows = self
+            .0
+            .world_mut()
+            .query_filtered::<&mut Window, With<PrimaryWindow>>();
+        let mut window = windows.single_mut(self.0.world_mut()).unwrap();
+        window.set_cursor_position(Some(vec2(x, y)));
+        self.0.update();
+    }
+
+    pub fn button(&mut self, state: ButtonState) {
+        self.press(MouseButton::Left, state);
+    }
+
+    pub fn press(&mut self, button: MouseButton, state: ButtonState) {
+        let mut windows = self
+            .0
+            .world_mut()
+            .query_filtered::<bevy::prelude::Entity, With<PrimaryWindow>>();
+        let window = windows.single(self.0.world()).unwrap();
+        self.0.world_mut().write_message(MouseButtonInput {
+            button,
+            state,
+            window,
+        });
+        self.0.update();
+    }
+
+    /// The pointer moves by this much in the frame to come, wherever it is.
+    pub fn motion(&mut self, x: f32, y: f32) {
+        let delta = vec2(x, y);
+        self.0.world_mut().write_message(MouseMotion { delta });
+    }
+
+    /// Where the person looks from.
+    pub fn eye(&mut self) -> Transform {
+        let world = self.0.world_mut();
+        let mut eyes = world.query_filtered::<&Transform, With<TransformGizmoCamera>>();
+        *eyes.single(world).unwrap()
     }
 
     /// Hands in several commands at once and runs frames until all are answered.

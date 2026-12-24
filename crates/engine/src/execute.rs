@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
-use locus_protocol::{Command, CommandError, Id, Mode, Reply, Status, Tool, Type};
+use locus_protocol::{Command, CommandError, Id, Mode, Reply, Status, Stroke, Tool, Type};
 
 use crate::animation::pose::{self, Posed};
 use crate::author::Authored;
@@ -17,8 +17,8 @@ use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
 use crate::{
-    TICK_HZ, action, environment, gizmo, graph, input, instance, model, pointer, preview, script,
-    signal, terrain,
+    TICK_HZ, action, brush, environment, gizmo, graph, input, instance, model, pointer, preview,
+    script, signal, terrain,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -246,6 +246,14 @@ fn observe(world: &mut World, command: Command) -> Progress {
     })
 }
 
+/// Carries out what the hand does in the view, which never has to wait.
+pub fn at_once(world: &mut World, command: Command, gesture: Option<Gesture>) -> Answer {
+    match execute(world, command, gesture) {
+        Progress::Done(answer) => answer,
+        Progress::Later(_) | Progress::Again(_) => unreachable!("such commands only come in line"),
+    }
+}
+
 /// Every command is a row here. One that fails has changed nothing.
 fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Progress {
     let mode = world.resource::<Game>().mode();
@@ -326,6 +334,18 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             world.insert_resource(Using(tool));
             Ok(Reply::Done)
         }
+        Command::UseBrush {
+            brush,
+            radius,
+            strength,
+        } => done(brush::take(
+            world,
+            Stroke {
+                brush,
+                radius,
+                strength,
+            },
+        )),
         Command::Focus { .. }
         | Command::Pick { .. }
         | Command::Look { .. }
@@ -378,7 +398,7 @@ fn step_limit(ticks: u32) -> Result<(), CommandError> {
     }
 }
 
-/// What dragging the gizmo does.
+/// What dragging in the view does.
 #[derive(Resource)]
 pub struct Using(pub Tool);
 
@@ -402,6 +422,7 @@ pub fn status(world: &World) -> Status {
         can_redo: editing && history.can_redo(),
         selected: world.resource::<Selection>().0.clone(),
         tool: world.resource::<Using>().0,
+        brush: world.resource::<brush::Held>().0,
     }
 }
 

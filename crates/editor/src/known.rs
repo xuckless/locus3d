@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use locus_protocol::{
-    Animation, Entity, Graph, Id, Mode, Script, ScriptError, ScriptState, Status, Type,
+    Animation, Entity, Graph, Id, Mode, Script, ScriptError, ScriptState, Status, Stroke, Type,
 };
 
 use crate::look::Tone;
@@ -134,6 +134,18 @@ impl Known {
         matches!(self.mode(), Some(Mode::Playing | Mode::Paused))
     }
 
+    pub fn brush(&self) -> Option<Stroke> {
+        Some(self.status.as_ref()?.brush)
+    }
+
+    /// The selected terrain, else the first there is.
+    pub fn terrain(&self) -> Option<&Entity> {
+        let of = |entity: &&Entity| entity.components.contains_key("Terrain");
+        let mut all = self.entities.iter().filter(of);
+        let selected = (all.clone()).find(|entity| self.selected().contains(&entity.id));
+        selected.or(all.next())
+    }
+
     pub fn unsaved(&self) -> bool {
         self.status.as_ref().is_some_and(|status| status.unsaved)
     }
@@ -249,6 +261,7 @@ pub mod tests {
                 can_redo: false,
                 selected: selected.iter().copied().map(Id).collect(),
                 tool: Tool::Select,
+                brush: Default::default(),
             }),
             entities: (entities.iter())
                 .map(|(id, parent)| Entity {

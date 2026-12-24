@@ -3,6 +3,7 @@
 
 mod actions;
 mod assets;
+mod brushes;
 mod console;
 mod docks;
 mod editor;
