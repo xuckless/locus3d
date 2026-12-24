@@ -5,7 +5,9 @@ use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
 use bevy::anti_alias::taa::{TemporalAntiAliasing, temporal_anti_alias};
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::MainPassResolutionOverride;
-use bevy::core_pipeline::fullscreen_material::{FullscreenMaterial, FullscreenMaterialPlugin};
+use bevy::core_pipeline::fullscreen_material::{
+    FullscreenMaterial, FullscreenMaterialBindGroup, FullscreenMaterialPlugin,
+};
 use bevy::core_pipeline::prepass::{MOTION_VECTOR_PREPASS_FORMAT, ViewPrepassTextures};
 use bevy::core_pipeline::{Core3d, Core3dSystems, FullscreenShader};
 use bevy::ecs::schedule::ScheduleConfigs;
@@ -17,7 +19,7 @@ use bevy::render::extract_component::ExtractComponent;
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, ViewQuery};
 use bevy::render::sync_world::RenderEntity;
-use bevy::render::{Extract, ExtractSchedule, RenderApp, RenderStartup};
+use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::ShaderRef;
 
 #[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
@@ -30,7 +32,8 @@ pub enum Upscaling {
     /// It is drawn as large as it is shown.
     #[default]
     Off,
-    /// From the picture alone, and sharpened: for every GPU.
+    /// Along the edges of the picture, and sharpened: for every GPU. Its edges are `Multisampled` for that, or `Temporal` where
+    /// `rays` are followed.
     Plain(Fineness),
     /// NVIDIA's DLSS, which takes the pictures before into account and makes the edges smooth too. For an RTX GPU, and an
     /// engine that was built with it; elsewhere it is `Plain`.
@@ -121,6 +124,7 @@ impl Plugin for UpscalePlugin {
             render
                 .add_systems(RenderStartup, begin)
                 .add_systems(ExtractSchedule, shrink)
+                .add_systems(Render, forget.in_set(RenderSystems::PrepareResources))
                 .add_systems(
                     Core3d,
                     shorten
@@ -168,6 +172,17 @@ fn shrink(
     }
 }
 
+/// Bevy 0.20 keeps what a view is bound to also when a second camera had the numbers moved to a larger buffer, and then the
+/// renderer ends.
+fn forget(
+    views: Query<Entity, With<FullscreenMaterialBindGroup<Enlarged>>>,
+    mut commands: Commands,
+) {
+    for view in &views {
+        (commands.entity(view)).remove::<FullscreenMaterialBindGroup<Enlarged>>();
+    }
+}
+
 #[derive(Resource)]
 struct Shorten(CachedRenderPipelineId);
 
@@ -203,6 +218,8 @@ fn begin(
     )));
 }
 
+type SmoothedSmall = (With<Small>, With<TemporalAntiAliasing>);
+
 /// How far things moved is told as a part of the drawn picture. Bevy's smoothing over time looks that far back as a part of
 /// the whole texture, of which the picture is a corner. Nothing else asks for it after that.
 fn shorten(
@@ -212,7 +229,7 @@ fn shorten(
             &ExtractedCamera,
             &MainPassResolutionOverride,
         ),
-        (With<Small>, With<TemporalAntiAliasing>),
+        SmoothedSmall,
     >,
     pass: Res<Shorten>,
     cache: Res<PipelineCache>,

@@ -56,14 +56,14 @@ Measured by hand on an RTX 5060 with 8 GB, in milliseconds of the GPU for a pict
 | --- | --- | --- |
 | Off, edges `Smooth` | 3.9, 1.9 | 8.2, 1.9 |
 | Off, edges `Temporal` | 3.6, 1.9 | 8.3, 2.1 |
-| `Plain` `Performance` | 2.3, 1.9 | 4.1, 1.4 |
+| `Plain` `Performance` | 2.8, 1.9 | 5.4, 2.1 |
 | `Dlss` `Whole` (DLAA) | 7.3 (3.4), 2.3 | 12.6 (4.4), 2.9 |
 | `Dlss` `Quality` | 5.3 (3.2), 2.3 | 8.3 (4.2), 2.4 |
 | `Dlss` `Balanced` | 4.9 (3.0), 2.3 | 7.5 (3.8), 2.4 |
 | `Dlss` `Performance` | 5.1 (3.0), 2.4 | 11.1 (6.7), 2.9 |
 | `Dlss` `UltraPerformance` | 4.6 (2.6), 2.3 | 10.1 (5.5), 2.5 |
 
-A smaller picture spares only what is drawn for each pixel, and our scenes have little of that. So on this GPU DLSS costs about as much as it spares, or more. It is for scenes that are heavier for each pixel. What it always brings is the better edge: thin things such as far trees stay whole, in still pictures; motion has not been compared. `Plain` spares the most, and its edges have steps. `Performance` and `UltraPerformance` cost more than `Quality` at 4K: NVIDIA has another network for them.
+A smaller picture spares only what is drawn for each pixel, and our scenes have little of that. So on this GPU DLSS costs about as much as it spares, or more. It is for scenes that are heavier for each pixel. What it always brings is the better edge: thin things such as far trees stay whole, in still pictures; motion has not been compared. `Plain` spares the most; its outlines are clean too, and small things softer. `Performance` and `UltraPerformance` cost more than `Quality` at 4K: NVIDIA has another network for them.
 
 A room with `rays`, at 1440p:
 
