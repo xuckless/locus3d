@@ -12,6 +12,7 @@ bevy_mikktspace.workspace = true
 blake3.workspace = true
 bytemuck.workspace = true
 ctt.workspace = true
+glam.workspace = true
 gltf.workspace = true
 image = { workspace = true, features = ["jpeg"] }
 meshopt.workspace = true

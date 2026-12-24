@@ -60,6 +60,7 @@ blake3 = "1"
 # Both encoders are built from their sources. The others that ctt has are not faster or better, or come prebuilt.
 ctt = { version = "0.7", default-features = false, features = ["encoder-astcenc", "encoder-bc7f", "rayon"] }
 ktx2 = "0.5"
+glam = "0.33"
 parry3d = "0.31"
 meshopt = "0.7"
 rayon = "1"

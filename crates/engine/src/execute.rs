@@ -245,7 +245,8 @@ fn observe(world: &mut World, command: Command) -> Progress {
         && terrain::settle(world)
         && !brush::waits(world)
         && environment::is_there(world.resource())
-        && (!asks_for_ways(&command) || nav::settle(world));
+        && (!asks_for_ways(&command) || nav::settle(world))
+        && (!matches!(command, Command::Screenshot { .. }) || cells::far::settle(world));
     if !is_there || !settled {
         return Progress::Later(Job::Settling(command));
     }

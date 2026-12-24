@@ -6018,6 +6018,7 @@ dependencies = [
  "blake3",
  "bytemuck",
  "ctt",
+ "glam",
  "gltf",
  "image",
  "ktx2",
