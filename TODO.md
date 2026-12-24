@@ -45,16 +45,19 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [ ] Live link: an object dragged in Blender moves in the running game
 - [x] Cooker (`crates/cook`): tangents, BC7 and ASTC textures with mips, ordered meshes; in the background, or `locus cook`. Textured models load about five times faster. ASTC not tried on a phone
 - [ ] Cooked collision BVHs: a mesh `Solid` of 2 million triangles stops the main thread for 1.8 s. Zero-copy meshes, meshlets and bone matrices when a measurement asks for them (phase 4)
-- [ ] Principled BSDF to OpenPBR/MaterialX; unsupported nodes baked to textures
-- [ ] Physics assets from Blender: bone colliders, joint limits, vertex masks
+- [x] Rigs from Blender: a Rigify character arrives as its deform bones, within 0.04 mm of Blender's; every action by name, shape keys, constraints baked
+- [x] Nodes that glTF can't express baked to textures. OpenPBR/MaterialX when a material needs it (`blender/README.md`)
+- [x] Physics from Blender: colliders, masses and joint limits on bones. The limits wait for the ragdoll
+- [ ] Vertex masks, for the cloth of phase 5
 
 **Exit:** save in Blender, see it in the running game.
 
 ## Phase 3: Character
 
-Begun: the controller (branch `character`), rigs and playing animations (branch `rigs`).
+Begun: the controller (branch `character`), and blending (branch `motion`).
 
 - [ ] Kinematic controller: capsule sweeps, slopes, steps
+- [x] Playing an action by its name, the same pose at the same tick in every run
 - [ ] Animation graph and blending, root motion, foot IK by raycast
 - [ ] Active ragdoll: PD torque toward the animated pose, impact reactions, get up. Drives run per substep, 60 Hz with 12 substeps
 - [ ] Fix Avian's spherical joint limits (patch, then a PR): swing is measured on the wrong axis, twist is distorted at large swing (0.44 rad past the limit in the spike)
