@@ -28,6 +28,7 @@ mod graph;
 mod ids;
 mod input;
 pub mod instance;
+pub mod interface;
 pub mod jiggle;
 pub mod kit;
 pub mod levels;
@@ -45,6 +46,8 @@ pub mod player;
 mod pointer;
 pub mod preview;
 pub mod ragdoll;
+#[cfg(not(target_os = "android"))]
+mod rays;
 mod replay;
 mod saves;
 pub mod scene;
@@ -60,10 +63,12 @@ pub mod sound;
 mod strike;
 pub mod terrain;
 mod touch;
+pub mod trust;
 #[cfg(any(test, target_os = "android"))]
 mod unpack;
 #[cfg(feature = "tools")]
 pub mod view;
+mod words;
 
 use std::time::{Duration, Instant};
 
@@ -93,6 +98,7 @@ use feet::{Feet, Footing};
 use follow::{Follow, Orbit};
 use graph::AnimationGraph;
 use instance::Instance;
+use interface::{Bar, Button, Label, Menu, Panel, Pin, Slider};
 use jiggle::Jiggle;
 use kit::Socket;
 use material::Material;
@@ -245,8 +251,8 @@ impl Plugin for EnginePlugin {
                     mind::plugin,
                 ),
                 execute::plugin,
-                (script::plugin, saves::plugin, replay::plugin),
-                signal::plugin,
+                (script::plugin, trust::plugin, saves::plugin, replay::plugin),
+                (interface::plugin, words::plugin, signal::plugin),
                 (instance::plugin, cells::plugin),
                 (
                     (model::plugin, levels::plugin),
@@ -260,6 +266,10 @@ impl Plugin for EnginePlugin {
                 ),
                 server::plugin,
             ));
+        #[cfg(not(target_os = "android"))]
+        if self.screen != Screen::NoGpu {
+            app.add_plugins(rays::RaysPlugin);
+        }
         app.author::<Name>()
             .author_checked::<Transform>(shape::check_transform)
             .author::<Visibility>()
@@ -311,6 +321,13 @@ impl Plugin for EnginePlugin {
             .author::<Socket>()
             .author_checked::<Shots>(shots::check_shots)
             .author::<Showing>()
+            .author_checked::<Panel>(interface::check_panel)
+            .author_checked::<Label>(interface::check_label)
+            .author_checked::<Bar>(interface::check_bar)
+            .author::<Button>()
+            .author_checked::<Slider>(interface::check_slider)
+            .author::<Menu>()
+            .author::<Pin>()
             .author_checked::<Instance>(instance::check_instance)
             .author_checked::<Cells>(cells::check_cells)
             .author::<Cell>();

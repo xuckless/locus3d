@@ -35,7 +35,7 @@ use crate::ids::{Ids, SceneId};
 use crate::mode::Game;
 use crate::signal::{self, Call, Connections, Signals};
 use crate::strike::Strikes;
-use crate::{cells, execute, model, nav, replay, server, terrain};
+use crate::{cells, execute, model, nav, replay, server, terrain, trust};
 pub use build::LANGUAGES;
 use build::{Artifact, unplaced};
 #[cfg(feature = "tools")]
@@ -171,14 +171,14 @@ fn with<T>(world: &mut World, run: impl FnOnce(&mut World, &mut Scripts) -> T) -
 }
 
 impl File {
-    fn new(project: &Path, file: &str, engine: &wasmtime::Engine) -> Self {
+    fn new(project: &Path, file: &str, engine: &wasmtime::Engine, is_trusted: bool) -> Self {
         let mut new = Self {
             source: Ok(Vec::new()),
             seen: (Ok(Vec::new()), 0),
             build: Build::Done(Err(unplaced("not built yet"))),
             run: Run::Never,
         };
-        new.rebuild(project, file, read(project, file), engine);
+        new.rebuild(project, file, read(project, file), engine, is_trusted);
         new
     }
 
@@ -188,6 +188,7 @@ impl File {
         file: &str,
         source: Result<Vec<u8>, String>,
         engine: &wasmtime::Engine,
+        is_trusted: bool,
     ) {
         self.source = source.clone();
         self.seen.0 = source.clone();
@@ -195,6 +196,9 @@ impl File {
         match source {
             Err(error) => {
                 let _ = done.send(Err(unplaced(error)));
+            }
+            Ok(_) if !is_trusted => {
+                let _ = done.send(Err(unplaced(trust::REFUSED)));
             }
             Ok(source) => {
                 let (project, file, engine) = (project.to_owned(), file.to_owned(), engine.clone());
@@ -326,6 +330,7 @@ fn refresh(world: &mut World) {
     let Project(project) = world.resource::<Project>().clone();
     let mode = world.resource::<Game>().mode();
     let FrameCount(frame) = *world.resource();
+    let is_trusted = trust::is_given(world);
     with(world, |world, Scripts { files, wasm }| {
         // In a game a file may be out of use for a while, as when no bullet flies, and must not start afresh for it.
         if mode == Mode::Edit {
@@ -334,7 +339,7 @@ fn refresh(world: &mut World) {
         for file in used.keys() {
             files
                 .entry(file.clone())
-                .or_insert_with(|| File::new(&project, file, &wasm.engine));
+                .or_insert_with(|| File::new(&project, file, &wasm.engine, is_trusted));
         }
         for (name, file) in files {
             say(world, name, file.finish(&project, name, wasm, mode));
@@ -344,11 +349,16 @@ fn refresh(world: &mut World) {
                 if source != file.seen.0 {
                     file.seen = (source, frame);
                 } else if source != file.source && frame != file.seen.1 {
-                    file.rebuild(&project, name, source, &wasm.engine);
+                    file.rebuild(&project, name, source, &wasm.engine, is_trusted);
                 }
             }
         }
     });
+}
+
+/// For a project that is allowed only now.
+pub fn build_anew(world: &mut World) {
+    world.non_send_mut::<Scripts>().files.clear();
 }
 
 /// Whether `fits` is true of every file in use.

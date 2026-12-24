@@ -7,6 +7,7 @@ use std::{fs, io};
 
 use futures_channel::mpsc::{UnboundedSender, unbounded};
 use futures_util::StreamExt;
+use locus_project::trust::Trusted;
 use locus_protocol::{
     ClientError, Command, CommandError, Components, Entity as Thing, Event, Id, Level, Log, Mode,
     PoseFrom, Reply, Status,
@@ -925,6 +926,16 @@ impl Model {
             model.update(cx, |model, cx| model.tell(Command::Select { ids }, cx))
         })
         .detach();
+    }
+
+    /// Whether the project came from elsewhere and nobody has allowed it to run its code.
+    pub fn is_foreign(&self) -> bool {
+        (self.known.status.as_ref()).is_some_and(|status| !status.trusted)
+    }
+
+    /// Lets it, from now on. The engine sees that by itself.
+    pub fn allow(&self) -> io::Result<()> {
+        Trusted::own().allow(&self.project)
     }
 
     /// The open scene's file.

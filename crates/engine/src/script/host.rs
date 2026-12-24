@@ -16,7 +16,7 @@ use crate::origin::{self, Origin};
 use crate::script::Project;
 use crate::{
     action, animation, behaviour, cameras, edit, effect, graph, input, mind, saves, shape, signal,
-    sound,
+    sound, words,
 };
 
 wasmtime::component::bindgen!({
@@ -431,6 +431,16 @@ impl wit::signals::Host for Host {
     fn emit(&mut self, id: u64, signal: String, data: String) -> Outcome<()> {
         let data: Value = serde_json::from_str(&data).map_err(|error| error.to_string())?;
         signal::emit(self.world()?, Id(id), &signal, |_| data).map_err(told)
+    }
+}
+
+impl wit::words::Host for Host {
+    fn translate(&mut self, key: String, values: String) -> Outcome<String> {
+        words::translate(self.world()?, &key, &values).map_err(told)
+    }
+
+    fn use_language(&mut self, name: Option<String>) -> Outcome<()> {
+        words::choose(self.world()?, name).map_err(told)
     }
 }
 

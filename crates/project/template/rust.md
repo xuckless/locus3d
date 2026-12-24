@@ -54,6 +54,9 @@ fn tick(mine: &[Id], dt: f32) {
     if released("jump").unwrap() { use_context("walking", true).unwrap() } // turns a context of input.json on or off
     let moved = pointer().unwrap(); // pixels right and down since the last tick
 
+    if pressed("F2").unwrap() { use_language(Some("de")).unwrap() } // the player's own, by its file in locales/; None: the system's
+    if pressed("F2").unwrap() { info!("{}", translate("coins", json!({"coins": 3})).unwrap()) } // a Label does it by its `key`
+
     if pressed("F5").unwrap() { save_game("quick", json!({"ticks": ticks})).unwrap() } // after this tick; for a menu
     if pressed("F9").unwrap() && saved_games().unwrap().iter().any(|game| game["name"] == "quick") {
         load_game("quick").unwrap();

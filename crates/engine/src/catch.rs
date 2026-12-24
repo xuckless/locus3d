@@ -1,6 +1,6 @@
 //! The pointer caught in the engine's own window, so that it never gets to an edge while a camera turns by it: from a click
-//! until Escape, until the window loses the focus, or until no such camera is seen, as when the game pauses, ends or turns
-//! its context off.
+//! until Escape, until the window loses the focus, or until no such camera is seen, as when the game pauses, ends, opens a
+//! menu or turns its context off.
 
 use bevy::input::InputSystems;
 use bevy::input::mouse::MouseButtonInput;
@@ -10,7 +10,7 @@ use locus_protocol::Mode;
 
 use crate::follow::Follow;
 use crate::mode::Game;
-use crate::{Screen, action, cameras, execute, input};
+use crate::{Screen, action, cameras, execute, input, interface};
 
 pub fn plugin(app: &mut App) {
     // Before the ticks get the click.
@@ -25,7 +25,7 @@ pub fn plugin(app: &mut App) {
 
 /// Whether the camera that is seen turns by the pointer now.
 fn turns(world: &mut World) -> bool {
-    if world.resource::<Game>().mode() != Mode::Playing {
+    if world.resource::<Game>().mode() != Mode::Playing || interface::takes_input(world) {
         return false;
     }
     let camera = cameras::scene_camera(world);

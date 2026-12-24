@@ -32,6 +32,8 @@ impl Desk {
             .current_dir(at)
             .env("PATH", format!("{}:{path}", programs.display()))
             .env("XDG_RUNTIME_DIR", self.0.path())
+            // With the list of the projects that are allowed.
+            .env("XDG_DATA_HOME", self.0.path())
             .env_remove("LOCUS_ENGINE");
         command
     }
@@ -105,7 +107,7 @@ fn all_that_the_guide_shows_works() {
         assert_eq!(
             kinds,
             [
-                "sh", "sh", "bsn", "json", "json", "json", "json", "json", extension, "sh",
+                "sh", "sh", "bsn", "json", "json", "json", "json", "json", extension, "sh", "sh",
                 "jsonl", "sh"
             ]
         );
@@ -232,6 +234,7 @@ fn a_package_has_all_that_its_game_needs() {
             command.env("LOCUS_PLAYERS", players.path());
             command.output().unwrap()
         };
+        desk.succeeds("locus", &["trust", "--not"], &game);
         for (args, why) in [
             (
                 &["--target", "windows"][..],
@@ -249,6 +252,8 @@ fn a_package_has_all_that_its_game_needs() {
                 text(&output)
             );
         }
+        assert!(text(&package(&[])).contains("`locus trust`"));
+        desk.succeeds("locus", &["trust"], &game);
         fs::write(game.join("game.json"), r#"{"name": "Coin Run"}"#).unwrap();
         // Twice, as the second takes the place of the first.
         for _ in 0..2 {
@@ -269,6 +274,12 @@ fn a_package_has_all_that_its_game_needs() {
         let source = fs::read(game.join(format!("scripts/player.{extension}"))).unwrap();
         assert_ne!(script, source, "it is compiled");
 
+        // Its scripts are programs already, so it is no more trusted than a project.
+        desk.succeeds(
+            "locus",
+            &["trust", "out/Coin Run-linux/data"],
+            desk.0.path(),
+        );
         // Away from the project, as nothing of it may be needed.
         let playtest = desk.0.path().join("playtest.jsonl");
         fs::rename(game.join("playtest.jsonl"), &playtest).unwrap();
@@ -276,6 +287,47 @@ fn a_package_has_all_that_its_game_needs() {
         let playtest = playtest.to_str().unwrap();
         desk.succeeds("locus", &["run", playtest], &made.join("data"));
     }
+}
+
+#[test]
+fn a_project_from_elsewhere_runs_nothing_until_it_is_allowed() {
+    let desk = Desk::new();
+    let (at, game) = (desk.0.path(), desk.game());
+    desk.succeeds("locus", &["new", "game"], at);
+    let theirs = at.join("theirs");
+    fs::rename(&game, &theirs).unwrap();
+    let start = |scene: &str| desk.succeeds("locus", &["start", scene], &theirs);
+    let tell = |command: &str| desk.succeeds("locus", &["do", command], &theirs);
+    let scripts = r#"{"do": "scripts"}"#;
+
+    assert!(start("scenes/main.bsn").contains("locus trust"));
+    // Everything else is as ever.
+    assert!(tell(r#"{"do": "query"}"#).contains("Player"));
+    assert!(tell(r#"{"do": "status"}"#).contains(r#""trusted":false"#));
+    let refused = tell(scripts);
+    assert!(refused.contains("not made on this machine"), "{refused}");
+    assert!(refused.contains(r#""state":"failed""#), "{refused}");
+    // The engine that is there goes on with it.
+    desk.succeeds("locus", &["trust"], &theirs);
+    tell(r#"{"do": "status"}"#);
+    let allowed = tell(scripts);
+    assert!(!allowed.contains("not made on this machine"), "{allowed}");
+    assert!(tell(r#"{"do": "status"}"#).contains(r#""trusted":true"#));
+    tell(r#"{"do": "quit"}"#);
+
+    desk.succeeds("locus", &["trust", "--not", "theirs"], at);
+    let game = r#"{"name": "a", "scene": "scenes/main.bsn", "commands": false}"#;
+    let pack = [
+        "--pack",
+        "linux",
+        "x86_64-unknown-linux-gnu",
+        "../out",
+        game,
+    ];
+    let output = desk.command("locus-engine", &pack, &theirs);
+    let output = { output }.output().unwrap();
+    assert!(!output.status.success(), "it compiles the scripts");
+    assert!(text(&output).contains("locus trust"), "{}", text(&output));
 }
 
 #[test]

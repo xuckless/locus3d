@@ -27,8 +27,8 @@ use crate::shots::{self, Framing};
 use crate::terrain::{Along, patches};
 use crate::{
     TICK_HZ, action, brush, cameras, cells, data_file, effect, environment, gizmo, input, instance,
-    kit, material, mind, model, nav, pointer, preview, replay, saves, script, signal, sound,
-    terrain,
+    interface, kit, material, mind, model, nav, pointer, preview, replay, saves, script, signal,
+    sound, terrain, trust, words,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -213,7 +213,7 @@ fn waits(world: &mut World, command: &Command) -> bool {
 }
 
 /// Differs whenever the scene does, or what its models look like.
-type Moment = [u64; 4];
+type Moment = [u64; 5];
 
 fn moment(world: &World) -> Moment {
     [
@@ -221,6 +221,7 @@ fn moment(world: &World) -> Moment {
         world.resource::<Game>().tick(),
         world.resource::<model::Looks>().given,
         world.resource::<Posed>().changes,
+        interface::stood(world),
     ]
 }
 
@@ -251,7 +252,12 @@ fn step(world: &mut World, ticks: u32, then: Then) -> Progress {
     for done in 0..ticks {
         let left = ticks - done;
         // Particles and recordings go on by frames, so each tick gets one.
-        let is_shown = done > 0 && (effect::is_drawn(world) || sound::is_recorded(world));
+        // Where something can be pressed is worked out by frames too.
+        let is_live = interface::is_live(world);
+        let is_laid = !is_live
+            || world.resource::<Desk>().settled == Some(moment(world)) && interface::settle(world);
+        let is_shown =
+            !is_laid || done > 0 && (effect::is_drawn(world) || sound::is_recorded(world));
         if is_shown {
             world.resource::<Inbox>().hurry();
         }
@@ -294,6 +300,7 @@ fn observe(world: &mut World, command: Command) -> Progress {
         && terrain::settle(world)
         && !brush::waits(world)
         && environment::is_there(world.resource())
+        && interface::settle(world)
         && (!asks_for_ways(&command) || nav::settle(world))
         && (!matches!(command, Command::Screenshot { .. })
             || patches::settle(world) && cells::far::settle(world));
@@ -345,6 +352,7 @@ fn observe(world: &mut World, command: Command) -> Progress {
                 }))
             })
         }
+        Command::Interface {} => Ok(Reply::Interface(interface::list(world))),
         Command::Focus { ids } => pointer::focus(world, &ids).map(|()| Reply::Done),
         Command::Navmeshes {} => Ok(Reply::Navmeshes(nav::list(world))),
         Command::Path { from, to, navmesh } => {
@@ -393,6 +401,8 @@ fn is_input(command: &Command) -> bool {
             | Command::PlaySound { .. }
             | Command::SetVolume { .. }
             | Command::UseContext { .. }
+            | Command::Press { .. }
+            | Command::UseLanguage { .. }
             | Command::Hold { .. }
             | Command::SaveGame { .. }
             | Command::LoadGame { .. }
@@ -527,6 +537,8 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         } => done(input::hold(world, &keys, &buttons, pointer, &actions)),
         Command::Actions {} => action::list(world).map(Reply::Actions),
         Command::UseContext { name, active } => done(action::use_context(world, &name, active)),
+        Command::Press { id } => done(interface::press_it(world, id)),
+        Command::UseLanguage { language } => done(words::choose(world, language)),
         Command::Rebind { action, bindings } => done(action::rebind(world, &action, bindings)),
         Command::SaveGame { name, about } => done(saves::save(world, &name, about)),
         Command::LoadGame { name } => done(saves::load(world, &name)),
@@ -569,6 +581,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             },
         )),
         Command::Focus { .. }
+        | Command::Interface {}
         | Command::Pick { .. }
         | Command::Look { .. }
         | Command::Frame { .. }
@@ -616,6 +629,9 @@ fn only_looks(command: &Command) -> bool {
             | Command::UseAnswers { .. }
             | Command::Actions {}
             | Command::UseContext { .. }
+            | Command::Interface {}
+            | Command::Press { .. }
+            | Command::UseLanguage { .. }
             | Command::Rebind { .. }
             | Command::Query { .. }
             | Command::Get { .. }
@@ -671,6 +687,7 @@ pub fn status(world: &World) -> Status {
         brush: world.resource::<brush::Held>().0,
         steps: world.resource::<kit::Stepping>().0,
         through: shots::through(world),
+        trusted: trust::is_given(world),
     }
 }
 

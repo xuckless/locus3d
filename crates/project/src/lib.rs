@@ -2,6 +2,7 @@
 //! input, the TypeScript scripts and the playtest are those of `examples/runner`; the rest is in `template`.
 
 mod package;
+pub mod trust;
 
 pub use package::{TARGETS, Target, Wish, package};
 
@@ -178,5 +179,6 @@ pub fn create(project: &Path, language: &Language, engine: &Path) -> io::Result<
     for file in TYPINGS {
         put(file, &fs::read_to_string(typings.path().join(file))?)?;
     }
-    Ok(())
+    // What is in it is from here.
+    trust::Trusted::own().allow(&project)
 }

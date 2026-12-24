@@ -46,6 +46,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Cooker (`crates/cook`): tangents, BC7 and ASTC textures with mips, ordered meshes; in the background, or `locus cook`. Textured models load about five times faster. ASTC seen in an emulator, not on a phone
 - [ ] Cooked collision BVHs: a mesh `Solid` of 2 million triangles stops the main thread for 1.8 s. Zero-copy meshes and meshlets when a measurement asks for them (phase 4)
 - [ ] Many characters: animation is no longer what holds 40 Rains back (`examples/speed.rs`), drawing is. Each of her 23 meshes brings the matrices of all 392 bones: a skin of only those it uses, made by the cooker. And 3 million triangles, drawn again for each shadow: levels of detail (phase 4)
+- [ ] Many characters, of fewer entities: 392 of the about 450 of a Rain are her bones, as Bevy reads the skin from them. Fewer takes a skin of our own that has the pose in one component, with an entity only for a bone that a script, an attachment or the feet ask for. It touches how models are spawned, animation, the feet, attachments and queries. To be decided by the numbers of a quiet machine
 - [x] Rigs from Blender: a Rigify character arrives as its deform bones, within 0.04 mm of Blender's; every action by name, shape keys, constraints baked
 - [x] Nodes that glTF can't express baked to textures. OpenPBR/MaterialX when a material needs it (`blender/README.md`)
 - [x] Physics from Blender: colliders, masses and joint limits on bones. The limits wait for the ragdoll
@@ -92,12 +93,13 @@ Begun: terrain and sky (branch `world`).
 - [x] Levels of detail for every model, made by the cooker and chosen by the error in pixels; a figure is one mesh with few bones far away
 - [x] Cells that are away are seen as one mesh each (HLOD), ground, buildings and trees, simpler with each doubling of the distance; leafy trees in them as four pictures on two crossed squares. Made beside the game and kept nowhere
 - [x] The copies of a `Scatter` are drawn as patches: by themselves near the eye, else all of a patch as one mesh, simpler with each doubling of the distance. A forest of 55 000 trees is 9 000 entities, not 113 000
-- [ ] Figures of fewer entities: each bone of a model is one, 392 of the 450 of a Rain. Bevy reads the skin from them, so fewer need a skin of our own that takes a pose from one component, with an entity only for a bone that a script, an attachment or the feet ask for
 - [ ] Far things, further: characters that stand in a cell that is away are not seen
+- [ ] The ground changes a little when a cell comes: by about 2 of 255 darker and 4 less blue, as the far one has no occlusion picture, and rock gets its relief at once. A short blend would hide it
 - [x] Large coordinates: no shaking 100 km from the middle, in physics and picture. The engine's own zero moves along with the camera (`origin.rs`), unseen from outside; `big_space` would have made every Transform another, and Avian does not know it
 - [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget
 - [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles
-- [ ] Ray tracing on the desktop (Solari): light that bounces, soft shadows, reflections, with a denoiser of a permissive licence; a choice in `Environment`, and the plain picture wherever the GPU can't
+- [x] Ray tracing on the desktop, as the choice `rays` of an `Environment`, plain where the GPU can't: light that bounces and reflections. `bevy_solari` holds what the rays meet; following them, with the lamps, and the denoiser are ours (`crates/engine/src/rays/`), as Solari's own light knows no lamps, needs a denoiser and would leave figures out. About 1.5 ms on an RTX 5060 at 1920 by 1080 in a room
+- [ ] Rays, further: figures get bounced light and throw none, and are not in mirrors; leaves count as whole cards; what is farther than 120 m is met by no ray; a mirror in motion blurs; the sun's shadows still come from its map
 - [x] Android, plain raster (`locus package --target android`): an APK of a project without Gradle, its files unpacked on the first start; textures in ASTC; a lighter `Environment`; a stick and turning by touch; Rust scripts compiled when it is packed. Terrain in tiles with its ground cooked, a `Navigator`, an animated model and a ragdoll run there too. The library is 106 MB, and 38 MB when it is sent. Seen in an emulator on a desktop's GPU (`tools/android-check.sh`), never on a phone
 - [ ] Android on a real phone: the drivers of Adreno and Mali, how fast and how warm, whether multisampled edges cost as little as they should, notches, sound. No gamepads: gilrs has none there. When Android ends the activity, as for a new theme, the game ends too and has to be started again
 - [ ] TypeScript on Android. Until then a script says that it can't run. Two ways, of which the first is recommended:
@@ -133,10 +135,11 @@ Begun: terrain and sky (branch `world`).
 
 A game made on the engine is not part of this for now. Each feature is proved by a test and an example instead.
 
-- [ ] Game UI and HUD, localisation (Fluent), controller focus
+- [x] Game UI and HUD as components of entities: boxes, words, bars, buttons, sliders, menus and what is pinned to a place in the world; read as text by `interface` and pressed by `press`; focus by keys and gamepads, fingers; words in languages by Fluent files, with a fallback. Menus are in saved games and in replays
+- [ ] Game UI, further: fields to type into; scripts written from right to left; boxes moved by hand in the editor's view; what appears and goes eases; letters beyond Latin, Greek and Cyrillic need a font of the project's
 - [x] Saved games: a game as how it differs from its scene, so an old one goes on in a newer scene; cells that are away are in it; a script keeps its variables by `saving` and `loading`. Replays: what went into each tick, played again and compared entity by entity. The ways of walkers and the steps of behaviours begin anew after a load; particles are not kept
 - [ ] Profiler: CPU flamegraph, GPU pass timers, memory, physics wireframes
-- [ ] Ask before a project that came from elsewhere may build or start anything, in the editor and for `locus`: cargo runs the `build.rs` and the macros of its Rust scripts as soon as it is opened
+- [x] A project that came from elsewhere builds and starts nothing until a person allows it, in the editor or by `locus trust`: no script in any language, and no language model. One that was made here is allowed; the list is the person's own file, outside of every project (`crates/project/src/trust.rs`)
 - [x] Packaging: `locus package` makes a finished game for Linux, Windows or Android, without editor, cooker and compilers, its files cooked and compiled, with the licences of all that is built in, collected by a tool of ours that refuses copyleft. The game begins when its files are loaded and the GPU's programs are compiled. Played: the runner on Linux and in an Android emulator
 - [ ] Packaging, further: the program for Windows is only type-checked, as a linker (`lld-link`), the libraries of Visual Studio and V8's archive for it are missing here; a phone; a program for Linux needs the glibc of the machine that built it, so it is to be built on an old one. Bevy gives wgpu no cache for pipelines, so nothing compiled is kept for the next start but what the driver keeps
 - [ ] Performance pass; docs and script templates

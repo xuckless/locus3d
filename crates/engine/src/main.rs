@@ -13,7 +13,8 @@ use locus_engine::player::Game;
 use locus_engine::script::{Project, typings};
 use locus_engine::server::{self, Server};
 use locus_engine::view::Editor;
-use locus_engine::{EnginePlugin, Screen, pack, preview, scene};
+use locus_engine::{EnginePlugin, Screen, pack, preview, scene, trust};
+use locus_project::trust::Trusted;
 use locus_protocol::{Command, engine_socket, find_engines};
 
 const USAGE: &str = "usage: locus-engine [--headless | --view | --screenshot <file.png>] [scene.bsn]
@@ -168,6 +169,12 @@ fn cook(target: Option<OsString>, game: Option<Pack>) -> AppExit {
         eprintln!("there is no target {}, only: {known}", name.display());
         return AppExit::from_code(2);
     };
+    // For that its scripts are compiled.
+    let is_trusted = || std::env::current_dir().is_ok_and(|project| Trusted::own().has(&project));
+    if game.is_some() && !is_trusted() {
+        eprintln!("{}", trust::REFUSED);
+        return AppExit::from_code(1);
+    }
     let mut failed = 0;
     let mut tell = |report: Report| {
         failed += usize::from(pack::is_failure(&report));
@@ -217,6 +224,7 @@ fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
             | Run::Preview(..) => Screen::Headless,
         },
     });
+    trust::await_it(&mut app);
     if let Some(editor) = &editor {
         editor.attach(&mut app);
     }

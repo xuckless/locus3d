@@ -41,7 +41,7 @@ use crate::model::ASSETS;
 use crate::origin::Origin;
 use crate::schema::schema;
 use crate::script::{Project, inside};
-use crate::{Screen, TICK_HZ, cameras, picture, server, signal};
+use crate::{Screen, TICK_HZ, cameras, interface, picture, server, signal};
 use ground::{Square, Squares};
 use look::Ask;
 
@@ -751,7 +751,9 @@ fn passed(world: &World, last: &mut u64) -> f32 {
     *last = game.tick();
     match game.mode() {
         // Smoother than by whole ticks.
-        Mode::Playing if mode::ticking(world) => world.resource::<Time<Virtual>>().delta_secs(),
+        Mode::Playing if mode::ticking(world) && !interface::stops(world) => {
+            world.resource::<Time<Virtual>>().delta_secs()
+        }
         Mode::Playing | Mode::Paused => (ticks as f64 / TICK_HZ) as f32,
         // Who makes a scene wants to see its fires burn. A picture for an agent is to be the same every time.
         Mode::Edit if *world.resource::<Screen>() == Screen::Editor => {

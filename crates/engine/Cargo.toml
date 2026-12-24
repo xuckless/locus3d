@@ -35,12 +35,15 @@ bytemuck.workspace = true
 claxon.workspace = true
 firewheel.workspace = true
 firewheel-ircam-hrtf.workspace = true
+fluent-bundle.workspace = true
+fluent-syntax.workspace = true
 half.workspace = true
 hound.workspace = true
 image = { workspace = true, features = ["exr", "hdr", "jpeg"] }
 jackdaw_bsn.workspace = true
 lewton.workspace = true
 locus-cook.workspace = true
+locus-project.workspace = true
 locus-protocol.workspace = true
 locus-view = { workspace = true, optional = true }
 navmesh-rs.workspace = true
@@ -50,6 +53,8 @@ serde_json.workspace = true
 strsim.workspace = true
 swc_common = { workspace = true, optional = true }
 swc_ts_fast_strip = { workspace = true, optional = true }
+sys-locale.workspace = true
+unic-langid.workspace = true
 ureq.workspace = true
 wasmtime.workspace = true
 wit-component = { workspace = true, optional = true }
@@ -61,8 +66,10 @@ pulseaudio.workspace = true
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 rustix = { version = "1", features = ["process"] }
 
-# V8 has no prebuilt library for Android (TODO.md, phase 4), and its build script would fetch an NDK to make one.
+# V8 has no prebuilt library for Android (TODO.md, phase 4), and its build script would fetch an NDK to make one. No phone
+# follows rays in time. Of Solari never its feature `dlss`, which is not under a permissive licence.
 [target.'cfg(not(target_os = "android"))'.dependencies]
+bevy = { workspace = true, features = ["bevy_solari"] }
 v8.workspace = true
 
 # A NativeActivity needs no Java.
