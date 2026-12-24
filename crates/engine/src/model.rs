@@ -16,7 +16,7 @@ use bevy::ecs::world::DeferredWorld;
 use bevy::gltf::extensions::{
     ErasedGltfExtensionHandler, GltfExtensionHandler, GltfExtensionHandlers,
 };
-use bevy::gltf::{Gltf, GltfLoaderSettings, gltf};
+use bevy::gltf::{Gltf, GltfExtras, GltfLoaderSettings, gltf};
 use bevy::math::Affine3A;
 use bevy::mesh::PrimitiveTopology;
 use bevy::mesh::skinning::SkinnedMesh;
@@ -768,6 +768,8 @@ impl GltfExtensionHandler for Keys {
                 .entity_mut(node)
                 .remove::<(ChildOf, Name, Transform, GlobalTransform)>()
                 .remove::<(Visibility, InheritedVisibility, ViewVisibility)>()
+                // Read by the engine itself.
+                .remove::<GltfExtras>()
                 .insert(Key(keys[&index]));
         }
         world.despawn(root);

@@ -46,7 +46,8 @@ pub struct Inner {
     /// Its id in the file that has it itself. Those of one file come in the order in which they were made.
     pub own: Id,
     pub parent: Id,
-    pub components: Components,
+    /// Most of a file's entities say the same wherever it stands, and share this.
+    pub components: Arc<Components>,
     pub node: Option<Node>,
 }
 
@@ -155,9 +156,15 @@ pub fn stamp(project: &Path, file: &str) -> Stamp {
 }
 
 #[derive(Clone)]
+struct InFile {
+    parent: Option<Id>,
+    components: Arc<Components>,
+}
+
+#[derive(Clone)]
 struct Template {
     /// Every entity in full, with its id in its own file, and with those of the files that stand in it.
-    records: BTreeMap<Id, (Record, Option<Node>, Id)>,
+    records: BTreeMap<Id, (InFile, Option<Node>, Id)>,
     /// Itself and all that stand in it, or that a model needs beside it.
     files: BTreeSet<String>,
     /// A model's animations.
@@ -359,7 +366,11 @@ impl Templates {
                         (look.is_some().then_some(node), id)
                     }
                 };
-                (id, (record, node, own))
+                let in_file = InFile {
+                    parent: record.parent,
+                    components: Arc::new(record.components),
+                };
+                (id, (in_file, node, own))
             };
             let placed = self.place(&records, |_| None, |_, _| false).into_iter();
             let template = Template {
@@ -406,22 +417,28 @@ impl Templates {
                 file.iter().flat_map(|file| &self.read[file].records)
             {
                 let parent = record.parent.map_or(*id, |parent| inner_id(*id, parent));
-                let mut components = record.components.clone();
+                let mut components = Components::clone(&record.components);
                 signal::move_targets(&mut components, *id);
-                let inner = (
-                    inner_id(*id, *inner),
-                    Inner {
-                        instance: *id,
-                        own: *own,
-                        parent,
-                        components,
-                        node: node.map(|node| Node {
-                            model: Some(node.model.map_or(*id, |model| inner_id(*id, model))),
-                            key: node.key,
-                        }),
+                let is_same = components == *record.components;
+                let brought = Inner {
+                    instance: *id,
+                    own: *own,
+                    parent,
+                    components: match is_same {
+                        true => record.components.clone(),
+                        false => Arc::new(components.clone()),
                     },
-                );
-                placed.insert(inner.0, Placed::inner(inner.1));
+                    node: node.map(|node| Node {
+                        model: Some(node.model.map_or(*id, |model| inner_id(*id, model))),
+                        key: node.key,
+                    }),
+                };
+                let parent = Some(parent);
+                let entity = Placed {
+                    record: Record { parent, components },
+                    inner: Some(brought),
+                };
+                placed.insert(inner_id(*id, *inner), entity);
             }
             placed.insert(
                 *id,
@@ -490,7 +507,7 @@ impl Placed {
         Self {
             record: Record {
                 parent: Some(inner.parent),
-                components: inner.components.clone(),
+                components: Components::clone(&inner.components),
             },
             inner: Some(inner),
         }
@@ -638,7 +655,7 @@ pub fn show_live(
             continue;
         }
         let mut inner = inner.clone();
-        inner.components.insert(PLACE.into(), to.clone());
+        Arc::make_mut(&mut inner.components).insert(PLACE.into(), to.clone());
         let mut record = edit::read(world, id.0).expect("it has an id");
         let is_thrown = runs && record.components.get("RigidBody") == Some(&json!("Dynamic"));
         if record.components.get(PLACE) == Some(from) && !is_thrown {
@@ -681,7 +698,8 @@ impl Templates {
                 let Some((record, ..)) = template.records.get_mut(&key) else {
                     continue;
                 };
-                let now = (record.components.get_mut(PLACE)).expect("every node has one");
+                let components = Arc::make_mut(&mut record.components);
+                let now = components.get_mut(PLACE).expect("every node has one");
                 let from = std::mem::replace(now, goal.clone());
                 if wanted.contains_key(&key) {
                     let in_file = in_file.get(&key).unwrap_or(&from);
@@ -711,10 +729,10 @@ impl Templates {
                 }) = node
                     && let Some(Move { from, to }) =
                         (models.get(of)).and_then(|file| moves.get(file)?.get(key))
-                    && let Some(now) = record.components.get_mut(PLACE)
-                    && now == from
+                    && record.components.get(PLACE) == Some(from)
                 {
-                    *now = to.clone();
+                    let components = Arc::make_mut(&mut record.components);
+                    components.insert(PLACE.into(), to.clone());
                 }
             }
         }

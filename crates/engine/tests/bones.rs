@@ -106,7 +106,9 @@ fn lively() -> Vec<u8> {
         ("Hand", json!([8])),
         ("Thumb", json!(null)),
     ] {
-        let mut node = json!({"name": name, "translation": [0.5, 0, 0], "children": children});
+        // As Blender writes what a person noted on a bone.
+        let extras = json!({"note": name});
+        let mut node = json!({"name": name, "translation": [0.5, 0, 0], "children": children, "extras": extras});
         if children.is_null() {
             node.as_object_mut().unwrap().remove("children");
         }

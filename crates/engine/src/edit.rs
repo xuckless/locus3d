@@ -526,7 +526,7 @@ impl Draft<'_> {
                     true => inner.changed(&record.components),
                     false => components.clone(),
                 };
-                let file = inner.components.clone();
+                let file = Components::clone(&inner.components);
                 for name in names {
                     let name = self.kinds.find(&name)?.name;
                     match file.get(name) {
