@@ -12,21 +12,26 @@ from mathutils import Matrix, Quaternion, Vector
 PARTS = {"translation": (0, 0, 0), "rotation": (0, 0, 0, 1), "scale": (1, 1, 1)}
 
 
+def lies_at(bone, other):
+    """Whether two bones rest in the same place and are turned the same way, whatever their lengths."""
+    if (bone.head_local - other.head_local).length > 1e-4:
+        return False
+    pairs = zip(bone.matrix_local, other.matrix_local)
+    return all(abs(a - b) < 1e-3 for row in pairs for a, b in zip(*row))
+
+
 def parents(bones):
     """The parent of each bone among these alone, or None; parents come first. In a control rig a thigh often hangs on a
     bone that controls the hip, and not on the one that deforms it, though both lie in the same place."""
-
-    def place(bone):
-        return tuple(round(part, 4) for part in (*bone.head_local, *bone.tail_local))
-
     bones = dict.fromkeys(bones)
-    lying = {place(bone): bone for bone in bones}
+    stands_for = {}
     found = {}
     for bone in bones:
         found[bone] = None
         for above in bone.parent_recursive:
-            parent = above if above in bones else lying.get(place(above))
-            line = parent
+            if above not in stands_for:
+                stands_for[above] = above if above in bones else next((other for other in bones if lies_at(other, above)), None)
+            line = parent = stands_for[above]
             while line and line != bone:
                 line = found.get(line)
             if parent and not line:

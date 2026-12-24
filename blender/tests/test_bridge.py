@@ -172,6 +172,9 @@ class Bridge(unittest.TestCase):
             ("motion of the controls", (moved("Walk", "rotation"), moved("Wave", "rotation")), (joints, joints)),
             ("shape keys of an action not in use", moved("Walk", "weights"), {"Body"}),
             ("none where none are keyed", moved("Wave", "weights"), set()),
+            ("a bone of a ragdoll", sorted(nodes[names.index("DEF-thigh.L")]["extras"]["locus"]), ["Joint", "Mass", "RigidBody", "Solid"]),
+            ("a hinge", nodes[names.index("DEF-shin.R")]["extras"]["locus"], {"Joint": {"min": [0, 0, 0], "max": [140, 0, 0]}}),
+            ("joints only where there are limits", sum("Joint" in node.get("extras", {}).get("locus", {}) for node in nodes), 4),
             ("nothing left over", gltf["buffers"][0]["byteLength"], len(blob)),
         ]
         for what, found, expected in rows:

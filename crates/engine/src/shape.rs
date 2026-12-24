@@ -1,6 +1,6 @@
 //! What people and agents say about an entity's look and body, and the Bevy and Avian components derived from it.
 
-use avian3d::prelude::{Collider, RigidBody, TrimeshFlags};
+use avian3d::prelude::{Collider, Mass as BodyMass, RigidBody, TrimeshFlags};
 use bevy::prelude::*;
 
 use crate::ids::owner;
@@ -74,6 +74,41 @@ pub enum Solid {
     AsSeen,
     /// Another form than the one seen.
     Of(Shape),
+    /// The same with its middle away from the entity's own place. A bone begins at its joint and goes along Y, so a capsule
+    /// around it has its middle at half its length.
+    At { shape: Shape, center: Vec3 },
+}
+
+/// What a body weighs, in kilograms. Without one it is a kilogram for each cubic metre of its solid.
+#[derive(Component, Reflect, Clone, Debug)]
+#[reflect(Component, Default)]
+#[type_path = "locus"]
+pub struct Mass(pub f32);
+
+impl Default for Mass {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
+/// How far a body can turn from its rest against the next body above it, in degrees about its own X, Y and Z. A bone goes
+/// along Y: a knee turns about X alone, and Y is the twist of a shoulder. It is what a ragdoll will be made from; until
+/// there is one, nothing turns by it.
+#[derive(Component, Reflect, Clone, Debug)]
+#[reflect(Component, Default)]
+#[type_path = "locus"]
+pub struct Joint {
+    pub min: Vec3,
+    pub max: Vec3,
+}
+
+impl Default for Joint {
+    fn default() -> Self {
+        Self {
+            min: Vec3::splat(-180.0),
+            max: Vec3::splat(180.0),
+        }
+    }
 }
 
 /// The camera's optics.
@@ -127,8 +162,21 @@ pub fn check_shape(shape: &mut Shape) -> Result<(), String> {
 pub fn check_solid(solid: &mut Solid) -> Result<(), String> {
     match solid {
         Solid::AsSeen => Ok(()),
-        Solid::Of(shape) => check_shape(shape),
+        Solid::Of(shape) | Solid::At { shape, .. } => check_shape(shape),
     }
+}
+
+pub fn check_mass(Mass(mass): &mut Mass) -> Result<(), String> {
+    (*mass > 0.0)
+        .then_some(())
+        .ok_or("a mass is above zero".into())
+}
+
+pub fn check_joint(joint: &mut Joint) -> Result<(), String> {
+    let (min, max) = (joint.min, joint.max);
+    (min.cmple(max).all() && min.min_element() >= -180.0 && max.max_element() <= 180.0)
+        .then_some(())
+        .ok_or("a joint turns from min to max, between -180 and 180 degrees".into())
 }
 
 pub fn check_transform(transform: &mut Transform) -> Result<(), String> {
@@ -176,6 +224,16 @@ pub fn plugin(app: &mut App) {
             commands.entity(solid.entity).try_remove::<Collider>();
         })
         .add_observer(
+            |insert: On<Insert<Mass>>, masses: Query<&Mass>, mut commands: Commands| {
+                if let Ok(Mass(mass)) = masses.get(insert.entity) {
+                    (commands.entity(insert.entity)).try_insert(BodyMass(*mass));
+                }
+            },
+        )
+        .add_observer(|mass: On<Remove<Mass>>, mut commands: Commands| {
+            commands.entity(mass.entity).try_remove::<BodyMass>();
+        })
+        .add_observer(
             |insert: On<Insert<Lens>>, lenses: Query<&Lens>, mut commands: Commands| {
                 if let Ok(lens) = lenses.get(insert.entity) {
                     commands
@@ -207,31 +265,35 @@ fn mesh(shape: &Shape) -> Mesh {
     }
 }
 
-fn collider(shape: &Shape) -> Collider {
+fn collider(shape: &Shape, center: Vec3) -> Collider {
     /// A plane has no inside to push a body out of, so it gets this much under it.
     const PLANE_DEPTH: f32 = 0.1;
-    match *shape {
-        Shape::Cuboid { size } => Collider::cuboid(size.x, size.y, size.z),
-        Shape::Sphere { radius } => Collider::sphere(radius),
-        Shape::Capsule { radius, length } => Collider::capsule(radius, length),
-        Shape::Cylinder { radius, height } => Collider::cylinder(radius, height),
-        Shape::Plane { size } => Collider::compound(vec![(
-            Vec3::NEG_Y * PLANE_DEPTH / 2.0,
-            Quat::IDENTITY,
+    let (down, collider) = match *shape {
+        Shape::Cuboid { size } => (0.0, Collider::cuboid(size.x, size.y, size.z)),
+        Shape::Sphere { radius } => (0.0, Collider::sphere(radius)),
+        Shape::Capsule { radius, length } => (0.0, Collider::capsule(radius, length)),
+        Shape::Cylinder { radius, height } => (0.0, Collider::cylinder(radius, height)),
+        Shape::Plane { size } => (
+            PLANE_DEPTH / 2.0,
             Collider::cuboid(size.x, PLANE_DEPTH, size.y),
-        )]),
+        ),
+    };
+    match center - Vec3::Y * down {
+        Vec3::ZERO => collider,
+        center => Collider::compound(vec![(center, Quat::IDENTITY, collider)]),
     }
 }
 
 /// Derives the collider from Solid and Shape or, without a Shape, from the meshes.
 fn harden(mut entity: EntityWorldMut) {
     let shape = match entity.get::<Solid>() {
-        Some(Solid::Of(shape)) => Some(shape),
-        Some(Solid::AsSeen) => entity.get::<Shape>(),
+        Some(Solid::Of(shape)) => Some((shape, Vec3::ZERO)),
+        Some(Solid::At { shape, center }) => Some((shape, *center)),
+        Some(Solid::AsSeen) => entity.get::<Shape>().map(|shape| (shape, Vec3::ZERO)),
         None => return,
     };
     let collider = match shape {
-        Some(shape) => Some(collider(shape)),
+        Some((shape, center)) => Some(collider(shape, center)),
         None => {
             let id = entity.id();
             of_meshes(entity.world(), id)

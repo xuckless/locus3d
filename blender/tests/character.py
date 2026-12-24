@@ -1,6 +1,7 @@
 """A character as an animator hands it over: a body on a control rig made with Rigify, moved by its controls alone. Runs in
 Blender."""
 
+import json
 import math
 
 import bmesh
@@ -105,6 +106,25 @@ def shape_keys(body):
             breathe.data[index].co.y = y - 0.05
 
 
+# How far controls of the legs turn about X, Y and Z, in degrees. The knee is a hinge.
+LIMITS = {"thigh_fk": ((-100, 30), (-30, 30), (-40, 40)), "shin_fk": ((0, 140), (0, 0), (0, 0))}
+
+
+def physics(rig):
+    """What a ragdoll's leg is made from, and what the walk pushes things with."""
+    for side in SIDES:
+        for control, limits in LIMITS.items():
+            constraint = rig.pose.bones[control + side].constraints.new("LIMIT_ROTATION")
+            constraint.owner_space = "LOCAL"
+            for axis, (least, most) in zip("xyz", limits):
+                setattr(constraint, f"use_limit_{axis}", True)
+                setattr(constraint, f"min_{axis}", math.radians(least))
+                setattr(constraint, f"max_{axis}", math.radians(most))
+        capsule = {"Capsule": {"radius": 0.06, "length": 0.1}}
+        solid = {"At": {"shape": capsule, "center": [0, 0.11, 0]}}
+        rig.data.bones[f"DEF-thigh{side}"]["locus"] = json.dumps({"RigidBody": "Kinematic", "Solid": solid, "Mass": 8})
+
+
 def turn(axis, degrees):
     return Quaternion(axis, math.radians(degrees))
 
@@ -155,6 +175,7 @@ def make():
     body = body_around(rig)
     dress(body)
     shape_keys(body)
+    physics(rig)
     for side in SIDES:
         rig.pose.bones[f"upper_arm_parent{side}"]["IK_FK"] = 1.0
     for owner in (rig, body.data.shape_keys):

@@ -34,6 +34,8 @@ One Blender unit is a metre. Z up becomes Y up, and the front (-Y, what the Fron
 | Actions | all by name, whether in use or not, each from its own first frame. One that moves a rig and shape keys (two slots) is one animation |
 | Shape keys | all, with their values and their animation, by actions or by drivers |
 | Stretched bones | the joints are where they are in Blender. A skin next to a joint may be some millimetres off, as a bone below another can't be skewed |
+| Limit Rotation constraints | in the poses they are part of, and as a `Joint` of the bone |
+| Other physics of Blender: rigid bodies, cloth, soft bodies | no: `RigidBody` and `Solid` in the panel |
 | Bendy bones | as straight ones: a curved limb is a little less round at the elbow |
 | More than four bones on one vertex | the strongest four |
 | Animated materials, lights and visibility, NLA mixes | no: only single actions |
@@ -50,7 +52,7 @@ One line of JSON on stdout. Exit code 0: all files are up to date; 1: something 
 
 ## Components
 
-Properties, Object, locus3d Components edits the engine's components by its own schemas. They are asked of the engine that runs in the project, and kept in `.locus/types.json`. Sizes are the engine's: Y is up.
+Properties, Object (or Bone), locus3d Components edits the engine's components by its own schemas. They are asked of the engine that runs in the project, and kept in `.locus/types.json`. Sizes are the engine's: Y is up.
 
 They are one custom property, `locus`, so a script sets them as well:
 
@@ -58,7 +60,17 @@ They are one custom property, `locus`, so a script sets them as well:
 bpy.data.objects["Crate"]["locus"] = '{"RigidBody": "Dynamic", "Solid": {"Of": {"Cuboid": {"size": [2, 2, 2]}}}}'
 ```
 
-In the .glb they are an object at `extras.locus` of the node, or of the joint for a bone. The panel edits objects only; bones take the property.
+In the .glb they are an object at `extras.locus` of the node, or of the joint for a bone.
+
+### Physics on bones
+
+Select a bone in Pose Mode: Properties, Bone has the same panel.
+
+- `Solid` begins as a capsule that fits the bone, `{"At": {"shape": ..., "center": ...}}`; it is in the bone's axes, which go along Y. With `"RigidBody": "Kinematic"` it goes along with the animation and pushes things.
+- `Mass` is in kilograms.
+- `Joint` says how far the bone turns against the body above it, in degrees about its own axes. A Limit Rotation constraint in local space, on the bone or on a control that lies where it does, such as Rigify's `shin_fk.L`, fills it in. One set in the panel goes before that.
+
+These are what a ragdoll needs: capsules, masses, joints at the heads of the bones, hinges (two axes at 0) and cones with a twist (about Y). The engine makes no ragdoll of them yet; a `Joint` does nothing by itself.
 
 ## In the engine
 

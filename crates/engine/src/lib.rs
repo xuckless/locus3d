@@ -46,7 +46,7 @@ use execute::Inbox;
 use instance::Instance;
 use model::Model;
 use script::{Project, Script};
-use shape::{Lens, Shape, Solid, Surface};
+use shape::{Joint, Lens, Mass, Shape, Solid, Surface};
 use signal::Connections;
 
 /// Simulation ticks per second; rendering runs at its own rate.
@@ -181,6 +181,8 @@ impl Plugin for EnginePlugin {
             .author::<SpotLight>()
             .author::<RigidBody>()
             .author_checked::<Solid>(shape::check_solid)
+            .author_checked::<Mass>(shape::check_mass)
+            .author_checked::<Joint>(shape::check_joint)
             .author_checked::<Shape>(shape::check_shape)
             .author::<Surface>()
             .author_checked::<Model>(model::check_model)

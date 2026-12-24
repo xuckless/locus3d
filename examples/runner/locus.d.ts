@@ -92,7 +92,9 @@ declare module "locus" {
     "Connections": Connections;
     "DirectionalLight": DirectionalLight;
     "Instance": string;
+    "Joint": Joint;
     "Lens": Lens;
+    "Mass": number;
     "Model": string;
     "Name": string;
     "PointLight": PointLight;
@@ -116,6 +118,7 @@ declare module "locus" {
   export type Hsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Hsva = { hue: number; saturation: number; value: number; alpha: number };
   export type Hwba = { hue: number; whiteness: number; blackness: number; alpha: number };
+  export type Joint = { min: Vec3; max: Vec3 };
   export type Laba = { lightness: number; a: number; b: number; alpha: number };
   export type Lcha = { lightness: number; chroma: number; hue: number; alpha: number };
   export type Lens = { fov: number; near: number; far: number };
@@ -130,7 +133,7 @@ declare module "locus" {
   export type RigidBody = "Dynamic" | "Static" | "Kinematic";
   export type Script = { file: string };
   export type Shape = { Cuboid: { size: Vec3 } } | { Sphere: { radius: number } } | { Capsule: { radius: number; length: number } } | { Cylinder: { radius: number; height: number } } | { Plane: { size: Vec2 } };
-  export type Solid = "AsSeen" | { Of: Shape };
+  export type Solid = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };
   export type SpotLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number; outer_angle: number; inner_angle: number };
   export type Srgba = { red: number; green: number; blue: number; alpha: number };
   export type Surface = { base_color: Color; metallic: number; roughness: number; emissive: LinearRgba };

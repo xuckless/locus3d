@@ -76,6 +76,28 @@ for number, (edit, expected) in enumerate(edits):
     edit()
     assert owned() == expected, (number, owned())
 
+# A bone has a form of its own, and a capsule that fits it.
+rig = bpy.data.objects.new("Rig", bpy.data.armatures.new("Rig"))
+bpy.context.scene.collection.objects.link(rig)
+bpy.context.view_layer.objects.active = rig
+bpy.ops.object.mode_set(mode="EDIT")
+for name, length in (("Short", 1), ("Long", 3)):
+    rig.data.edit_bones.new(name).tail = (0, 0, length)
+bpy.ops.object.mode_set(mode="OBJECT")
+bone = rig.data.bones.active = rig.data.bones["Long"]
+with bpy.context.temp_override(bone=bone):
+    add(name="Solid")
+    add(name="Joint")
+setattr(rig.data.locus_form, names["Joint", ("max",), "vector"], (10, 0, 0))
+capsule = {"shape": {"Capsule": {"radius": 0.5, "length": 2}}, "center": [0, 1.5, 0]}
+assert json.loads(bone["locus"]) == {"Solid": {"At": capsule}, "Joint": {"min": [-180] * 3, "max": [10, 0, 0]}}, bone["locus"]
+assert "locus" not in rig.data.bones["Short"] and "locus" not in rig
+with bpy.context.temp_override(bone=bone):
+    bpy.ops.locus.remove_component(name="Joint")
+assert "Joint" not in bone["locus"]
+bpy.data.objects.remove(rig)
+bpy.context.view_layer.objects.active = cube
+
 # Every field reads what its type has by default.
 for (component, path, kind), name in names.items():
     getattr(form, name)

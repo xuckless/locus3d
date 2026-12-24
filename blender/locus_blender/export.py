@@ -3,6 +3,7 @@ person's Blender neither waits nor has anything in it changed, and an agent gets
 """
 
 import json
+import math
 import os
 import re
 import struct
@@ -20,6 +21,7 @@ from .project import Trouble
 # The engine's components on an object: a custom property that holds JSON, {"RigidBody": "Dynamic"}. In the file it is an
 # object in the extras of the glTF node.
 COMPONENTS = "locus"
+JOINT = "Joint"
 # Properties of the add-on itself, which the exporter takes for custom ones.
 OURS = ("locus_export", "locus_form")
 
@@ -146,6 +148,8 @@ def prepare(file):
                 yield f"the image {image.filepath or image.name} is missing"
     yield from leave_out(file)
     place_actions(file)
+    for rig in [owner for owner in objects_of(file) if owner.type == "ARMATURE"]:
+        limit_joints(rig)
     types = projects.read_types(file.project)
     for owner in objects_of(file):
         if owner.type == "MESH" and any(modifier.type != "ARMATURE" for modifier in owner.modifiers):
@@ -153,13 +157,16 @@ def prepare(file):
                 yield f"{owner.name}: its modifiers are left out, as they can't be applied to shape keys"
             else:
                 apply_modifiers(owner)
-        try:
-            components = read_components(owner)
-        except ValueError as error:
-            raise Trouble(f"{owner.name}: its components are not JSON: {error}") from error
-        if types:
-            for trouble in schema.troubles(types, components):
-                yield f"{owner.name}: {trouble}"
+        bones = owner.data.bones if owner.type == "ARMATURE" else ()
+        for part in (owner, *bones):
+            name = owner.name if part == owner else f"{owner.name}, {part.name}"
+            try:
+                components = read_components(part)
+            except ValueError as error:
+                raise Trouble(f"{name}: its components are not JSON: {error}") from error
+            if types:
+                for trouble in schema.troubles(types, components):
+                    yield f"{name}: {trouble}"
 
 
 def objects_of(file):
@@ -186,6 +193,30 @@ def skeleton_of(rig):
     for bone in rig.data.bones:
         bone.use_deform |= bone.name in carry or COMPONENTS in bone
     return skeleton.parents([bone for bone in rig.data.bones if bone.use_deform])
+
+
+def limit_joints(rig):
+    """A bone's Joint from the Limit Rotation constraint on it or on a control that lies where it does, unless it has one."""
+    rest = rig.data.bones
+    limits = {
+        rest[bone.name]: constraint
+        for bone in rig.pose.bones
+        for constraint in bone.constraints
+        if constraint.type == "LIMIT_ROTATION" and constraint.owner_space.startswith("LOCAL") and constraint.enabled
+    }
+    for name in skeleton_of(rig) if limits else ():
+        bone = rest[name]
+        limit = limits.get(bone) or next((limits[other] for other in limits if skeleton.lies_at(other, bone)), None)
+        if limit is None:
+            continue
+        ends = {
+            end: [
+                round(math.degrees(getattr(limit, f"{end}_{axis}")), 3) if getattr(limit, f"use_limit_{axis}") else free
+                for axis in "xyz"
+            ]
+            for end, free in (("min", -180), ("max", 180))
+        }
+        bone[COMPONENTS] = json.dumps({JOINT: ends} | read_components(bone))
 
 
 def place_actions(file):

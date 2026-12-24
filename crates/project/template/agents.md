@@ -54,7 +54,7 @@ bevy_ecs::hierarchy::Children [
 ]
 ```
 
-A `Shape` is seen. With `Solid` it is also touched and hit by rays. `RigidBody` says how it moves: `Dynamic` falls and is pushed, `Kinematic` moves by its velocity alone, `Static` stays.
+A `Shape` is seen. With `Solid` it is also touched and hit by rays; a `Solid` can have another form, `{"Of": <Shape>}`, or one off the entity's middle, `{"At": {"shape": <Shape>, "center": [0, 0.5, 0]}}`. `Mass` is in kilograms. `RigidBody` says how it moves: `Dynamic` falls and is pushed, `Kinematic` moves by its velocity alone, `Static` stays.
 
 An `Instance` shows another scene file below its entity: `{"Instance": "scenes/coin.bsn"}`. A change of that file shows wherever it stands. `query` gives the ids of what is in it; changes you make there are kept in the scene around it.
 

@@ -1,6 +1,6 @@
-"""The engine's components on an object, edited by the schemas of the engine's types.
+"""The engine's components on an object or a bone, edited by the schemas of the engine's types.
 
-The one truth is the JSON in the object's custom property "locus" (export.py). The form's fields hold nothing: they read
+The one truth is the JSON in its custom property "locus" (export.py). The form's fields hold nothing: they read
 that JSON and write it. So scripts and agents set the property, and it survives without the add-on or its types.
 """
 
@@ -15,6 +15,10 @@ from .export import COMPONENTS, project_of, read_components
 from .project import Trouble
 
 
+# Where the forms are: that of a bone on its armature, which has one active bone, the one that the editor shows.
+HOLDERS = (bpy.types.Object, bpy.types.Armature)
+
+
 class State:
     """What the form was last made of."""
 
@@ -24,6 +28,28 @@ class State:
     # (component, path in it) to the name of the field.
     names = {}
     form = None
+
+
+def owner_in(context):
+    """What the components are of: the bone, where the Properties editor shows one, or the object."""
+    return getattr(context, "bone", None) or context.object
+
+
+def owner_of(form):
+    """The object or the bone that a form shows."""
+    holder = form.id_data
+    return holder.bones.active if isinstance(holder, bpy.types.Armature) else holder
+
+
+def along(bone):
+    """A capsule around a bone, a third as thick as the bone is long. A bone begins at its joint and goes along Y."""
+    length = bone.length
+    shape = {"Capsule": {"radius": shortest(length / 6), "length": shortest(length * 2 / 3)}}
+    return {"At": {"shape": shape, "center": [0, shortest(length / 2), 0]}}
+
+
+# What a bone gets, where it is not the engine's default.
+OF_BONES = {"Solid": along}
 
 
 def write_components(owner, components):
@@ -61,11 +87,11 @@ def field(component, path, of, kind):
     """The Blender property for one place in a component."""
 
     def get():
-        return lambda self: load(value_at(self.id_data, component, path, of))
+        return lambda self: load(value_at(owner_of(self), component, path, of))
 
     def set_():
         def change(self, new):
-            owner = self.id_data
+            owner = owner_of(self)
             components = read_or_none(owner)
             try:
                 components[component] = schema.put(components.get(component), path, store(new))
@@ -150,12 +176,14 @@ def refresh(scene):
             State.names[component, place, shape] = name
     State.form = type("LocusForm", (bpy.types.PropertyGroup,), {"__annotations__": annotations})
     bpy.utils.register_class(State.form)
-    bpy.types.Object.locus_form = bpy.props.PointerProperty(type=State.form)
+    for holder in HOLDERS:
+        holder.locus_form = bpy.props.PointerProperty(type=State.form)
 
 
 def drop_form():
     if State.form:
-        del bpy.types.Object.locus_form
+        for holder in HOLDERS:
+            del holder.locus_form
         bpy.utils.unregister_class(State.form)
     State.form, State.version, State.types, State.names = None, None, {}, {}
 
@@ -166,7 +194,7 @@ def draw_value(layout, owner, component, of, path=()):
         for name, held in of["properties"].items():
             draw_value(layout, owner, component, held, (*path, name))
         return
-    layout.prop(owner.locus_form, State.names[component, path, kind])
+    layout.prop(owner.id_data.locus_form, State.names[component, path, kind])
     if kind == "choice":
         value = value_at(owner, component, path, of)
         name = next(iter(value)) if isinstance(value, dict) else value
@@ -177,7 +205,7 @@ def draw_value(layout, owner, component, of, path=()):
 
 
 class AddComponent(bpy.types.Operator):
-    """Put one of the engine's components on the object"""
+    """Put one of the engine's components on the object or the bone"""
 
     bl_idname = "locus.add_component"
     bl_label = "Add Component"
@@ -187,24 +215,26 @@ class AddComponent(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return context.object is not None
+        return owner_in(context) is not None
 
     def execute(self, context):
+        owner = owner_in(context)
         if self.name not in State.types:
             self.report({"ERROR"}, f"the engine has no component {self.name!r}")
             return {"CANCELLED"}
         try:
-            components = read_components(context.object)
+            components = read_components(owner)
         except ValueError as error:
             self.report({"ERROR"}, f"the property {COMPONENTS!r} is not JSON: {error}")
             return {"CANCELLED"}
-        components.setdefault(self.name, State.types[self.name]["default"])
-        write_components(context.object, components)
+        fitting = OF_BONES.get(self.name) if isinstance(owner, bpy.types.Bone) else None
+        components.setdefault(self.name, fitting(owner) if fitting else State.types[self.name]["default"])
+        write_components(owner, components)
         return {"FINISHED"}
 
 
 class RemoveComponent(bpy.types.Operator):
-    """Take the component off the object"""
+    """Take the component off the object or the bone"""
 
     bl_idname = "locus.remove_component"
     bl_label = "Remove Component"
@@ -213,9 +243,10 @@ class RemoveComponent(bpy.types.Operator):
     name: bpy.props.StringProperty()
 
     def execute(self, context):
-        components = read_components(context.object)
+        owner = owner_in(context)
+        components = read_components(owner)
         components.pop(self.name, None)
-        write_components(context.object, components)
+        write_components(owner, components)
         return {"FINISHED"}
 
 
@@ -241,21 +272,19 @@ class AddMenu(bpy.types.Menu):
     bl_label = "Add Component"
 
     def draw(self, context):
-        there = read_or_none(context.object)
+        there = read_or_none(owner_in(context))
         for name in State.types:
             if name not in there and name not in schema.OF_THE_NODE:
                 self.layout.operator(AddComponent.bl_idname, text=name).name = name
 
 
-class ComponentsPanel(bpy.types.Panel):
-    bl_idname = "LOCUS_PT_components"
+class ComponentsPanel:
     bl_label = "locus3d Components"
     bl_space_type = "PROPERTIES"
     bl_region_type = "WINDOW"
-    bl_context = "object"
 
     def draw(self, context):
-        layout, owner = self.layout, context.object
+        layout, owner = self.layout, owner_in(context)
         layout.use_property_split = True
         try:
             components = read_components(owner)
@@ -281,7 +310,23 @@ class ComponentsPanel(bpy.types.Panel):
         layout.operator(FetchTypes.bl_idname, icon="FILE_REFRESH")
 
 
-classes = (AddComponent, RemoveComponent, FetchTypes, AddMenu, ComponentsPanel)
+class ObjectPanel(ComponentsPanel, bpy.types.Panel):
+    bl_idname = "LOCUS_PT_components"
+    bl_context = "object"
+
+
+class BonePanel(ComponentsPanel, bpy.types.Panel):
+    """Not while the armature is edited, when its bones are others, nor for one that is pinned."""
+
+    bl_idname = "LOCUS_PT_bone_components"
+    bl_context = "bone"
+
+    @classmethod
+    def poll(cls, context):
+        return context.bone and context.bone == context.bone.id_data.bones.active
+
+
+classes = (AddComponent, RemoveComponent, FetchTypes, AddMenu, ObjectPanel, BonePanel)
 
 
 def register():

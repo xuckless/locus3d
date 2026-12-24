@@ -6,6 +6,7 @@ mod model;
 
 use std::fs;
 
+use avian3d::prelude::ComputedMass;
 use bevy::prelude::*;
 use common::Engine;
 use locus_engine::script::Project;
@@ -271,6 +272,7 @@ fn a_mesh_is_solid_by_the_body_it_is_of() {
     // Each comes to rest on the floor at the height of its middle, or falls for ever.
     let node = |components: Value, mesh: u32| json!({"name": "Thing", "mesh": mesh, "translation": [0, 4, 0], "extras": {"locus": components}});
     let ball = json!({"Of": {"Sphere": {"radius": 0.5}}});
+    let above = json!({"At": {"shape": {"Sphere": {"radius": 0.5}}, "center": [0, 1, 0]}});
     let rows = [
         (
             "a hull",
@@ -281,6 +283,11 @@ fn a_mesh_is_solid_by_the_body_it_is_of() {
             "another form",
             node(json!({"RigidBody": "Dynamic", "Solid": ball}), 0),
             Some(0.5),
+        ),
+        (
+            "a form above its middle",
+            node(json!({"RigidBody": "Dynamic", "Solid": above}), 0),
+            Some(-0.5),
         ),
         (
             "flat, so none",
@@ -305,6 +312,33 @@ fn a_mesh_is_solid_by_the_body_it_is_of() {
             None => assert!(height < -20.0, "{what}: {height}"),
         }
     }
+}
+
+#[test]
+fn a_body_weighs_what_it_says() {
+    let mut engine = Engine::new();
+    let crate_ = engine.spawn(json!({"Shape": {}, "Solid": "AsSeen", "RigidBody": "Dynamic"}));
+    let mut weighs = |command: Value| {
+        engine.call(command);
+        engine.call(json!({"do": "pause"}));
+        engine.call(json!({"do": "step", "ticks": 1}));
+        let mut bodies = engine.0.world_mut().query::<&ComputedMass>();
+        let mass = bodies.single(engine.0.world()).unwrap().value();
+        engine.call(json!({"do": "stop"}));
+        mass
+    };
+    let mass = |mass: f32| json!({"do": "insert", "id": crate_, "components": {"Mass": mass}});
+    assert_eq!(weighs(json!({"do": "status"})), 1.0);
+    assert_eq!(weighs(mass(80.0)), 80.0);
+    assert_eq!(weighs(json!({"do": "undo"})), 1.0);
+    let joint = json!({"Joint": {"min": [0, 0, 0], "max": [140, 0, 0]}});
+    engine.call(json!({"do": "insert", "id": crate_, "components": joint}));
+    for (path, value) in [("max.x", 181), ("min.y", 1)] {
+        engine.refused(
+            json!({"do": "set", "id": crate_, "component": "Joint", "path": path, "value": value}),
+        );
+    }
+    engine.refused(mass(0.0));
 }
 
 #[test]
