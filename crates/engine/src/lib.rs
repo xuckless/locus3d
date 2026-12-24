@@ -24,6 +24,7 @@ mod graph;
 mod ids;
 mod input;
 pub mod instance;
+mod levels;
 mod look;
 pub mod material;
 mod mode;
@@ -219,7 +220,7 @@ impl Plugin for EnginePlugin {
                 signal::plugin,
                 (instance::plugin, cells::plugin),
                 (
-                    model::plugin,
+                    (model::plugin, levels::plugin),
                     material::plugin,
                     animation::plugin,
                     animation::pose::plugin,

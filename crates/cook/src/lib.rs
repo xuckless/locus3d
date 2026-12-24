@@ -2,7 +2,9 @@
 //! textures compressed and their meshes ordered. What it makes is a cache in the project's `.locus`, which may be deleted at
 //! any time: the source stays the truth.
 
+mod far;
 mod glb;
+mod hidden;
 mod mesh;
 mod source;
 mod texture;
@@ -17,7 +19,7 @@ pub use source::{Source, beside};
 pub use texture::{Format, Role, cook as cook_picture};
 
 /// To be raised with every change to what comes out for the same source.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// What a game is cooked for.
 pub struct Target {
