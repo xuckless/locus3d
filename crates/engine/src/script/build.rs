@@ -20,6 +20,11 @@ use super::Program;
 use super::js::JsProgram;
 use super::wasm::{Wasm, WasmProgram};
 
+/// Where Rust scripts are compiled, in the project.
+const RUST: &str = ".locus/rust";
+/// For which target.
+const WASM: &str = "wasm32-unknown-unknown";
+
 /// A compiled script, ready to start as often as needed.
 pub enum Artifact {
     JavaScript(String),
@@ -33,7 +38,7 @@ pub const LANGUAGES: [(&str, Build); 3] = [
     ("ts", |_, _, source, _| strip_types(source)),
     ("js", |_, _, source, _| strip_types(source)),
     ("rs", |project, file, _, engine| {
-        compile_rust(project, file, engine)
+        build_rust(project, file, engine)
     }),
 ];
 
@@ -104,24 +109,71 @@ fn put(path: &Path, text: &str) -> io::Result<()> {
     fs::rename(beside, path)
 }
 
-/// Compiles one `.rs` file against `sdk.rs`, in a package made for it under the project's `.locus`.
-fn compile_rust(
+/// The package that is made for a Rust script.
+fn package_of(file: &str) -> String {
+    let name = (file.trim_end_matches(".rs").chars())
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' });
+    format!("script_{}", name.collect::<String>())
+}
+
+/// What was compiled for a system without a compiler, by `compile_all` on another.
+fn compiled(project: &Path, file: &str) -> Result<Vec<u8>, ScriptError> {
+    let module = format!("{RUST}/target/{WASM}/release/{}.wasm", package_of(file));
+    fs::read(project.join(&module)).map_err(|error| {
+        unplaced(format!(
+            "it was not compiled when the project was packed: {module}: {error}"
+        ))
+    })
+}
+
+/// Compiles the project's Rust scripts for a system without a compiler. Gives those that can't be.
+pub fn compile_all(project: &Path) -> io::Result<Vec<(String, ScriptError)>> {
+    let mut failed = Vec::new();
+    for path in locus_cook::files(&project.join("scripts"), &["rs"])? {
+        // Another may only be a part of one.
+        if !fs::read_to_string(&path)?.contains("script!(") {
+            continue;
+        }
+        let file = path.strip_prefix(project).expect("it is in there");
+        let file = file.to_string_lossy();
+        if let Err(error) = compile(project, &file) {
+            failed.push((file.into_owned(), error));
+        }
+    }
+    Ok(failed)
+}
+
+fn build_rust(
     project: &Path,
     file: &str,
     engine: &wasmtime::Engine,
 ) -> Result<Artifact, ScriptError> {
+    let module = match cfg!(target_os = "android") {
+        true => compiled(project, file)?,
+        false => compile(project, file)?,
+    };
+    let component = ComponentEncoder::default()
+        .validate(true)
+        .module(&module)
+        .and_then(|encoder| encoder.encode());
+    let component = component.map_err(|error| unplaced(format!("{error:#}")))?;
+    let component =
+        Component::new(engine, component).map_err(|error| unplaced(format!("{error:#}")))?;
+    Ok(Artifact::Component(component))
+}
+
+/// Compiles one `.rs` file to WebAssembly against `sdk.rs`, in a package made for it under the project's `.locus`.
+fn compile(project: &Path, file: &str) -> Result<Vec<u8>, ScriptError> {
     /// Cargo builds one after the other in one target directory anyway, and nobody may see half a file.
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let path = project.join(file);
-    let place = project.join(".locus/rust");
-    let name: String = (file.trim_end_matches(".rs").chars())
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let package = place.join(format!("script_{name}"));
+    let place = project.join(RUST);
+    let name = package_of(file);
+    let package = place.join(&name);
     // Debug lines are what turn a trap into a file and line.
     let manifest = format!(
-        "[package]\nname = \"script_{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+        "[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
          [lib]\ncrate-type = [\"cdylib\"]\npath = {path:?}\n\
          [dependencies]\nlocus-script = {{ path = \"../sdk\" }}\nserde = {{ version = \"1\", features = [\"derive\"] }}\n\
          [profile.release]\ndebug = \"line-tables-only\"\npanic = \"abort\"\n[workspace]\n",
@@ -138,7 +190,7 @@ fn compile_rust(
     }
 
     let output = Command::new("cargo")
-        .args(["build", "--release", "--target=wasm32-unknown-unknown"])
+        .args(["build", "--release", "--target", WASM])
         .args(["--message-format=json", "--target-dir"])
         .arg(place.join("target"))
         .current_dir(&package)
@@ -179,13 +231,5 @@ fn compile_rust(
         .filter_map(|message| message["filenames"][0].as_str().map(str::to_owned))
         .find(|file| file.ends_with(".wasm"))
         .ok_or_else(|| unplaced("cargo built no .wasm file"))?;
-    let module = fs::read(module).map_err(unplaced)?;
-    let component = ComponentEncoder::default()
-        .validate(true)
-        .module(&module)
-        .and_then(|encoder| encoder.encode());
-    let component = component.map_err(|error| unplaced(format!("{error:#}")))?;
-    let component =
-        Component::new(engine, component).map_err(|error| unplaced(format!("{error:#}")))?;
-    Ok(Artifact::Component(component))
+    fs::read(module).map_err(unplaced)
 }

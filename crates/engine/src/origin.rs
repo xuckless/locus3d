@@ -20,7 +20,7 @@ use crate::edit::History;
 use crate::feet::Footing;
 use crate::follow::Orbit;
 use crate::ids::SceneId;
-use crate::{brush, mode, ragdoll, shape};
+use crate::{brush, effect, mode, ragdoll, shape};
 
 /// Where in the world the engine's zero is, in whole steps.
 #[derive(Resource, Default)]
@@ -146,6 +146,7 @@ pub fn shift(world: &mut World, to: Vec3) {
         move_places(world, entity, by);
     }
     ragdoll::move_by(world, by);
+    effect::move_by(world, by);
     world.resource_mut::<History>().revision += 1;
 }
 

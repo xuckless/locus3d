@@ -1,6 +1,8 @@
 //! The engine: Bevy and Avian set up the way every locus3d process runs them, and the commands that drive it.
 
 pub mod action;
+#[cfg(target_os = "android")]
+mod android;
 pub mod animation;
 pub mod author;
 pub mod behaviour;
@@ -12,6 +14,7 @@ pub mod character;
 mod cooked;
 pub mod data_file;
 pub mod edit;
+pub mod effect;
 pub mod environment;
 pub mod execute;
 pub mod feet;
@@ -39,7 +42,11 @@ pub mod senses;
 pub mod server;
 pub mod shape;
 pub mod signal;
+mod solids;
 pub mod terrain;
+mod touch;
+#[cfg(any(test, target_os = "android"))]
+mod unpack;
 pub mod view;
 
 use std::time::{Duration, Instant};
@@ -63,6 +70,7 @@ use author::{Author, Authored};
 use behaviour::{Behaviour, Thoughts};
 use cells::{Cell, Cells};
 use character::{Character, Stance, Steer};
+use effect::Effect;
 use environment::Environment;
 use execute::Inbox;
 use feet::{Feet, Footing};
@@ -110,16 +118,18 @@ impl Plugin for EnginePlugin {
         let gpu = self.screen != Screen::NoGpu;
         // The project is the directory the engine is started in, wherever the engine itself is.
         let project = std::env::current_dir().unwrap_or_default();
+        let gpu = WgpuSettings {
+            // Vulkan only: one backend to prove everywhere (AGENTS.md, Decisions).
+            backends: gpu.then_some(Backends::VULKAN),
+            ..default()
+        };
+        #[cfg(target_os = "android")]
+        let gpu = android::modest(gpu);
+        #[cfg(target_os = "android")]
+        android::read_unpacked(app, &project);
         let plugins = DefaultPlugins
             .set(RenderPlugin {
-                render_creation: RenderCreation::Automatic(
-                    WgpuSettings {
-                        // Vulkan only: one backend to prove everywhere (AGENTS.md, Decisions).
-                        backends: gpu.then_some(Backends::VULKAN),
-                        ..default()
-                    }
-                    .into(),
-                ),
+                render_creation: RenderCreation::Automatic(gpu.into()),
                 // Without an audience a hitch disturbs nobody, and every picture is to be complete.
                 synchronous_pipeline_compilation: self.screen == Screen::Headless,
                 ..default()
@@ -192,9 +202,9 @@ impl Plugin for EnginePlugin {
             .init_resource::<execute::Using>()
             .add_plugins((
                 mode::plugin,
-                (input::plugin, catch::plugin),
+                (input::plugin, catch::plugin, touch::plugin),
                 action::plugin,
-                shape::plugin,
+                (shape::plugin, solids::plugin),
                 character::plugin,
                 (cameras::plugin, environment::plugin, terrain::plugin),
                 picture::plugin,
@@ -217,6 +227,7 @@ impl Plugin for EnginePlugin {
                     feet::plugin,
                     preview::plugin,
                     ragdoll::plugin,
+                    effect::plugin,
                 ),
                 server::plugin,
             ));
@@ -242,6 +253,7 @@ impl Plugin for EnginePlugin {
             .author_checked::<NavArea>(nav::check_area)
             .author_checked::<NavLink>(nav::check_link)
             .author_checked::<Material>(material::check_component)
+            .author_checked::<Effect>(effect::check_component)
             .author_checked::<Model>(model::check_model)
             .author_checked::<Animation>(animation::check_animation)
             .author_checked::<AnimationGraph>(graph::check_component)

@@ -61,6 +61,12 @@ declare module "locus" {
   export function animate(entity: Id, parameters: Record<string, number | boolean>): void;
 
   /**
+   * Plays an effect file once, such as "effects/sparks.effect.json", at a place and with its Y along a direction, which is up
+   * if none is given. For what stays, or a trail, give an entity an `Effect`.
+   */
+  export function burst(file: string, at: Vec3, direction?: Vec3): void;
+
+  /**
    * Calls the functions that the entity's Connections name for this signal, at the end of this tick: `export function
    * open(self: Id, data: unknown, from: Id)` of the target's script. `data` is anything that JSON can say. The engine
    * itself emits "touched" and "parted" with the other body's id, and "removed" with the components the entity had.
@@ -109,6 +115,7 @@ declare module "locus" {
     "Character": Character;
     "Connections": Connections;
     "DirectionalLight": DirectionalLight;
+    "Effect": Effect;
     "Environment": Environment;
     "Feet": Feet;
     "Follow": Follow;
@@ -166,6 +173,12 @@ declare module "locus" {
   export type DirectionalLight = { color: Color; illuminance: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number };
   export type Drive = { velocity: Vec3; turn: number };
   export type Edges = "Off" | "Smooth" | "Temporal" | "Multisampled";
+  export type Effect = { file: string; on: boolean; seed: number };
+  export type EffectBlend = "Over" | "Add";
+  export type EffectFile = { parts: Array<EffectPart>; seconds: number };
+  export type EffectFrom = "Point" | { Sphere: { radius: number } } | { Box: { size: Vec3 } } | { Ring: { radius: number } };
+  export type EffectLook = "Soft" | "Smoke" | "Spark" | "Trail" | { Picture: { file: string; frames: UVec2; turned: boolean } };
+  export type EffectPart = { look: EffectLook; blend: EffectBlend; burst: number; rate: number; life: Vec2; from: EffectFrom; speed: Vec2; spread: number; gravity: number; drag: number; swirl: number; size: Array<number>; vary: number; color: Array<Vec4>; glow: number; lit: number; bounce: null | number; follows: boolean };
   export type Environment = { exposure: number; sky: Sky; brightness: number; sight: number; bloom: number; shadows: number; tone: Tone; contrast: number; saturation: number; occlusion: boolean; edges: Edges };
   export type Feet = { legs: Array<Leg>; reach: number; steepest: number };
   export type Follow = { target: number; height: number; distance: number; turned_by: string; lowest: number; highest: number; room: number; lag: number };
@@ -228,8 +241,10 @@ declare module "locus" {
   export type Tone = "Natural" | "Film" | "Soft";
   export type Transform = { translation: Vec3; rotation: Quat; scale: Vec3 };
   export type Trigger = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };
+  export type UVec2 = [number, number];
   export type Vec2 = [number, number];
   export type Vec3 = [number, number, number];
+  export type Vec4 = [number, number, number, number];
   export type Visibility = "Inherited" | "Hidden" | "Visible";
   export type Xyza = { x: number; y: number; z: number; alpha: number };
 

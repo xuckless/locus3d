@@ -10,8 +10,10 @@ use bevy::input::gamepad::{
     GamepadAxis, GamepadButton, GamepadConnection, GamepadConnectionEvent, GamepadRumbleRequest,
     RawGamepadAxisChangedEvent, RawGamepadButtonChangedEvent, RawGamepadEvent,
 };
+use bevy::input::touch::TouchPhase::{self, Canceled, Ended, Moved, Started};
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
+use bevy::window::{AppLifecycle, PrimaryWindow};
 use common::Engine;
 use locus_engine::TICK_HZ;
 use locus_engine::action::{self, Reading};
@@ -103,6 +105,18 @@ impl Engine {
         });
         self.0.update();
         gamepad
+    }
+
+    fn touch(&mut self, phase: TouchPhase, id: u64, position: Vec2) {
+        let mut windows = (self.0.world_mut()).query_filtered::<Entity, With<PrimaryWindow>>();
+        let window = windows.single(self.0.world()).unwrap();
+        self.0.world_mut().write_message(TouchInput {
+            phase,
+            position,
+            window,
+            force: None,
+            id,
+        });
     }
 
     fn send(&mut self, event: RawGamepadEvent) {
@@ -441,4 +455,72 @@ fn every_gamepad_rumbles() {
     let mut expected = gamepads.map(|gamepad| (gamepad, 250, 1.0, 0.5));
     expected.sort_by_key(|request| request.0);
     assert_eq!(requests, expected);
+}
+
+#[test]
+fn a_finger_on_the_left_is_a_stick_and_one_on_the_right_turns_and_taps() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = json!({"contexts": [{"name": "walking", "actions": [
+        {"name": "move", "kind": "axis2", "bindings": [
+            {"input": "TouchStickX"}, {"input": "TouchStickY", "to": [0, 1]}]},
+        {"name": "turn", "kind": "axis2", "bindings": [
+            {"input": "TouchTurnX", "to": [0.5, 0]}, {"input": "TouchTurnY", "to": [0, -0.5]}]},
+        {"name": "jump", "kind": "button", "bindings": [{"input": "TouchTap"}]},
+    ]}]});
+    fs::write(dir.path().join("input.json"), input.to_string()).unwrap();
+    let mut engine = start(&dir);
+    engine.enter(Mode::Paused);
+    // The window is 1280 wide. What the fingers do before each tick, and what the actions are in it.
+    type Row<'a> = (&'a [(TouchPhase, u64, [f32; 2])], [f32; 2], [f32; 2], f32);
+    let rows: [Row; 10] = [
+        (&[(Started, 1, [200.0, 500.0])], [0.0, 0.0], [0.0, 0.0], 0.0),
+        (&[(Moved, 1, [230.0, 500.0])], [0.5, 0.0], [0.0, 0.0], 0.0),
+        // It stays pushed, and no farther than to its end.
+        (&[(Moved, 1, [200.0, 100.0])], [0.0, 1.0], [0.0, 0.0], 0.0),
+        (&[], [0.0, 1.0], [0.0, 0.0], 0.0),
+        // Another turns meanwhile, also when it comes over to the left.
+        (
+            &[(Started, 2, [700.0, 300.0]), (Moved, 2, [600.0, 320.0])],
+            [0.0, 1.0],
+            [-50.0, -10.0],
+            0.0,
+        ),
+        (&[], [0.0, 1.0], [0.0, 0.0], 0.0),
+        (&[(Ended, 2, [600.0, 320.0])], [0.0, 1.0], [0.0, 0.0], 0.0),
+        // Down and up again between two ticks.
+        (
+            &[(Started, 3, [900.0, 300.0]), (Ended, 3, [900.0, 300.0])],
+            [0.0, 1.0],
+            [0.0, 0.0],
+            1.0,
+        ),
+        (
+            &[(Started, 4, [900.0, 300.0]), (Canceled, 4, [900.0, 300.0])],
+            [0.0, 1.0],
+            [0.0, 0.0],
+            0.0,
+        ),
+        (&[(Ended, 1, [200.0, 100.0])], [0.0, 0.0], [0.0, 0.0], 0.0),
+    ];
+    for (row, (touches, moves, turns, jumps)) in rows.into_iter().enumerate() {
+        for (phase, id, position) in touches {
+            engine.touch(*phase, *id, (*position).into());
+        }
+        engine.step(json!({}));
+        let is = ["move", "turn", "jump"].map(|action| engine.value(action));
+        assert_eq!(
+            is,
+            [moves.into(), turns.into(), vec2(jumps, 0.0)],
+            "row {row}"
+        );
+    }
+
+    engine.touch(Started, 5, vec2(200.0, 500.0));
+    engine.touch(Moved, 5, vec2(260.0, 500.0));
+    engine.step(json!({}));
+    assert_eq!(engine.value("move"), Vec2::X);
+    // Nobody says that the finger goes up when the app is put away.
+    engine.0.world_mut().write_message(AppLifecycle::Suspended);
+    engine.step(json!({}));
+    assert_eq!(engine.value("move"), Vec2::ZERO);
 }

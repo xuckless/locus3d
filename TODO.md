@@ -43,8 +43,9 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Models in the editor: their nodes in the tree, their animations in the inspector
 - [ ] Which way a node faces: only the whole model is turned to the engine's forward (-Z); a script on a node goes forward along +Z
 - [x] Live link: an object dragged in Blender moves in the running game, by the command `live`; meshes and bones come with the save
-- [x] Cooker (`crates/cook`): tangents, BC7 and ASTC textures with mips, ordered meshes; in the background, or `locus cook`. Textured models load about five times faster. ASTC not tried on a phone
-- [ ] Cooked collision BVHs: a mesh `Solid` of 2 million triangles stops the main thread for 1.8 s. Zero-copy meshes, meshlets and bone matrices when a measurement asks for them (phase 4)
+- [x] Cooker (`crates/cook`): tangents, BC7 and ASTC textures with mips, ordered meshes; in the background, or `locus cook`. Textured models load about five times faster. ASTC seen in an emulator, not on a phone
+- [ ] Cooked collision BVHs: a mesh `Solid` of 2 million triangles stops the main thread for 1.8 s. Zero-copy meshes and meshlets when a measurement asks for them (phase 4)
+- [ ] Many characters: animation is no longer what holds 40 Rains back (`examples/speed.rs`), drawing is. Each of her 23 meshes brings the matrices of all 392 bones: a skin of only those it uses, made by the cooker. And 3 million triangles, drawn again for each shadow: levels of detail (phase 4)
 - [x] Rigs from Blender: a Rigify character arrives as its deform bones, within 0.04 mm of Blender's; every action by name, shape keys, constraints baked
 - [x] Nodes that glTF can't express baked to textures. OpenPBR/MaterialX when a material needs it (`blender/README.md`)
 - [x] Physics from Blender: colliders, masses and joint limits on bones. The limits wait for the ragdoll
@@ -61,6 +62,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Animation graph and blending, root motion, foot IK by raycast; tried on Blender Studio's Rain, on stairs and slopes
 - [x] Active ragdoll (`Ragdoll`): follows the animation by its muscles, staggers, falls, lies still, gets up; bodies by themselves for Rigify and CloudRig, tried on Rain, down stairs
 - [x] Joint limits of our own, as Avian's spherical ones measure wrong
+- [ ] A knee goes up to 24 degrees past its end when the body lies on it
 - [ ] Report those to Avian: swing is measured on the wrong axis, twist is distorted at large swing (`spikes/ragdoll/README.md`)
 - [x] What 12 substeps cost: 0.1 ms a tick without, 1 ms with 20 ragdolls; only while one is awake (`spikes/ragdoll/README.md`)
 - [ ] A `Character` on one box of 5 km loses the ground for single ticks, near the middle too; it rises 1 mm and stands again. The normal that comes back wobbles by up to 1.5 degrees, once by 19. On a box of 400 m it does not; it is the shape cast against a very large form (parry), not the moving zero
@@ -93,7 +95,11 @@ Begun: terrain and sky (branch `world`).
 - [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget
 - [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles
 - [ ] Ray tracing on the desktop (Solari): light that bounces, soft shadows, reflections, with a denoiser of a permissive licence; a choice in `Environment`, and the plain picture wherever the GPU can't
-- [ ] Android: plain raster. One material source for both
+- [x] Android, plain raster (`tools/android.sh`): an APK of a project without Gradle, its files unpacked on the first start; textures in ASTC; a lighter `Environment`; a stick and turning by touch; Rust scripts compiled when it is packed. Terrain in tiles with its ground cooked, a `Navigator`, an animated model and a ragdoll run there too. A release build is 160 MB and can't be debugged. Seen in an emulator on a desktop's GPU (`tools/android-check.sh`), never on a phone
+- [ ] Android on a real phone: the drivers of Adreno and Mali, how fast and how warm, whether multisampled edges cost as little as they should, notches, sound. No gamepads: gilrs has none there. When Android ends the activity, as for a new theme, the game ends too and has to be started again
+- [ ] TypeScript on Android. Until then a script says that it can't run. Two ways, of which the first is recommended:
+  - V8 of our own: the `v8` crate takes a library that was built elsewhere (`RUSTY_V8_ARCHIVE`). It has to be built from source for arm64, and for x86_64 for the emulator, whenever the crate's version is raised, on a machine for that and not on ours. The crate's own script for it is reported broken (issue 1895, PR 2086). Then nothing in the engine changes but one condition in its `Cargo.toml`, and scripts count as on the desktop
+  - QuickJS (`rquickjs`, with its `bindgen` feature): a second `js.rs` and `js_values.rs` of some 700 lines beside the same table of functions. An interpreter, 14 times slower on bulk work; `Math.sin` and others differ in their last bits, so a replay does not hold between desktop and phone, and scripts have to be tested on both (`spikes/scripting/README.md`). Worth it only if V8 can't be built
 
 ## Phase 5: Simulation and effects
 
@@ -102,7 +108,8 @@ Begun: terrain and sky (branch `world`).
 - [ ] Hair: strands from Blender's hair curves, guides simulated and the rest following; drawn as strands with their own light, as cards or a mesh far away and on Android
 - [ ] Jiggle: chains of bones for ponytails, tails and straps, on the CPU, for any rig
 - [ ] All three: set up in the editor and by commands, asleep when still or unseen, whole after a teleport, and together with the ragdoll
-- [ ] Particles, ribbons, smoke (Hanabi) with collision and lighting
+- [x] Particles as files (`.effect.json`, on Hanabi): sparks, dust, smoke, fire and the trail of a weapon, by the component `Effect` or once by `burst`; on the ground, lit by the sun and the sky; the same in every run, but for the order in which clouds cover each other
+- [ ] Particles that point lights and shadow maps light, that haze covers, and that walls stop as well as the ground
 - [ ] Spatial audio: HRTF, occlusion and reverb raycasts, mixing buses (bevy_seedling)
 
 ## Phase 6: NPCs and AI creation

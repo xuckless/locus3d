@@ -21,7 +21,7 @@ use crate::execute::{Answer, Inbox};
 use crate::ids::owner;
 use crate::script::{Project, Script, inside};
 use crate::shape::Lens;
-use crate::{cameras, look, material, model};
+use crate::{cameras, effect, look, material, model};
 
 /// How wide and high a picture is.
 const SIZE: u32 = 256;
@@ -125,8 +125,9 @@ fn beside(file: &str, bytes: &[u8]) -> Vec<String> {
     let named = quoted.filter_map(|path| {
         let path = path.split_once('#').map_or(path, |(path, _)| path);
         // What materials, terrains and skies are made of.
-        const PARTS: [&str; 8] = [
+        const PARTS: [&str; 9] = [
             material::ENDING,
+            effect::ENDING,
             ".png",
             ".raw",
             ".r16",
@@ -153,9 +154,13 @@ fn picture_of(order: &Order) -> Made {
         project,
         file,
     } = order;
-    let drawable = is_scene(file) || model::is_gltf(file) || file.ends_with(material::ENDING);
+    let drawable = is_scene(file)
+        || model::is_gltf(file)
+        || [material::ENDING, effect::ENDING]
+            .iter()
+            .any(|end| file.ends_with(end));
     if !drawable || !inside(Path::new(file)) {
-        return Err("there are pictures of scenes, models and materials (.material.json), by their path in the project, such as \"assets/models/tree.glb\"".into());
+        return Err("there are pictures of scenes, models, materials (.material.json) and effects (.effect.json), by their path in the project, such as \"assets/models/tree.glb\"".into());
     }
     let mut hash = blake3::Hasher::new();
     hash.update(&[VERSION, SIZE].map(u32::to_le_bytes).concat());
@@ -217,6 +222,8 @@ pub struct Drawing {
     path: PathBuf,
     /// It shows a single sphere, which leaves the corners of its box empty.
     is_ball: bool,
+    /// It shows an effect, which gets so far.
+    reach: Option<f32>,
     /// The file is open, and every place in it worked out.
     settled: Arc<AtomicBool>,
 }
@@ -238,9 +245,14 @@ pub fn draw(app: &mut App, path: PathBuf, file: &str) {
         end("it took too long");
     });
     let settled = Arc::new(AtomicBool::new(false));
+    let effect = file
+        .strip_prefix(model::ASSETS)
+        .filter(|_| file.ends_with(effect::ENDING));
+    let height = effect.and_then(|effect| effect::at_its_height(app.world(), effect));
     app.insert_resource(Drawing {
         path,
         is_ball: file.ends_with(material::ENDING),
+        reach: height.map(|(reach, _)| reach),
         settled: settled.clone(),
     });
     let world = app.world_mut();
@@ -259,6 +271,9 @@ pub fn draw(app: &mut App, path: PathBuf, file: &str) {
     };
     let show = match file.strip_prefix(model::ASSETS) {
         Some(model) if model::is_gltf(file) => spawn([("Model".into(), json!(model))].into()),
+        Some(effect) if effect.ends_with(effect::ENDING) => {
+            spawn([("Effect".into(), json!({"file": effect}))].into())
+        }
         Some(material) if !is_scene(file) => spawn(BTreeMap::from([
             ("Shape".into(), json!({"Sphere": {"radius": 0.5}})),
             ("Material".into(), json!({"file": material})),
@@ -266,6 +281,10 @@ pub fn draw(app: &mut App, path: PathBuf, file: &str) {
         _ => Ask::Open { path: file.into() },
     };
     inbox.push(0, show, None, Box::new(or_end));
+    if let Some((_, ticks)) = height {
+        inbox.push(0, Ask::Pause {}, None, Box::new(or_end));
+        inbox.push(0, Ask::Step { ticks }, None, Box::new(or_end));
+    }
     // Any command that waits for the places.
     let wait = Ask::Look { from: None };
     let answered = move |_| settled.store(true, Ordering::Relaxed);
@@ -296,9 +315,11 @@ fn aim(world: &mut World) {
             Transform::from_xyz(-2.0, 4.0, -3.0).looking_at(Vec3::ZERO, Vec3::Y),
         ));
     }
-    let from = match cameras::scene_camera(world) {
-        Some(_) => None,
-        None => Some(whole(world, drawing.is_ball)),
+    let from = match (cameras::scene_camera(world), drawing.reach) {
+        (Some(_), _) => None,
+        // Most go up.
+        (None, Some(reach)) => Some(all_of(Vec3::Y * reach / 2.0, reach * 0.55)),
+        (None, None) => Some(whole(world, drawing.is_ball)),
     };
     let inbox = world.resource::<Inbox>().clone();
     let path = drawing.path;
@@ -308,7 +329,6 @@ fn aim(world: &mut World) {
 
 /// From where all that is there to see is seen, from its front, which is -Z, and a little from above.
 fn whole(world: &mut World, is_ball: bool) -> Viewpoint {
-    const FROM: Vec3 = Vec3::new(0.5, 0.4, -1.0);
     let mut meshes = world.query_filtered::<Entity, With<Mesh3d>>();
     let meshes: Vec<Entity> = meshes.iter(world).collect();
     let ids: BTreeSet<Id> = (meshes.into_iter())
@@ -323,6 +343,11 @@ fn whole(world: &mut World, is_ball: bool) -> Viewpoint {
         true => (max - min).max_element() / 2.0,
         false => min.distance(max) / 2.0,
     };
+    all_of(middle, radius)
+}
+
+fn all_of(middle: Vec3, radius: f32) -> Viewpoint {
+    const FROM: Vec3 = Vec3::new(0.5, 0.4, -1.0);
     let half = Lens::default().fov.to_radians() / 2.0;
     let eye = middle + FROM.normalize() * radius.max(0.05) / half.sin();
     Viewpoint {

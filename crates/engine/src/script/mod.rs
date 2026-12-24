@@ -6,7 +6,9 @@
 
 mod build;
 mod host;
+#[cfg_attr(target_os = "android", path = "no_js.rs")]
 mod js;
+#[cfg(not(target_os = "android"))]
 mod js_values;
 pub mod typings;
 mod wasm;
@@ -31,6 +33,7 @@ use crate::ids::{Ids, SceneId};
 use crate::mode::Game;
 use crate::signal::{self, Call, Connections, Signals};
 use crate::{cells, execute, model, nav, server, terrain};
+pub use build::compile_all;
 use build::{Artifact, LANGUAGES, unplaced};
 use wasm::Wasm;
 
