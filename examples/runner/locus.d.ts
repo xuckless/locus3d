@@ -236,7 +236,7 @@ declare module "locus" {
   export type EffectFrom = "Point" | { Sphere: { radius: number } } | { Box: { size: Vec3 } } | { Ring: { radius: number } };
   export type EffectLook = "Soft" | "Smoke" | "Spark" | "Trail" | { Picture: { file: string; frames: UVec2; turned: boolean } };
   export type EffectPart = { look: EffectLook; blend: EffectBlend; burst: number; rate: number; life: Vec2; from: EffectFrom; speed: Vec2; spread: number; gravity: number; drag: number; swirl: number; size: Array<number>; vary: number; color: Array<Vec4>; glow: number; lit: number; bounce: null | number; follows: boolean };
-  export type Environment = { exposure: number; sky: Sky; brightness: number; sight: number; bloom: number; shadows: number; tone: Tone; contrast: number; saturation: number; occlusion: boolean; edges: Edges };
+  export type Environment = { exposure: number; sky: Sky; brightness: number; sight: number; bloom: number; shadows: number; tone: Tone; contrast: number; saturation: number; occlusion: boolean; rays: boolean; edges: Edges };
   export type Feet = { legs: Array<Leg>; reach: number; steepest: number };
   export type Follow = { target: number; height: number; distance: number; turned_by: string; lowest: number; highest: number; room: number; lag: number };
   export type Foothold = { height: number; normal: Vec3; place: Vec2; held: Vec2 };

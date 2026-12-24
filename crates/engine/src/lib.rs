@@ -39,6 +39,8 @@ mod picture;
 mod pointer;
 pub mod preview;
 pub mod ragdoll;
+#[cfg(not(target_os = "android"))]
+mod rays;
 mod replay;
 mod saves;
 pub mod scene;
@@ -252,6 +254,10 @@ impl Plugin for EnginePlugin {
                 ),
                 server::plugin,
             ));
+        #[cfg(not(target_os = "android"))]
+        if self.screen != Screen::NoGpu {
+            app.add_plugins(rays::RaysPlugin);
+        }
         app.author::<Name>()
             .author_checked::<Transform>(shape::check_transform)
             .author::<Visibility>()
