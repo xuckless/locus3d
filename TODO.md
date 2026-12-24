@@ -52,6 +52,8 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 
 ## Phase 3: Character
 
+Begun: the controller (branch `character`), rigs and playing animations (branch `rigs`).
+
 - [ ] Kinematic controller: capsule sweeps, slopes, steps
 - [ ] Animation graph and blending, root motion, foot IK by raycast
 - [ ] Active ragdoll: PD torque toward the animated pose, impact reactions, get up. Drives run per substep, 60 Hz with 12 substeps
