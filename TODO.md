@@ -135,7 +135,7 @@ Begun: terrain and sky (branch `world`).
 A game made on the engine is not part of this for now. Each feature is proved by a test and an example instead.
 
 - [ ] Game UI and HUD, localisation (Fluent), controller focus
-- [ ] Saves, versioned serialisation, replays
+- [x] Saved games: a game as how it differs from its scene, so an old one goes on in a newer scene; cells that are away are in it; a script keeps its variables by `saving` and `loading`. Replays: what went into each tick, played again and compared entity by entity. The ways of walkers and the steps of behaviours begin anew after a load; particles are not kept
 - [ ] Profiler: CPU flamegraph, GPU pass timers, memory, physics wireframes
 - [ ] Ask before a project that came from elsewhere may build or start anything, in the editor and for `locus`: cargo runs the `build.rs` and the macros of its Rust scripts as soon as it is opened
 - [ ] Packaging for Linux, Windows and Android; asset bundles, pipeline precompilation; the licence notices of everything built in, made by a tool (V8 brings libraries of its own)

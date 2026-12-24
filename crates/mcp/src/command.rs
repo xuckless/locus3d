@@ -93,7 +93,10 @@ pub fn all() -> Vec<Described> {
 /// Paths are absolute in the protocol; a relative one is the caller's, from the directory this process runs in.
 pub fn absolute(mut command: Command) -> Result<Command, String> {
     let path = match &mut command {
-        Command::Open { path } | Command::Screenshot { path, .. } => Some(path),
+        Command::Open { path }
+        | Command::Screenshot { path, .. }
+        | Command::Record { path }
+        | Command::Replay { path, .. } => Some(path),
         Command::Save { path } => path.as_mut(),
         _ => None,
     };

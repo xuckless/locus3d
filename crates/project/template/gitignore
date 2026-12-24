@@ -5,3 +5,5 @@
 node_modules/
 # What one player has rebound.
 input.user.json
+# The games one has saved.
+/saves/

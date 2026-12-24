@@ -103,6 +103,24 @@ pub fn plugin(app: &mut App) {
         );
 }
 
+/// When other cells take the place of those that there were, as a saved game's: what was seen of any that is not the same is
+/// gone at once, and made anew.
+pub fn forget_others(world: &mut World) {
+    world.resource_scope(|world, mut distance: Mut<Distance>| {
+        let store = &world.resource::<Streamed>().store;
+        let is_same = |spot: &Spot, of: &Of| {
+            (store.cells.get(spot)).is_some_and(|known| of.is(&Of::now(known, &store.opened)))
+        };
+        distance.coming.retain(|spot, (of, ..)| is_same(spot, of));
+        let others = (distance.seen).extract_if(.., |spot, seen| !is_same(spot, &seen.of));
+        let others: Vec<Entity> = others.map(|(_, seen)| seen.entity).collect();
+        for entity in others {
+            world.despawn(entity);
+        }
+        distance.done = None;
+    });
+}
+
 /// Makes and shows what is missing. Whether nothing is.
 pub fn settle(world: &mut World) -> bool {
     /// So many are made at once.
@@ -186,7 +204,7 @@ pub fn settle(world: &mut World) -> bool {
                 continue;
             }
             let maker = Maker {
-                reader: Reader::new(world, spot),
+                reader: Reader::new(world, &world.resource::<Streamed>().store, spot),
                 studio: Studio::new(world),
                 ring,
                 // The nearest that one can come to it before there is a finer one.

@@ -39,6 +39,8 @@ mod picture;
 mod pointer;
 pub mod preview;
 pub mod ragdoll;
+mod replay;
+mod saves;
 pub mod scene;
 mod schema;
 pub mod script;
@@ -235,7 +237,7 @@ impl Plugin for EnginePlugin {
                     mind::plugin,
                 ),
                 execute::plugin,
-                script::plugin,
+                (script::plugin, saves::plugin, replay::plugin),
                 signal::plugin,
                 (instance::plugin, cells::plugin),
                 (

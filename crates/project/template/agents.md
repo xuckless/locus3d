@@ -296,6 +296,22 @@ One command a line, or a command with what its answer must contain. `pause` star
 
 In `expect`, objects may leave keys out, lists must be complete, numbers may differ by `within`. End each playtest with `scripts`: a script that failed stands still and nothing else says so.
 
+## Saved games and replays
+
+`save_game` keeps the running game under a name and `load_game` goes on from it: `{"do": "save_game", "name": "slot 1", "about": {"level": 2}}`. Scripts do the same after the tick that asks for it. What is kept is how the game differs from its scene: components, what was spawned and removed, cells that are away, the speed of bodies. So put what is to last into components. For what a script holds in variables it exports `saving`, which gives it for one entity, and `loading`, which gets it back before the first tick after a load; one whose cell is away is not asked. When you change the scene later, old saved games show the change, but for what the game had changed itself. The paths of walkers and the steps of behaviours begin anew, and a `Persona` that had not answered yet is asked again. Sounds go on from where they were; particles do not.
+
+`record` starts the game held and writes down what goes into it, also what a person does after `play`; `stop` ends that. `replay` plays it again and says whether every entity ends as it did; what a model answered is in the file, so none is needed. Keep one for a bug, or of a whole level, and see after a change what it broke. The scene has to be saved.
+
+```sh
+locus start scenes/main.bsn
+locus do '{"do": "record", "path": "jump.replay.jsonl"}'
+locus do '{"do": "hold", "actions": {"jump": 1}}'
+locus do '{"do": "step", "ticks": 60}'
+locus do '{"do": "stop"}'
+locus do '{"do": "replay", "path": "jump.replay.jsonl"}'   # {"ticks": 60, "same": true, "differs": []}
+locus do '{"do": "quit"}'
+```
+
 ## Mistakes agents make
 
 - Editing while the game plays or is paused: `stop` takes it all back. Stop first, then edit and save.

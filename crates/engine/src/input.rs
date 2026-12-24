@@ -20,8 +20,9 @@ use bevy::window::{CursorGrabMode, CursorMoved, CursorOptions, PrimaryWindow};
 use locus_protocol::{Amount, CommandError, PointerButton};
 
 use crate::author::close;
+use crate::replay::Tick;
 use crate::script::Moment;
-use crate::{action, execute, mode};
+use crate::{action, execute, mode, replay};
 
 /// The buttons of the mouse, as scripts call them.
 pub const BUTTONS: [(&str, MouseButton); 3] = [
@@ -114,7 +115,75 @@ pub fn deliver(world: &mut World) {
     if pointer != Vec2::ZERO {
         move_pointer(world, pointer);
     }
+    let before = Held {
+        keys: world.resource::<ButtonInput<KeyCode>>().clone(),
+        buttons: world.resource::<ButtonInput<MouseButton>>().clone(),
+    };
     world.run_schedule(ReadInput);
+    replay::hear(world, before);
+}
+
+/// The keys and buttons as the last tick had them.
+pub struct Held {
+    keys: ButtonInput<KeyCode>,
+    buttons: ButtonInput<MouseButton>,
+}
+
+/// What this tick has of keys, buttons and the pointer.
+pub fn note(world: &World, tick: &mut Tick) {
+    let keys = world.resource::<ButtonInput<KeyCode>>();
+    let buttons = world.resource::<ButtonInput<MouseButton>>();
+    // One without a name can't be asked for by a script either.
+    let named = |key: &KeyCode| {
+        let name = key.variant_name();
+        named::<KeyCode>(name).map(|_| name.to_owned())
+    };
+    let button = |button: &MouseButton| {
+        let mut buttons = BUTTONS.iter();
+        Some(buttons.find(|(_, of)| of == button)?.0.to_owned())
+    };
+    tick.pressed = (keys.get_just_pressed().filter_map(named))
+        .chain(buttons.get_just_pressed().filter_map(button))
+        .collect();
+    tick.released = (keys.get_just_released().filter_map(named))
+        .chain(buttons.get_just_released().filter_map(button))
+        .collect();
+    tick.pressed.sort_unstable();
+    tick.released.sort_unstable();
+    tick.pointer = pointer(world);
+    tick.wheel = world.resource::<AccumulatedMouseScroll>().delta;
+}
+
+/// Gives this tick what was noted, in place of what a person does now.
+pub fn put(world: &mut World, tick: &Tick, before: Held) {
+    fn change<T: Copy + Eq + std::hash::Hash + Send + Sync + 'static>(
+        input: &mut ButtonInput<T>,
+        tick: &Tick,
+        of: impl Fn(&str) -> Option<T>,
+    ) {
+        input.clear();
+        let find =
+            |names: &[String]| -> Vec<T> { names.iter().filter_map(|name| of(name)).collect() };
+        let (pressed, released) = (find(&tick.pressed), find(&tick.released));
+        // One that did both was down before, or is up after.
+        let (down, new): (Vec<T>, Vec<T>) = (released.iter()).partition(|key| input.pressed(**key));
+        down.into_iter().for_each(|key| input.release(key));
+        pressed.into_iter().for_each(|key| input.press(key));
+        new.into_iter().for_each(|key| input.release(key));
+    }
+    let Held {
+        mut keys,
+        mut buttons,
+    } = before;
+    change(&mut keys, tick, named);
+    change(&mut buttons, tick, |name| {
+        let mut buttons = BUTTONS.iter();
+        Some(buttons.find(|(button, _)| *button == name)?.1)
+    });
+    world.insert_resource(keys);
+    world.insert_resource(buttons);
+    world.resource_mut::<AccumulatedMouseMotion>().delta = tick.pointer;
+    world.resource_mut::<AccumulatedMouseScroll>().delta = tick.wheel;
 }
 
 /// Sends the presses and releases between what was sent and what is wanted.

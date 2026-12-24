@@ -48,7 +48,7 @@ const LANES: usize = 3;
 fn lane(command: &Command) -> usize {
     match command {
         // Answered when the scripts are built, which can take minutes.
-        Command::Scripts {} => 1,
+        Command::Scripts {} | Command::Replay { .. } => 1,
         // Drawn one after the other, some seconds each.
         Command::Preview { .. } => 2,
         _ => 0,
