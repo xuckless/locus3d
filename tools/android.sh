@@ -10,6 +10,9 @@ project=$(cd "${1:?which project?}" && pwd)
 arch=${2:-aarch64}
 scene=${3:-scenes/main.bsn}
 profile=${PROFILE:-dev}
+# So that adb gets at the files and the commands of a game that is tried out, and never of one that is given away.
+debuggable=true
+[ "$profile" != release ] || debuggable=false
 # Android 12.
 least=31
 
@@ -68,7 +71,7 @@ cat > "$out/AndroidManifest.xml" <<END
     android:versionCode="1" android:versionName="1">
   <uses-sdk android:minSdkVersion="$least" android:targetSdkVersion="35" />
   <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="true" />
-  <application android:label="$(basename "$project")" android:hasCode="false" android:debuggable="true"
+  <application android:label="$(basename "$project")" android:hasCode="false" android:debuggable="$debuggable"
       android:extractNativeLibs="false" android:allowBackup="false">
     <activity android:name="android.app.NativeActivity" android:exported="true" android:launchMode="singleTask"
         android:screenOrientation="sensorLandscape" android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
