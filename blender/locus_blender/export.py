@@ -14,6 +14,8 @@ from pathlib import Path
 
 import bpy
 
+import numpy as np
+
 from . import project as projects
 from . import schema, skeleton
 from .bake import bake
@@ -156,16 +158,16 @@ def prepare(file):
             if not os.path.exists(bpy.path.abspath(image.filepath, library=image.library)):
                 yield f"the image {image.filepath or image.name} is missing"
     yield from leave_out(file)
+    for owner in objects_of(file):
+        if owner.type == "MESH" and any(modifier.type != "ARMATURE" for modifier in owner.modifiers):
+            if not apply_modifiers(owner):
+                yield f"{owner.name}: its modifiers are left out, as its shape keys come out of them with different vertices"
+    # After the modifiers, which make the shape keys anew.
     place_actions(file)
     for rig in [owner for owner in objects_of(file) if owner.type == "ARMATURE"]:
         limit_joints(rig)
     types = projects.read_types(file.project)
     for owner in objects_of(file):
-        if owner.type == "MESH" and any(modifier.type != "ARMATURE" for modifier in owner.modifiers):
-            if owner.data.shape_keys:
-                yield f"{owner.name}: its modifiers are left out, as they can't be applied to shape keys"
-            else:
-                apply_modifiers(owner)
         bones = owner.data.bones if owner.type == "ARMATURE" else ()
         for part in (owner, *bones):
             name = owner.name if part == owner else f"{owner.name}, {part.name}"
@@ -183,7 +185,13 @@ def objects_of(file):
 
 
 def leave_out(file):
-    """Takes away what only helps to work: the shapes of a rig's controls, and armatures that rigs were made from."""
+    """Takes away what only helps to work: the shapes of a rig's controls, armatures that rigs were made from, and meshes
+    that are off in the view and in renders alike."""
+    off = {owner for owner in objects_of(file) if owner.type == "MESH" and owner.hide_viewport and owner.hide_render}
+    off = {owner for owner in off if not owner.children}
+    for owner in off:
+        yield f"{owner.name}: left out, as it is disabled in viewports and in renders"
+        bpy.data.objects.remove(owner)
     rigs = [owner for owner in objects_of(file) if owner.type == "ARMATURE"]
     shapes = {bone.custom_shape for rig in rigs for bone in rig.pose.bones if bone.custom_shape}
     used = {modifier.object for owner in objects_of(file) for modifier in owner.modifiers if modifier.type == "ARMATURE"}
@@ -247,11 +255,16 @@ def place_actions(file):
 
 
 def fits(action, slot, owner):
-    """Whether something of another name has all the bones or shape keys that an action moves."""
+    """Whether something of another name has most of the bones or shape keys that an action moves. Not all: an action keeps
+    the curves of bones that a rig has lost."""
     curves = [curve for layer in action.layers for strip in layer.strips for curve in strip.channelbag(slot).fcurves]
     paths = {curve.data_path.rpartition("]")[0] + "]" for curve in curves if "]" in curve.data_path}
+    return sum(has(owner, path) for path in paths) > len(paths) / 2
+
+
+def has(owner, path):
     try:
-        return bool(paths) and all(owner.path_resolve(path) for path in paths)
+        return owner.path_resolve(path) is not None
     except ValueError:
         return False
 
@@ -265,24 +278,73 @@ def reveal(layer, collection):
 
 
 def apply_modifiers(owner):
-    """All but the armature's, which is the skin."""
+    """All but the armature's, which is the skin. Shape keys go through them one by one, and are made anew. Gives whether it
+    could: a modifier may give each shape other vertices."""
     skins = [modifier for modifier in owner.modifiers if modifier.type == "ARMATURE"]
     shown = [modifier.show_viewport for modifier in skins]
+    # A lattice or a hook goes along with the pose, and the skin is to be as it rests.
+    rigs = {rig: rig.data.pose_position for rig in bpy.data.objects if rig.type == "ARMATURE" and not rig.data.library}
     for modifier in skins:
         modifier.show_viewport = False
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    old, name = owner.data, owner.data.name
-    mesh = bpy.data.meshes.new_from_object(
-        owner.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph
-    )
-    for modifier in [modifier for modifier in owner.modifiers if modifier not in skins]:
-        owner.modifiers.remove(modifier)
+    for rig in rigs:
+        rig.data.pose_position = "REST"
+    old, name, keys = owner.data, owner.data.name, owner.data.shape_keys
+    forms, mesh = [], None
+    owner.show_only_shape_key = bool(keys)
+    for index, key in enumerate(keys.key_blocks if keys else [None]):
+        if key:
+            owner.active_shape_key_index = index
+            muted, key.mute = key.mute, False
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        made = bpy.data.meshes.new_from_object(
+            owner.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph
+        )
+        if key:
+            key.mute = muted
+            places = np.empty(len(made.vertices) * 3, dtype=np.float32)
+            made.vertices.foreach_get("co", places)
+            forms.append(places)
+        if mesh is None:
+            mesh = made
+        else:
+            bpy.data.meshes.remove(made)
+    owner.show_only_shape_key = False
+    for rig, position in rigs.items():
+        rig.data.pose_position = position
     for modifier, show in zip(skins, shown):
         modifier.show_viewport = show
+    if len({len(places) for places in forms}) > 1:
+        bpy.data.meshes.remove(mesh)
+        return False
+    for modifier in [modifier for modifier in owner.modifiers if modifier not in skins]:
+        owner.modifiers.remove(modifier)
     owner.data = mesh
+    if keys:
+        renew_keys(owner, keys, forms)
     if not old.users:
         old.name = ""
     mesh.name = name
+    return True
+
+
+def renew_keys(owner, old, forms):
+    """Shape keys like the old ones, with their drivers and action, on a mesh that has none."""
+    for key, places in zip(old.key_blocks, forms):
+        new = owner.shape_key_add(name=key.name, from_mix=False)
+        new.slider_min, new.slider_max, new.value, new.mute = key.slider_min, key.slider_max, key.value, key.mute
+        new.data.foreach_set("co", places)
+    keys = owner.data.shape_keys
+    for key in old.key_blocks:
+        keys.key_blocks[key.name].relative_key = keys.key_blocks[key.relative_key.name]
+    # An action finds them by their name.
+    name, old.name = old.name, "Old"
+    keys.name = name
+    if moved := old.animation_data:
+        moves = keys.animation_data_create()
+        for driver in moved.drivers:
+            moves.drivers.from_existing(src_driver=driver)
+        if moved.action:
+            moves.action, moves.action_slot = moved.action, moved.action_slot
 
 
 def read_components(owner):

@@ -141,6 +141,93 @@ def materials():
         made.data.polygons[0].material_index = len(covers) - 1
 
 
+def studio():
+    """What characters of a film studio have, and the simple ones here don't."""
+    context.scene.locus_export.bake_size = 16
+    # Half of it is modelled, and a shape key closes it.
+    lashes = mesh("Lashes", size=1.0)
+    for corner in lashes.data.vertices:
+        corner.co.x += 2
+    lashes.shape_key_add(name="Basis")
+    closed = lashes.shape_key_add(name="Blink")
+    for point in closed.data:
+        point.co.z -= 1
+    lashes.modifiers.new("Mirror", "MIRROR")
+    keys = lashes.data.shape_keys
+    keys.animation_data_create().action = bpy.data.actions.new("Wink")
+    for frame, value in ((1, 0.0), (25, 1.0)):
+        closed.value = value
+        closed.keyframe_insert("value", frame=frame)
+    # Closes as the lashes are moved.
+    closed_too = mesh("Lid")
+    closed_too.shape_key_add(name="Basis")
+    closed_too.shape_key_add(name="Follow").data[0].co.x += 1
+    closed_too.modifiers.new("Subdivision", "SUBSURF")
+    driver = closed_too.data.shape_keys.key_blocks["Follow"].driver_add("value").driver
+    driver.type, driver.expression = "SCRIPTED", "0.5"
+
+    spare = mesh("Spare")
+    spare.hide_viewport = spare.hide_render = True
+
+    # An action that was made for another rig, with a bone that this one no longer has.
+    rig = bpy.data.objects.new("Rig", bpy.data.armatures.new("Rig"))
+    context.scene.collection.objects.link(rig)
+    context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    for place, name in enumerate(("One", "Two", "Lost")):
+        bone = rig.data.edit_bones.new(name)
+        bone.head, bone.tail = (place, 0, 0), (place, 0, 1)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    action = bpy.data.actions.new("Sneer")
+    action.use_fake_user = True
+    rig.animation_data_create().action = action
+    for bone in rig.pose.bones:
+        for frame in (1, 25):
+            bone.location.y = frame / 25
+            bone.keyframe_insert("location", frame=frame)
+    action.slots[0].name_display = "Another"
+    rig.animation_data.action = None
+    bpy.ops.object.mode_set(mode="EDIT")
+    rig.data.edit_bones.remove(rig.data.edit_bones["Lost"])
+    bpy.ops.object.mode_set(mode="OBJECT")
+    lashes.parent = rig
+
+    def material(name):
+        made = bpy.data.materials.new(name)
+        mesh(name).data.materials.append(made)
+        nodes, links = made.node_tree.nodes, made.node_tree.links
+        return nodes, links, nodes["Principled BSDF"], nodes["Material Output"]
+
+    nodes, links, _, output = material("Cornea")
+    both = nodes.new("ShaderNodeAddShader")
+    for socket, kind in zip(both.inputs, ("ShaderNodeBsdfRefraction", "ShaderNodeBsdfAnisotropic")):
+        links.new(nodes.new(kind).outputs[0], socket)
+    links.new(both.outputs[0], output.inputs["Surface"])
+
+    nodes, links, surface, output = material("Veil")
+    mix = nodes.new("ShaderNodeMixShader")
+    mix.inputs[0].default_value = 0.25
+    links.new(nodes.new("ShaderNodeBsdfTransparent").outputs[0], mix.inputs[1])
+    links.new(surface.outputs[0], mix.inputs[2])
+    links.new(mix.outputs[0], output.inputs["Surface"])
+
+    nodes, links, surface, output = material("Hair")
+    surface.inputs["Base Color"].default_value = (1, 0, 0, 1)
+    surface.inputs["Anisotropic"].default_value = 1.0
+    output.target = "CYCLES"
+    other = nodes.new("ShaderNodeOutputMaterial")
+    other.target = "EEVEE"
+    links.new(nodes.new("ShaderNodeBsdfPrincipled").outputs[0], other.inputs["Surface"])
+
+    nodes, links, surface, _ = material("Skin")
+    picture = nodes.new("ShaderNodeTexImage")
+    picture.image = bpy.data.images.new("Tiles", 4, 4, tiled=True)
+    picture.image.tiles.new(1002)
+    links.new(picture.outputs[0], surface.inputs["Base Color"])
+    # On a map that the baked pictures are not on.
+    links.new(picture.outputs[0], surface.inputs["Specular Tint"])
+
+
 def assets():
     """Two marked collections, one of them left out of the view, and what goes nowhere."""
     mesh("Loose")
@@ -192,7 +279,10 @@ def odd():
     thing = mesh("Thing")
     thing["locus"] = json.dumps({"RigidBdy": "Dynamic", "Lens": {"fov": "wide"}, "Solid": "Off", "Name": "Me"})
     thing.shape_key_add(name="Basis")
-    thing.modifiers.new("Subdivision", "SUBSURF")
+    # Two corners in one place, which the modifier makes one.
+    flat = thing.shape_key_add(name="Flat")
+    flat.data[0].co = flat.data[1].co
+    thing.modifiers.new("Weld", "WELD")
     image = bpy.data.images.new("Lost", 4, 4)
     image.source, image.filepath = "FILE", "//lost.png"
     image.use_fake_user = True
