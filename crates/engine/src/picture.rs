@@ -21,8 +21,8 @@ use crate::look::Sight;
 #[derive(Resource, Clone, Default)]
 struct ShadersMissing(Arc<AtomicUsize>);
 
-/// The picture, back from the GPU.
-#[derive(Resource)]
+/// The picture, back from the GPU, on the camera that took it.
+#[derive(Component)]
 struct Developed(Image);
 
 pub struct Picture {
@@ -72,6 +72,10 @@ impl Picture {
         from: Option<Viewpoint>,
     ) -> Result<Self, CommandError> {
         let sight = Sight::new(world, from)?;
+        Self::of(world, path, sight)
+    }
+
+    pub fn of(world: &mut World, path: PathBuf, sight: Sight) -> Result<Self, CommandError> {
         if !world.contains_resource::<ShadersMissing>() {
             return Err(CommandError::NoView(
                 "the engine runs without a GPU; `look` tells what is in view".into(),
@@ -92,6 +96,11 @@ impl Picture {
             camera: camera.id(),
             step: Step::Warming { frames: 0 },
         })
+    }
+
+    /// Nobody waits for it any more.
+    pub fn give_up(&self, world: &mut World) {
+        world.despawn(self.camera);
     }
 
     /// Called once a frame, until it gives the answer.
@@ -116,16 +125,19 @@ impl Picture {
                     .get::<RenderTarget>(self.camera)
                     .expect("made with one")
                     .clone();
+                let camera = self.camera;
                 (world.spawn(Screenshot(target))).observe(
-                    |captured: On<ScreenshotCaptured>, mut commands: Commands| {
-                        commands.insert_resource(Developed(captured.image.clone()));
+                    move |captured: On<ScreenshotCaptured>, mut commands: Commands| {
+                        let mut camera = commands.entity(camera);
+                        camera.try_insert(Developed(captured.image.clone()));
                     },
                 );
                 self.step = Step::Waiting;
                 Err(self)
             }
             Step::Waiting => {
-                let Some(Developed(image)) = world.remove_resource() else {
+                let developed = world.entity_mut(self.camera).take();
+                let Some(Developed(image)) = developed else {
                     return Err(self);
                 };
                 world.despawn(self.camera);

@@ -8,6 +8,7 @@ use std::process;
 use bevy::prelude::*;
 use locus_cook::{Did, Report, TARGETS};
 use locus_engine::execute::Inbox;
+use locus_engine::mind::worker;
 use locus_engine::script::{Project, typings};
 use locus_engine::server::{self, Server};
 use locus_engine::view::Editor;
@@ -87,6 +88,12 @@ fn scene_only(
 }
 
 fn main() -> AppExit {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == worker::ARGUMENT)
+    {
+        worker::run();
+    }
     let Some((run, scene)) = parse(std::env::args_os().skip(1)) else {
         eprintln!("{USAGE}");
         return AppExit::from_code(2);

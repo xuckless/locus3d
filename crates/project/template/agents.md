@@ -213,12 +213,23 @@ A `Character` above it does not walk while it lies, goes along with it, and walk
 
 - The tree is asked from the top ten times a second. Each thing to do is done, failed, or still at it. What is no longer asked has stopped, so what stands first takes over as soon as its `when` holds.
 - Each has exactly one of these. `first`: the first that does not fail. `all`: one after the other, until one fails. `best`: that which is worth most by its `score`. `any`: one by chance. `go`: `"noticed"`, `"home"` (where it began), `{"mark": "round"}`, the next of the entities of that name in its `marks`, or `{"wander": 8}`, somewhere within 8 metres of its home. `wait`: seconds, or two numbers that they are between. `call`: a function of its script. `emit`: a signal, with the id of whom it noticed. `animate`: parameters of its `AnimationGraph` or that of its model. `set`: its values.
+  `ask`: what the language model is asked that speaks for it, which then says something; with `choose`, a list of things to do with names, it does the one that the model picks. See "Speaking" below.
 - And any of these: `name`; `when`, all of which has to hold, all the time; `limit`, seconds after which it fails; `rest`, seconds before it can begin again. Until then it fails, and so does an `all` it is in; to pause between two strokes, `wait`.
 - A condition has one of `noticed` (a side, `""` for any; with `state` and `within`, metres), `value` (with `above` and `below`), `call` and `chance`, and `"not": true` turns it around.
 - A `score` is a list, multiplied: each has one of `value`, `noticed` (how certain it is), `distance` (to somebody of that side) and `call`, made 0 to 1 between `from` and `to`, which may be the lesser: `[{"distance": "player", "from": 20, "to": 2}, {"value": "anger", "to": 100}]`. What it is at counts a tenth more.
 - A function gets its own id and `{first, seconds, noticed, with}`: whether it begins now, how long it is at it, the id of whom it noticed, and what the file says in `with`. To `call` as a thing to do it answers true or nothing for done, false for failed, `"running"` to be asked again; as a condition true or false; in a `score` a number.
 - Scripts change its values with `set(id, "Behaviour", { values: { ...get(id, "Behaviour")!.values, health: 20 } })`.
 - What it thinks: `Thoughts` of the entity (`{"do": "get", "id": 7}`), with all that was asked, each with its `answer` and `why`. What is wrong with a file or missing on an entity, and where: `{"do": "behaviours"}`. A change of the file shows at once; one that is broken goes on as it was.
+
+## Speaking
+
+A `Persona` has a language model speak and choose for its entity: `{"Persona": {"about": "Ada, a tired guard of the north gate. She knows where the key is, and does not say it to strangers."}}`. The project's `mind.json` names the model; without the file there is none, and all must work without: a question then ends in "speechless" at once, and in a behaviour the next thing is done.
+
+- `{"do": "ask", "id": 7, "question": {"text": "Where is the key?", "by": "player"}}`, or `ask` in a script. The answer is spoken word by word as the last of the `lines` in its `Dialogue`, whose `state` is `Thinking`, `Speaking`, `Silent` or `Speechless`. Nothing waits for it. Its signals: "answered" with the text, "speechless" with why.
+- With `"choices": ["flee", "fight"]` it answers with one of them, in `choice` and with the signal "chose". Without `by` the text is an instruction and no line. `"sees": true` gives it a picture of what is before its eyes. `words` is about how many it may say.
+- In a behaviour, `{"ask": "What do you do?", "limit": 5, "choose": [{"name": "greet", "ask": "Greet the player."}, {"name": "hide", "go": "home"}]}` inside a `first`, with what it does otherwise after it.
+- `mind.json` for work and tests without a model: `{"stand_in": "answers.json"}`, and that file: `{"answers": [{"to": "key", "say": "What key?"}, {"to": "", "say": "Move along."}]}`; the first whose `to` is in the text is taken. For a model of your own, a GGUF file run by llama.cpp: `{"llama": {"model": "/path/model.gguf", "vision": "/path/mmproj.gguf", "server": "/path/llama-server"}}`; nothing is ever fetched.
+- A model answers when it can, so a playtest needs a recording: `{"do": "use_answers", "from": {"record": "talk.answers.jsonl"}}` before `pause`, and before each step that is to hear an answer `{"do": "questions", "wait": true}`. With `{"recorded": "talk.answers.jsonl"}` the same playtest then repeats to the tick, without the model. After a change of what is asked, record it anew.
 
 ## Scripts
 

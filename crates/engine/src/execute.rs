@@ -23,8 +23,8 @@ use crate::scene::{self, SceneFile};
 use crate::schema::schema;
 use crate::terrain::Along;
 use crate::{
-    TICK_HZ, action, brush, cells, data_file, environment, gizmo, input, instance, material, model,
-    nav, pointer, preview, script, signal, terrain,
+    TICK_HZ, action, brush, cells, data_file, environment, gizmo, input, instance, material, mind,
+    model, nav, pointer, preview, script, signal, terrain,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -181,6 +181,7 @@ fn waits(world: &mut World, command: &Command) -> bool {
             !script::checked(world)
         }
         Command::Preview { file } => !preview::ready(world, file),
+        Command::Questions { wait } => *wait && mind::waits(world),
         // Else the same question would have another answer a moment later.
         Command::Query { .. } => cells::are_coming(world),
         Command::Sculpt { id, .. } | Command::SplitTerrain { id, .. } => {
@@ -332,7 +333,12 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             material::set(world, file, &path, value, gesture)
         }
         Command::Preview { file } => preview::take(world, &file).map(Reply::Picture),
-        Command::Emit { .. } if mode == Mode::Edit => Err(CommandError::WrongMode(mode)),
+        Command::Emit { .. } | Command::Ask { .. } if mode == Mode::Edit => {
+            Err(CommandError::WrongMode(mode))
+        }
+        Command::Ask { id, question } => done(mind::ask(world, id, question).map(drop)),
+        Command::Questions { .. } => Ok(Reply::Questions(mind::list(world))),
+        Command::UseAnswers { from } => done(mind::use_answers(world, from)),
         Command::Emit { id, signal, data } => done(signal::emit(world, id, &signal, |_| data)),
         Command::Query {
             with,
@@ -441,6 +447,9 @@ fn only_looks(command: &Command) -> bool {
             | Command::Materials { .. }
             | Command::Preview { .. }
             | Command::Emit { .. }
+            | Command::Ask { .. }
+            | Command::Questions { .. }
+            | Command::UseAnswers { .. }
             | Command::Actions {}
             | Command::UseContext { .. }
             | Command::Rebind { .. }

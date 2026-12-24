@@ -226,6 +226,7 @@ export function tick(mine: Id[], dt: number): void {
     refused(() => locus.useContext("driving" as never, true));
     refused(() => locus.emit(99, "rang"));
     refused(() => locus.animate(2, { speed: 1, strike: true }));
+    refused(() => locus.ask(2, { text: "Who is there?", choices: ["a friend", "nobody"] }));
     console.error("one");
   } else if (ticks === 2) {
     say(locus.down("KeyW"), locus.pressed("KeyW"), locus.released("KeyW"), locus.down("MouseLeft"), locus.down("KeyS"), locus.pointer());
@@ -335,6 +336,7 @@ fn tick(mine: &[Id], dt: f32) {
     refused(use_context("driving", true));
     refused(emit(99, "rang", ()));
     refused(animate(2, &[("speed", 1.0), ("strike", 1.0)]));
+    refused(ask(2, json!({"text": "Who is there?", "choices": ["a friend", "nobody"]})));
     error!("one");
 }
 fn heard(this: Id, data: Value, from: Id) {
@@ -418,6 +420,7 @@ fn both_languages_have_every_function() {
         ),
         "Warn there is no entity 99",
         "Warn the entity has no AnimationGraph",
+        "Warn the entity has no Persona",
         "Error one",
         r#"Info heard 2 {"loud":true} 2"#,
         "Info heard 2 again 2",
