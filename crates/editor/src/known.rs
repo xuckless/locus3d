@@ -50,7 +50,7 @@ pub struct Branch {
 }
 
 /// The first of these types an entity has tells what it is, with an icon and a colour. A type the engine lacks is skipped.
-pub const ICONS: [(&str, &str, Tone); 29] = [
+pub const ICONS: [(&str, &str, Tone); 31] = [
     ("Instance", "clapperboard", Tone::Scene),
     ("Camera3d", "video", Tone::Camera),
     ("DirectionalLight", "sun", Tone::Light),
@@ -76,6 +76,8 @@ pub const ICONS: [(&str, &str, Tone); 29] = [
     ("Socket", "puzzle", Tone::Model),
     ("Shots", "list-video", Tone::Camera),
     ("Timeline", "chart-gantt", Tone::Camera),
+    ("Cells", "grid-3x3", Tone::Scene),
+    ("Cell", "square-dashed", Tone::Scene),
     ("Trigger", "square-dashed", Tone::Body),
     ("RigidBody", "weight", Tone::Body),
     ("Shape", "shapes", Tone::Mesh),
@@ -354,9 +356,10 @@ fn branches(parent: Option<Id>, under: &mut HashMap<Option<Id>, Vec<Id>>) -> Vec
 
 /// What to call an entity on screen.
 pub fn label(entity: &Entity) -> String {
-    match entity.name.as_deref() {
-        None | Some("") => format!("Entity {}", entity.id.0),
-        Some(name) => name.into(),
+    match (entity.name.as_deref(), entity.components.get("Cell")) {
+        (Some(name), _) if !name.is_empty() => name.into(),
+        (_, Some(cell)) => format!("Cell {}, {}", cell["x"], cell["z"]),
+        _ => format!("Entity {}", entity.id.0),
     }
 }
 
