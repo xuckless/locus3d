@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bevy::app::{FixedMainScheduleOrder, MainScheduleOrder};
+use bevy::app::MainScheduleOrder;
 use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin};
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
@@ -48,7 +48,6 @@ fn mark(app: &mut App) {
         all: BTreeMap::new(),
     });
     after!(MainScheduleOrder: First PreUpdate RunFixedMainLoop Update PostUpdate Last);
-    after!(FixedMainScheduleOrder: FixedFirst FixedPreUpdate FixedUpdate FixedPostUpdate FixedLast);
 }
 
 /// The same for the parts of the drawing, each up to where it ends.
