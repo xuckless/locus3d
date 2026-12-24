@@ -1,12 +1,14 @@
 //! Models as the cooker leaves them (`locus_cook`): the loader takes the cooked version of a file where there is one, and the
-//! file itself where there is none. That is then cooked in the background and takes its place between two frames. Nothing
-//! waits for it, and nothing but how fast and how smoothly a model is shown depends on it.
+//! file itself where there is none. That is then cooked in the background and takes its place between two frames. Only
+//! pictures wait for it, and nothing but how fast and how smoothly a model is shown depends on it.
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
@@ -78,10 +80,12 @@ impl Plugin for CookedPlugin {
         let kitchen = format(support).map(|format| {
             let (orders, asked) = channel();
             let (tell, done) = channel();
+            let cooking = Arc::new(AtomicUsize::new(0));
             let kitchen = Kitchen {
                 project: project.clone(),
                 format,
                 orders,
+                cooking: cooking.clone(),
             };
             // One that is there for a single picture would end before a model is cooked.
             if !draws {
@@ -89,6 +93,8 @@ impl Plugin for CookedPlugin {
                 app.insert_resource(Done {
                     reports: Mutex::new(done),
                     ready: Vec::new(),
+                    cooking,
+                    waited: None,
                 });
             }
             kitchen
@@ -103,6 +109,8 @@ struct Kitchen {
     format: Format,
     /// Files to be cooked, by their paths in the project.
     orders: Sender<String>,
+    /// How many of them are not shown yet as they are cooked.
+    cooking: Arc<AtomicUsize>,
 }
 
 struct Loader {
@@ -138,6 +146,7 @@ impl AssetLoader for Loader {
             project,
             format,
             orders,
+            cooking,
         }) = &self.kitchen
             && let Ok(file) = context.path().path().strip_prefix(project)
             && let Some(file) = file.to_str().map(str::to_owned)
@@ -157,8 +166,11 @@ impl AssetLoader for Loader {
                     }
                 }
                 Err(_) => {
-                    // Fails only when the engine is about to end.
-                    let _ = orders.send(file);
+                    // Fails only when the engine is about to end, or draws a single picture.
+                    cooking.fetch_add(1, Ordering::Relaxed);
+                    if orders.send(file).is_err() {
+                        cooking.fetch_sub(1, Ordering::Relaxed);
+                    }
                 }
             }
         }
@@ -191,24 +203,58 @@ pub struct Done {
     reports: Mutex<Receiver<Report>>,
     /// Those to be shown, once what they take the place of is there.
     ready: Vec<String>,
+    cooking: Arc<AtomicUsize>,
+    /// Since when a picture waits for them.
+    waited: Option<Instant>,
+}
+
+/// Whether a picture can be taken. Until a file is cooked its textures have no mips, and flicker from some metres on.
+pub fn settle(world: &mut World) -> bool {
+    /// Clients wait for an answer for two minutes, and a project may have hundreds of files.
+    const LONGEST: Duration = Duration::from_secs(60);
+    let is_swapping = model::is_swapping(world);
+    let Some(mut done) = world.get_resource_mut::<Done>() else {
+        return true;
+    };
+    let left = done.cooking.load(Ordering::Relaxed);
+    if left == 0 {
+        done.waited = None;
+        return !is_swapping;
+    }
+    let since = *done.waited.get_or_insert_with(Instant::now);
+    if since.elapsed() < LONGEST {
+        return false;
+    }
+    warn!(
+        "{left} models are still being cooked, and are drawn from their sources; `locus cook` does it ahead"
+    );
+    true
 }
 
 pub fn serve(world: &mut World) {
+    let mut done_with = 0;
     let mut done = world.resource_mut::<Done>();
-    let Done { reports, ready } = &mut *done;
+    let Done { reports, ready, .. } = &mut *done;
     for Report { file, did } in reports.get_mut().expect("nobody panics with it").try_iter() {
         match did {
             Did::Fresh { .. } | Did::Cooked { .. } => {
                 info!("{file} is cooked");
                 ready.push(file);
             }
-            Did::Failed { error } => warn!("{file} can't be cooked: {error}"),
+            Did::Failed { error } => {
+                done_with += 1;
+                warn!("{file} can't be cooked: {error}");
+            }
         }
     }
     let ready = std::mem::take(ready);
-    let waiting = ready
+    let count = ready.len();
+    let waiting: Vec<String> = ready
         .into_iter()
         .filter(|file| !model::swap(world, file))
         .collect();
-    world.resource_mut::<Done>().ready = waiting;
+    done_with += count - waiting.len();
+    let mut done = world.resource_mut::<Done>();
+    done.ready = waiting;
+    done.cooking.fetch_sub(done_with, Ordering::Relaxed);
 }

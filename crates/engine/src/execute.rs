@@ -26,9 +26,9 @@ use crate::schema::schema;
 use crate::shots::{self, Framing};
 use crate::terrain::{Along, patches};
 use crate::{
-    TICK_HZ, action, brush, cameras, cells, data_file, effect, environment, gizmo, input, instance,
-    kit, material, mind, model, nav, pointer, preview, replay, saves, script, signal, sound,
-    terrain,
+    TICK_HZ, action, brush, cameras, cells, cooked, data_file, effect, environment, gizmo, input,
+    instance, kit, material, mind, model, nav, pointer, preview, replay, saves, script, signal,
+    sound, terrain,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -296,7 +296,7 @@ fn observe(world: &mut World, command: Command) -> Progress {
         && environment::is_there(world.resource())
         && (!asks_for_ways(&command) || nav::settle(world))
         && (!matches!(command, Command::Screenshot { .. })
-            || patches::settle(world) && cells::far::settle(world));
+            || cooked::settle(world) && patches::settle(world) && cells::far::settle(world));
     if !is_there || !settled {
         return Progress::Later(Job::Settling(command));
     }
