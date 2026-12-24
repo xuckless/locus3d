@@ -337,6 +337,41 @@ class Bridge(unittest.TestCase):
         self.assertLess(worst[0], 0.0002, worst)
 
     @unittest.skipUnless(ENGINE.is_file(), "needs an engine: cargo build -p locus-engine, or LOCUS_ENGINE")
+    def test_a_walk_gets_on_by_its_root_and_tells_its_steps(self):
+        _, report = self.job(self.make("strider"))
+        self.assertEqual(report["files"][0]["state"], "written", report)
+        stride = read(self.project / "assets/models/strider.glb")[0]["animations"][0]
+        self.assertEqual(
+            stride["extras"]["locus"], {"events": [{"name": "footstep", "seconds": 0}, {"name": "footstep", "seconds": 0.5}]}
+        )
+        script = self.project / "scripts/ear.ts"
+        script.parent.mkdir()
+        script.write_text(
+            'import { get, set, type Id } from "locus";\n'
+            "export function tick(): void {}\n"
+            'export function step(self: Id): void { set(self, "Name", get(self, "Name") + "."); }\n'
+        )
+        do, _ = self.real_engine()
+        do("new_scene")
+        ear = do("spawn", components={"Name": "Ear", "Script": {"file": "scripts/ear.ts"}})
+        animation = {"name": "Stride", "root_motion": "Entity"}
+        hears = [{"signal": "footstep", "target": ear, "function": "step"}]
+        hero = do("spawn", components={"Model": "models/strider.glb", "Animation": animation, "Connections": hears})
+        do("pause")
+        do("step", ticks=1)
+        begins = places(do("query", fetch=["Transform"]))
+        do("step", ticks=120)
+        now = do("query", fetch=["Transform"])
+        there = places(now)
+        self.assertLess(math.dist(there["root"], (0, 0, -2.4)), 0.001, there["root"])
+        # After two whole rounds it stands as at the beginning, and further on.
+        hips = [part - gone for part, gone in zip(there["DEF-spine"], (0, 0, -2.4))]
+        self.assertLess(math.dist(hips, begins["DEF-spine"]), 0.001)
+        entity = next(entity for entity in now if entity["id"] == hero)["components"]["Transform"]["translation"]
+        self.assertLess(math.dist(entity, (0, 0, -2.4)), 0.001, entity)
+        self.assertEqual(do("get", id=ear)["name"], "Ear.....")
+
+    @unittest.skipUnless(ENGINE.is_file(), "needs an engine: cargo build -p locus-engine, or LOCUS_ENGINE")
     def test_a_save_shows_in_the_running_engine(self):
         blend = self.make("yard")
         model = self.project / "assets/models/yard.glb"

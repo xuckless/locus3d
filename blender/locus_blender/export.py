@@ -333,11 +333,27 @@ def textures_of(part):
             yield from textures_of(below)
 
 
-def finish(data, rigs):
+def moments_of(scene):
+    """What happens in each action by its pose markers, in seconds from its first frame."""
+    second = scene.render.fps / scene.render.fps_base
+    return {
+        action.name: [
+            {"name": marker.name, "seconds": (marker.frame - action.frame_range[0]) / second}
+            for marker in sorted(action.pose_markers, key=lambda marker: marker.frame)
+            if action.frame_range[0] <= marker.frame <= action.frame_range[1]
+        ]
+        for action in bpy.data.actions
+    }
+
+
+def finish(data, rigs, moments):
     """The .glb as the engine wants it, from the one of Blender's exporter."""
     size, _ = struct.unpack_from("<II", data, 12)
     gltf = json.loads(data[20 : 20 + size])
     tidy(gltf)
+    for animation in gltf.get("animations", []):
+        if events := moments.get(animation["name"]):
+            animation.setdefault("extras", {})[COMPONENTS] = {"events": events}
     one_map(gltf)
     blob = skeleton.hang(gltf, data[28 + size :], rigs)
     text = json.dumps(gltf, ensure_ascii=False, separators=(",", ":")).encode()
@@ -365,7 +381,7 @@ def write(file):
                 made = Path(directory, "made.glb")
                 chosen = {"collection": file.collection.name} if file.collection else {}
                 bpy.ops.export_scene.gltf(filepath=str(made), **chosen, **OPTIONS)
-                data = finish(made.read_bytes(), rigs)
+                data = finish(made.read_bytes(), rigs, moments_of(file.scene))
         is_new = projects.replace(file.project / "assets" / file.path, data, file.project)
         row["state"] = "written" if is_new else "unchanged"
     except (Trouble, OSError, RuntimeError, ValueError) as error:

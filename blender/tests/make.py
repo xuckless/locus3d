@@ -93,6 +93,13 @@ def character():
     make()
 
 
+def strider():
+    """One whose walk moves its root."""
+    from character import make, stride
+
+    make({"Stride": stride})
+
+
 def materials():
     """One of glTF's own, one that is not, on two meshes and beside another, and what can't come over."""
     context.scene.locus_export.bake_size = 64

@@ -177,11 +177,25 @@ def wave(rig, _body):
         key(rig, "head", frame, rotation=turn((0, 1, 0), 15 * up))
 
 
+def stride(rig, body):
+    """The walk again, but it gets on: 1.2 m in its second, by the root, which is to come over for that. Each foot tells
+    when it comes down."""
+    rig.data.bones["root"].use_deform = True
+    walk(rig, body)
+    for frame in (1, 25):
+        key(rig, "root", frame, (0, -0.05 * (frame - 1), 0))
+    curves = rig.animation_data.action.fcurve_ensure_for_datablock(rig, 'pose.bones["root"].location', index=1)
+    for point in curves.keyframe_points:
+        point.interpolation = "LINEAR"
+    for frame in (1, 13):
+        rig.animation_data.action.pose_markers.new("footstep").frame = frame
+
+
 # The last one stays the one in use; the exporter alone would drop the shape keys of the others.
 ACTIONS = {"Walk": walk, "Wave": wave}
 
 
-def make():
+def make(actions=ACTIONS):
     rig = rigged()
     body = body_around(rig)
     dress(body)
@@ -191,7 +205,7 @@ def make():
         rig.pose.bones[f"upper_arm_parent{side}"]["IK_FK"] = 1.0
     for owner in (rig, body.data.shape_keys):
         owner.animation_data_create()
-    for name, animate in ACTIONS.items():
+    for name, animate in actions.items():
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
         rig.animation_data.action = action
