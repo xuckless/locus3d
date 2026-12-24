@@ -63,6 +63,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Joint limits of our own, as Avian's spherical ones measure wrong
 - [ ] Report those to Avian: swing is measured on the wrong axis, twist is distorted at large swing (`spikes/ragdoll/README.md`)
 - [x] What 12 substeps cost: 0.1 ms a tick without, 1 ms with 20 ragdolls; only while one is awake (`spikes/ragdoll/README.md`)
+- [ ] A `Character` on one box of 5 km loses the ground for single ticks, near the middle too; it rises 1 mm and stands again. The normal that comes back wobbles by up to 1.5 degrees, once by 19. On a box of 400 m it does not; it is the shape cast against a very large form (parry), not the moving zero
 - [ ] Motion matching
 
 ## Phase 4: World and look
@@ -83,9 +84,10 @@ Begun: terrain and sky (branch `world`).
 - [x] Brushes in the editor's view for sculpting and painting, with a ring on the ground
 - [x] `Scatter`: copies of a `Model` by density, slope, height and seed, which follow the ground
 - [ ] Terrain, further: scatter from Geometry Nodes; cooked pictures for its surfaces, which take the GPU four times the memory; brushes/CSG ported from Jackdaw
-- [ ] Streaming: a world cut into cells by a grid, in files of their own; loaded and let go around whoever looks or plays, off the main thread, without a stutter; ids, references, signals and saves hold across cells; terrain in tiles
+- [x] Streaming: a world cut into cells by a grid (`Cells`), in files of their own; loaded and let go around whoever looks or plays, read on other threads, made a few milliseconds a frame; ids, references, signals, undo and saves hold across cells
+- [ ] Streaming, further: terrain in tiles, with its pictures compressed by the cooker; putting a full cell of a running game away takes up to 6 ms at once; `Cells` in an `Instance`; the cells drawn in the editor
 - [ ] Far things: levels of detail for every model, made by the cooker; whole cells as one far mesh (HLOD); far trees as pictures
-- [ ] Large coordinates: no shaking 100 km from the middle, in physics and picture
+- [x] Large coordinates: no shaking 100 km from the middle, in physics and picture. The engine's own zero moves along with the camera (`origin.rs`), unseen from outside; `big_space` would have made every Transform another, and Avian does not know it
 - [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget
 - [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles
 - [ ] Ray tracing on the desktop (Solari): light that bounces, soft shadows, reflections, with a denoiser of a permissive licence; a choice in `Environment`, and the plain picture wherever the GPU can't

@@ -2,7 +2,8 @@
 //! where they were, and forgets.
 //!
 //! Each one looks a few times a second, in the ticks that its id gives it, all side by side from how things are at the end
-//! of the tick, so that the same game notices the same.
+//! of the tick, so that the same game notices the same. Places are in the world, which is where the engine's zero can't
+//! change them; only the rays go from where that is now.
 
 use std::f32::consts::TAU;
 
@@ -10,6 +11,7 @@ use avian3d::prelude::{
     Collider, ColliderOf, LinearVelocity, SimpleCollider, SpatialQuery, SpatialQueryFilter,
 };
 use bevy::ecs::system::SystemState;
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 use locus_protocol::Id;
@@ -22,6 +24,7 @@ use crate::ids::{Ids, SceneId};
 use crate::look::Selection;
 use crate::mode::Game;
 use crate::nav::Lines;
+use crate::origin::{Origin, true_place};
 use crate::signal;
 
 /// Ticks between two looks.
@@ -100,7 +103,7 @@ pub struct Notice {
     pub by: Sense,
     /// From 0 to 1. It grows while it is seen and goes down again after that.
     pub certainty: f32,
-    /// Where it was last.
+    /// Where in the world it was last.
     pub place: Vec3,
     /// How it moved then, in metres a second.
     pub velocity: Vec3,
@@ -177,7 +180,8 @@ struct Seen {
     id: Id,
     entity: Entity,
     presence: Presence,
-    middle: Vec3,
+    /// In the world.
+    middle: DVec3,
     /// Half of its height.
     half: f32,
     velocity: Vec3,
@@ -189,7 +193,8 @@ struct Watcher {
     entity: Entity,
     senses: Senses,
     noticed: Noticed,
-    eyes: Vec3,
+    /// In the world.
+    eyes: DVec3,
     ahead: Vec3,
 }
 
@@ -203,12 +208,12 @@ pub fn notice(world: &mut World, space: &mut SystemState<SpatialQuery>) {
     let mut watchers: Vec<Watcher> = (watchers.iter(world))
         .filter(|(id, ..)| (now + id.0.0).is_multiple_of(EVERY))
         .map(|(id, entity, senses, noticed)| {
-            let at = place(world, entity);
+            let at = true_place(world, entity);
             Watcher {
                 id: id.0,
                 entity,
-                eyes: at.transform_point(senses.eyes),
-                ahead: at.forward().into(),
+                eyes: at.transform_point3(senses.eyes.as_dvec3()),
+                ahead: at.transform_vector3(DVec3::NEG_Z).as_vec3(),
                 senses: senses.clone(),
                 noticed: noticed.clone(),
             }
@@ -249,13 +254,14 @@ fn present(world: &mut World) -> Vec<Seen> {
     )>();
     let mut present: Vec<Seen> = (present.iter(world))
         .map(|(id, entity, presence, form, velocity)| {
-            let place = place(world, entity).compute_transform();
-            let form = form.map(|form| form.aabb(place.translation, place.rotation, 0.0));
+            let turn = place(world, entity).rotation();
+            let form = form.map(|form| form.aabb(Vec3::ZERO, turn, 0.0));
+            let middle = form.map_or(Vec3::ZERO, |form| form.center());
             Seen {
                 id: id.0,
                 entity,
                 presence: presence.clone(),
-                middle: form.map_or(place.translation, |form| form.center()),
+                middle: true_place(world, entity).translation + middle.as_dvec3(),
                 half: form.map_or(0.0, |form| form.size().y / 2.0),
                 velocity: velocity.map_or(Vec3::ZERO, |velocity| velocity.0),
             }
@@ -284,7 +290,8 @@ fn sense(world: &World, space: &SpatialQuery, watcher: &Watcher, all: &[Seen]) -
             Ok(_) => (Sense::Touch, 1.0),
             Err(_) => {
                 let part = sees(world, space, watcher, &own, seen);
-                let near = 1.0 - 0.8 * watcher.eyes.distance(seen.middle) / senses.sight.max(0.01);
+                let far = watcher.eyes.distance(seen.middle) as f32;
+                let near = 1.0 - 0.8 * far / senses.sight.max(0.01);
                 (
                     Sense::Sight,
                     part * near * PAUSE / senses.reaction.max(0.001),
@@ -309,7 +316,7 @@ fn sense(world: &World, space: &SpatialQuery, watcher: &Watcher, all: &[Seen]) -
             _ => (notice.certainty + gain).min(1.0),
         };
         notice.by = by;
-        notice.place = seen.middle;
+        notice.place = seen.middle.as_vec3();
         notice.velocity = seen.velocity;
         notice.age = 0.0;
         if notice.certainty >= 1.0 {
@@ -348,7 +355,8 @@ fn sees(
 ) -> f32 {
     /// Its middle, near its top and near its bottom, by the half of its height.
     const LOOKS: [f32; 3] = [0.0, 0.8, -0.8];
-    let to = seen.middle - watcher.eyes;
+    let to = (seen.middle - watcher.eyes).as_vec3();
+    let eyes = (watcher.eyes - world.resource::<Origin>().0.as_dvec3()).as_vec3();
     let senses = &watcher.senses;
     if seen.presence.visible == 0.0
         || to.length() > senses.sight
@@ -364,7 +372,7 @@ fn sees(
         let to = to + Vec3::Y * seen.half * **up;
         Dir3::new(to).is_ok_and(|way| {
             space
-                .cast_ray_predicate(watcher.eyes, way, to.length(), true, own, &in_the_way)
+                .cast_ray_predicate(eyes, way, to.length(), true, own, &in_the_way)
                 .is_none()
         })
     };
@@ -411,7 +419,8 @@ fn outlines(world: &mut World) -> Vec<Outline> {
         let cone = arcs.into_iter().chain([rim.collect()]);
         all.extend(cone.map(|line| (line, color(NoticeState::Suspected))));
         for notice in world.get::<Noticed>(entity).iter().flat_map(|all| &all.0) {
-            let (at, up) = (notice.place, Vec3::Y * 0.5);
+            let at = notice.place - world.resource::<Origin>().0;
+            let up = Vec3::Y * 0.5;
             all.push((vec![eyes, at, at + up, at - up], color(notice.state)));
         }
     }

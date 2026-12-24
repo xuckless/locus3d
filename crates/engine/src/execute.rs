@@ -6,20 +6,23 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
-use locus_protocol::{Command, CommandError, Id, Mode, Reply, Status, Stroke, Tool, Type};
+use locus_protocol::{
+    Command, CommandError, Hit, Id, Mode, Picked, Reply, Status, Stroke, Tool, Type, Viewpoint,
+};
 
 use crate::animation::pose::{self, Posed};
 use crate::author::Authored;
 use crate::edit::{self, Gesture, History};
 use crate::look::{self, Selection};
 use crate::mode::{self, Game, Order};
+use crate::origin::Origin;
 use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
 use crate::terrain::Along;
 use crate::{
-    TICK_HZ, action, brush, environment, gizmo, graph, input, instance, material, model, nav,
-    pointer, preview, script, signal, terrain,
+    TICK_HZ, action, brush, cells, environment, gizmo, graph, input, instance, material, model,
+    nav, pointer, preview, script, signal, terrain,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -174,6 +177,8 @@ fn waits(world: &mut World, command: &Command) -> bool {
         }
         Command::Scripts {} | Command::Connections {} => !script::checked(world),
         Command::Preview { file } => !preview::ready(world, file),
+        // Else the same question would have another answer a moment later.
+        Command::Query { .. } => cells::are_coming(world),
         Command::Sculpt { id, .. } => brush::waits(world) || terrain::waits(world, *id),
         // What was done by hand before it comes first.
         _ => !only_looks(command) && brush::waits(world),
@@ -228,7 +233,8 @@ fn step(world: &mut World, ticks: u32) -> Progress {
 /// Answers a command that depends on where things are seen, once that is settled.
 fn observe(world: &mut World, command: Command) -> Progress {
     let settled = world.resource::<Desk>().settled == Some(moment(world));
-    let is_there = model::settle(world)
+    let is_there = cells::settle(world, &command)
+        && model::settle(world)
         && material::settle(world)
         && terrain::settle(world)
         && !brush::waits(world)
@@ -237,21 +243,47 @@ fn observe(world: &mut World, command: Command) -> Progress {
     if !is_there || !settled {
         return Progress::Later(Job::Settling(command));
     }
+    let origin = world.resource::<Origin>().0;
+    let to_here = |place: [f32; 3]| (Vec3::from(place) - origin).to_array();
+    let to_world = |place: [f32; 3]| (Vec3::from(place) + origin).to_array();
+    let viewpoint = |from: Viewpoint| Viewpoint {
+        eye: to_here(from.eye),
+        at: to_here(from.at),
+    };
     Progress::Done(match command {
-        Command::Pick { x, y } => look::pick(world, vec2(x, y)).map(Reply::Picked),
-        Command::Look { from } => look::look(world, from).map(Reply::Seen),
+        Command::Pick { x, y } => look::pick(world, vec2(x, y)).map(|picked| {
+            Reply::Picked(picked.map(|picked| Picked {
+                point: to_world(picked.point),
+                ..picked
+            }))
+        }),
+        Command::Look { from } => look::look(world, from.map(viewpoint)).map(Reply::Seen),
         Command::Cast { from, direction } => {
-            look::cast(world, from.into(), direction.into()).map(Reply::Hit)
+            let hit = look::cast(world, to_here(from).into(), direction.into());
+            hit.map(|hit| {
+                Reply::Hit(hit.map(|hit| Hit {
+                    point: to_world(hit.point),
+                    ..hit
+                }))
+            })
         }
         Command::Focus { ids } => pointer::focus(world, &ids).map(|()| Reply::Done),
         Command::Navmeshes {} => Ok(Reply::Navmeshes(nav::list(world))),
         Command::Path { from, to, navmesh } => {
-            nav::path(world, from.into(), to.into(), navmesh).map(Reply::Path)
+            let ends = [from, to].map(|end| to_here(end).into());
+            nav::path(world, ends, navmesh).map(|mut path| {
+                for at in &mut path.points {
+                    at.point = to_world(at.point);
+                }
+                Reply::Path(path)
+            })
         }
-        Command::Screenshot { path, from } => match Picture::start(world, path, from) {
-            Ok(picture) => return Progress::Later(Job::Picture(picture)),
-            Err(error) => Err(error),
-        },
+        Command::Screenshot { path, from } => {
+            match Picture::start(world, path, from.map(viewpoint)) {
+                Ok(picture) => return Progress::Later(Job::Picture(picture)),
+                Err(error) => Err(error),
+            }
+        }
         _ => unreachable!("execute sends only the commands above here"),
     })
 }
@@ -285,6 +317,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         } => done(pose::show(world, id, animation, seconds)),
         Command::Live { model, nodes } => done(instance::show_live(world, &model, &nodes)),
         Command::Graphs {} => Ok(Reply::Graphs(graph::list(world))),
+        Command::Cells {} => Ok(Reply::Cells(cells::list(world))),
         Command::Materials { id, file } => {
             material::list(world, id, file.as_deref()).map(Reply::Materials)
         }
@@ -300,7 +333,8 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             fetch,
         } => query(world, &with, &without, &fetch),
         Command::Get { id } => {
-            let found = edit::read(world, id).ok_or(CommandError::NoEntity(id));
+            let found = edit::read(world, id).or_else(|| cells::look_up(world, id));
+            let found = found.ok_or(CommandError::NoEntity(id));
             found.map(|record| Reply::Entity(edit::show(world, id, record, |_| true)))
         }
         Command::Spawn { .. }
@@ -318,15 +352,13 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             along,
             radius,
             strength,
-        } => terrain::sculpt(
-            world,
-            id,
-            brush,
-            Along::Line(&along),
-            radius,
-            strength,
-            gesture,
-        ),
+        } => {
+            let origin = world.resource::<Origin>().0;
+            let along = along.iter().map(|at| (Vec3::from(*at) - origin).to_array());
+            let along: Vec<_> = along.collect();
+            let along = Along::Line(&along);
+            terrain::sculpt(world, id, brush, along, radius, strength, gesture)
+        }
         Command::Undo {} => edit::undo(world),
         Command::Redo {} => edit::redo(world),
         Command::Play {} => go(world, Order::Play),
@@ -396,6 +428,7 @@ fn only_looks(command: &Command) -> bool {
             | Command::Pose { .. }
             | Command::Live { .. }
             | Command::Graphs {}
+            | Command::Cells {}
             | Command::Materials { .. }
             | Command::Preview { .. }
             | Command::Emit { .. }

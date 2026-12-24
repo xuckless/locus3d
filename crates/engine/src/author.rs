@@ -2,6 +2,7 @@
 //! everything else on an entity is derived from them.
 
 use std::any::TypeId;
+use std::sync::Arc;
 
 use bevy::ecs::reflect::ReflectComponent;
 use bevy::prelude::*;
@@ -28,8 +29,9 @@ pub struct Kind {
     pub brings: Components,
 }
 
-#[derive(Resource, Default)]
-pub struct Authored(Vec<Kind>);
+/// All of them. A clone, for another thread, is of the same.
+#[derive(Resource, Clone, Default)]
+pub struct Authored(Arc<Vec<Kind>>);
 
 pub trait Author {
     /// Makes a component type one that people and agents put on entities. It needs `#[reflect(Component, Default)]`.
@@ -51,7 +53,8 @@ impl Author for App {
     ) -> &mut Self {
         self.register_type::<T>().init_resource::<Authored>();
         let mut kinds = self.world_mut().resource_mut::<Authored>();
-        kinds.0.push(Kind {
+        let kinds = kinds.all();
+        kinds.push(Kind {
             type_id: TypeId::of::<T>(),
             path: T::type_path(),
             name: T::short_type_path(),
@@ -59,8 +62,8 @@ impl Author for App {
             check: Box::new(move |value| check(value.downcast_mut().expect("the kind's own type"))),
             brings: Components::new(),
         });
-        let shorts: Vec<_> = kinds.0.iter().map(|kind| kind.short).collect();
-        for kind in &mut kinds.0 {
+        let shorts: Vec<_> = kinds.iter().map(|kind| kind.short).collect();
+        for kind in kinds {
             let shared = shorts.iter().filter(|short| **short == kind.short).count() > 1;
             kind.name = if shared { kind.path } else { kind.short };
         }
@@ -69,6 +72,10 @@ impl Author for App {
 }
 
 impl Authored {
+    fn all(&mut self) -> &mut Vec<Kind> {
+        Arc::get_mut(&mut self.0).expect("types are made authored before the engine runs")
+    }
+
     pub fn kinds(&self) -> &[Kind] {
         &self.0
     }
@@ -101,7 +108,7 @@ impl Authored {
                 let entity = entity.id();
                 let mut brings = kinds.capture(&registry, world.entity(entity));
                 brings.remove(kinds.0[index].name);
-                kinds.0[index].brings = brings;
+                kinds.all()[index].brings = brings;
                 world.despawn(entity);
             }
         });
@@ -213,14 +220,18 @@ fn default_of(registry: &TypeRegistry, kind: &Kind) -> Box<dyn Reflect> {
 }
 
 pub fn to_json(registry: &TypeRegistry, value: &dyn PartialReflect) -> Value {
-    let mut json = serde_json::to_value(TypedReflectSerializer::new(value, registry))
+    let json = serde_json::to_value(TypedReflectSerializer::new(value, registry))
         .expect("a reflected type that can't be written as JSON was registered as authored");
-    shorten(&mut json);
-    json
+    shorten(json)
 }
 
 /// Writes an `f32` with the digits it needs, 0.8 and not 0.800000011920929. It reads back as the same `f32`.
-fn shorten(json: &mut Value) {
+pub fn shorten(mut json: Value) -> Value {
+    shorten_in(&mut json);
+    json
+}
+
+fn shorten_in(json: &mut Value) {
     match json {
         Value::Number(number) if number.is_f64() => {
             let exact = number.as_f64().expect("asked above");
@@ -233,8 +244,8 @@ fn shorten(json: &mut Value) {
                 *json = short.into();
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(shorten),
-        Value::Object(fields) => fields.values_mut().for_each(shorten),
+        Value::Array(items) => items.iter_mut().for_each(shorten_in),
+        Value::Object(fields) => fields.values_mut().for_each(shorten_in),
         _ => {}
     }
 }

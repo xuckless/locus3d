@@ -29,7 +29,7 @@ pub use host::wit::input::Moment;
 use crate::ids::{Ids, SceneId};
 use crate::mode::Game;
 use crate::signal::{self, Call, Connections, Signals};
-use crate::{execute, model, nav, server, terrain};
+use crate::{cells, execute, model, nav, server, terrain};
 use build::{Artifact, LANGUAGES, unplaced};
 use wasm::Wasm;
 
@@ -407,6 +407,9 @@ fn script_of(world: &World, id: Id) -> Option<&str> {
 
 /// Why a signal can't call a function of an entity.
 fn trouble(world: &World, scripts: &Scripts, target: Id, function: &str) -> Option<String> {
+    if cells::away(world, target).is_some() {
+        return None;
+    }
     if world.resource::<Ids>().get(target).is_none() {
         return Some(CommandError::NoEntity(target).to_string());
     }
@@ -426,6 +429,10 @@ fn trouble(world: &World, scripts: &Scripts, target: Id, function: &str) -> Opti
 pub fn deliver(world: &mut World) {
     with(world, |world, scripts| {
         while let Some(call) = signal::next(world) {
+            if cells::away(world, call.target).is_some() {
+                signal::keep(world, call);
+                continue;
+            }
             let name = script_of(world, call.target).map(str::to_owned);
             if let Some(name) = &name
                 && scripts.files.get(name).is_none_or(File::is_awaited)

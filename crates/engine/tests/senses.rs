@@ -242,6 +242,83 @@ fn it_repeats_to_the_tick() {
 }
 
 #[test]
+fn it_notices_the_same_far_away() {
+    let run = |x: f32| {
+        let mut engine = Engine::new();
+        engine.call(json!({"do": "new_scene"}));
+        // The engine's zero goes where the camera is.
+        engine.spawn(json!({"Camera3d": {}, "Transform": {"translation": [x, 5, 9]}}));
+        let watcher = engine.spawn(body(json!({"Senses": {}}), [x, 0.0, 0.0]));
+        let ahead = engine.spawn(body(json!({"Presence": {}}), [x + 3.0, 0.0, -11.0]));
+        engine.spawn(body(json!({"Presence": {}}), [x - 2.5, 0.0, -14.0]));
+        engine.spawn(json!({"Solid": {"Of": {"Cuboid": {"size": [3, 1, 0.5]}}}, "RigidBody": "Static", "Transform": {"translation": [x - 2.0, -0.5, -9.0]}}));
+        engine.call(json!({"do": "pause"}));
+        let mut all = Vec::new();
+        for at in 0..40 {
+            if at == 25 {
+                engine.call(json!({"do": "set", "id": ahead, "component": "Transform", "path": "translation.z", "value": 9}));
+            }
+            engine.call(json!({"do": "step", "ticks": 4}));
+            let mut noticed = engine.get(watcher).components["Noticed"].clone();
+            for notice in noticed.as_array_mut().unwrap() {
+                let along = notice["place"][0].as_f64().unwrap() - f64::from(x);
+                notice["place"][0] = json!(along);
+            }
+            all.push(noticed);
+        }
+        let last = all.last().unwrap().as_array().unwrap().len();
+        assert_eq!(last, 2, "{all:?}");
+        all
+    };
+    assert_eq!(run(0.0), run(102_400.0));
+}
+
+#[test]
+fn it_keeps_what_it_knows_when_cells_go_and_come() {
+    let mut engine = Engine::new();
+    let ear = Ear::new(&mut engine, &SIGNALS);
+    let camera = engine.spawn(json!({"Camera3d": {}, "Transform": {"translation": [0, 5, 0]}}));
+    let cells = engine.spawn(json!({"Cells": {"size": 64, "reach": 100}}));
+    let mut put = |components: Value| match engine
+        .call(json!({"do": "spawn", "parent": cells, "components": components}))
+    {
+        locus_protocol::Reply::Spawned(id) => id,
+        other => panic!("{other:?}"),
+    };
+    // They are 180 m apart, each in a cell of its own, and it can see so far.
+    let watches = json!({"Senses": {"sight": 400, "cone": 360, "memory": 2}, "Connections": ear.connections()});
+    let sleeper = put(body(watches, [200.0, 0.0, 0.0]));
+    let seen = put(body(json!({"Presence": {}}), [20.0, 0.0, 0.0]));
+    let go = |engine: &mut Engine, x: f32, ticks: u32| {
+        engine.call(json!({"do": "set", "id": camera, "component": "Transform", "path": "translation.x", "value": x}));
+        engine.call(json!({"do": "step", "ticks": ticks}));
+    };
+    engine.call(json!({"do": "pause"}));
+    // Between them both are there.
+    go(&mut engine, 110.0, 90);
+    let id = seen.0;
+    assert_eq!(ear.heard(&mut engine), format!("noticed:{id}"));
+    // The sleeper is away for longer than it remembers. For it no time goes by.
+    go(&mut engine, 0.0, 300);
+    assert_eq!(ear.heard(&mut engine), format!("noticed:{id}"));
+    go(&mut engine, 110.0, 30);
+    assert_eq!(ear.heard(&mut engine), format!("noticed:{id}"));
+    // Now the other is away. It is remembered where it was, then forgotten, and noticed as the same one again.
+    go(&mut engine, 260.0, 60);
+    let noticed = engine.get(sleeper).components["Noticed"].clone();
+    assert_eq!(
+        (&noticed[0]["state"], &noticed[0]["place"]),
+        (&json!("Remembered"), &json!([20.0, 0.0, 0.0]))
+    );
+    go(&mut engine, 260.0, 120);
+    go(&mut engine, 110.0, 90);
+    assert_eq!(
+        ear.heard(&mut engine),
+        format!("noticed:{id} unseen:{id} forgotten:{id} noticed:{id}")
+    );
+}
+
+#[test]
 fn what_no_senses_can_be_is_refused() {
     let mut engine = Engine::new();
     for wrong in [

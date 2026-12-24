@@ -41,13 +41,18 @@ impl Stage {
     }
 
     fn walker(&mut self, at: [f32; 3], goal: Value) -> Id {
+        let walker = self.walks(at, goal);
+        self.engine.spawn(walker)
+    }
+
+    fn walks(&self, at: [f32; 3], goal: Value) -> Value {
         let connections = self.ear.connections();
-        self.engine.spawn(json!({
+        json!({
             "Navigator": {"goal": goal},
             "Solid": {"Of": {"Capsule": {"radius": 0.3, "length": 1.2}}},
             "Transform": {"translation": [at[0], at[1] + FEET, at[2]]},
             "Connections": connections,
-        }))
+        })
     }
 
     /// Something that tells the ear what it emits.
@@ -365,4 +370,157 @@ fn what_no_navigator_can_be_is_refused() {
     ] {
         engine.refused(json!({"do": "spawn", "components": {"Navigator": wrong}}));
     }
+}
+
+#[test]
+fn it_goes_on_when_the_zero_moves() {
+    let run = || {
+        let mut stage = Stage::new();
+        stage
+            .engine
+            .spawn(slab([80.0, 1.0, 9.0], [2060.0, -0.5, 5.5]));
+        stage
+            .engine
+            .spawn(slab([1.0, 3.0, 6.0], [2070.0, 1.5, 4.0]));
+        stage.engine.spawn(
+            json!({"Navmesh": {"size": [84, 12, 24]}, "Transform": {"translation": [2060, 0, 0]}}),
+        );
+        let who = stage.walker([2035.0, 0.0, 2.0], json!({"Place": [2080.0, 0, 2]}));
+        stage
+            .engine
+            .spawn(json!({"Camera3d": {}, "Follow": {"target": who}}));
+        stage.engine.call(json!({"do": "pause"}));
+        stage.step(10);
+        let mut all = Vec::new();
+        let mut next: Vec<Value> = Vec::new();
+        while stage.state(who) == "Walking" {
+            let components = stage.engine.get(who).components;
+            let place = components["Route"]["next"].clone();
+            if !next.contains(&place) {
+                next.push(place);
+            }
+            all.push(components);
+            stage.step(1);
+        }
+        assert_eq!(stage.state(who), "Arrived");
+        assert_eq!(stage.heard(), format!("arrived:{}", who.0));
+        let origin = stage
+            .engine
+            .0
+            .world()
+            .resource::<locus_engine::origin::Origin>()
+            .0;
+        assert!(origin.x > 0.0, "it did move");
+        // Three on the way around the wall, and the goal, each the same to the last digit from both zeros.
+        assert_eq!(next.len(), 4, "{next:?}");
+        all
+    };
+    assert!(run() == run(), "it repeats");
+}
+
+#[test]
+fn the_line_at_a_link_stays_when_the_zero_moves() {
+    let run = |moves: bool| {
+        let mut stage = Stage::new();
+        for z in [5.5, -5.5] {
+            stage
+                .engine
+                .spawn(slab([20.0, 1.0, 9.0], [2040.0, -0.5, z]));
+        }
+        // Two navmeshes that count from different middles, for walkers of two sizes.
+        for (radius, z) in [(0.3, 0.0), (0.5, 4.0)] {
+            stage.engine.spawn(json!({"Navmesh": {"size": [24, 12, 32], "radius": radius}, "Transform": {"translation": [2040, 0, z]}}));
+        }
+        stage.link(
+            json!({"to": [0, 0, -3.2], "by": "Jump"}),
+            [2040.0, 0.0, 1.6],
+        );
+        let camera = stage
+            .engine
+            .spawn(json!({"Camera3d": {}, "Transform": {"translation": [2040, 5, 0]}}));
+        let all: Vec<Id> = (0..8)
+            .map(|at| {
+                let place = |side: f32| {
+                    [
+                        2037.0 + (at / 2) as f32 * 2.0,
+                        0.0,
+                        side * (4.5 + (at % 2) as f32 * 2.0),
+                    ]
+                };
+                let mut walker = stage.walks(place(1.0), json!({"Place": place(-1.0)}));
+                if at % 2 == 1 {
+                    walker["Solid"] = json!({"Of": {"Capsule": {"radius": 0.5, "length": 0.8}}});
+                }
+                stage.engine.spawn(walker)
+            })
+            .collect();
+        stage.engine.call(json!({"do": "pause"}));
+        for part in 0..12 {
+            stage.step(75);
+            if moves {
+                let x = if part % 2 == 0 { 2060 } else { -100 };
+                stage.set(camera, "Transform", "translation.x", json!(x));
+                stage.step(1);
+                let world = stage.engine.0.world();
+                let zero = world.resource::<locus_engine::origin::Origin>().0;
+                assert_eq!(zero.x > 0.0, x > 0, "it did move");
+            }
+        }
+        for id in &all {
+            assert_eq!(stage.state(*id), "Arrived", "{:?}", stage.feet(*id));
+        }
+        assert!(!stage.heard().contains("blocked"));
+    };
+    run(false);
+    run(true);
+}
+
+#[test]
+fn it_goes_on_when_its_cell_comes_back() {
+    let mut stage = Stage::new();
+    let camera = stage
+        .engine
+        .spawn(json!({"Camera3d": {}, "Transform": {"translation": [500, 5, 0]}}));
+    let cells = stage
+        .engine
+        .spawn(json!({"Cells": {"size": 64, "reach": 100}}));
+    stage.engine.spawn(
+        json!({"Navmesh": {"size": [30, 12, 24]}, "Transform": {"translation": [500, 0, 0]}}),
+    );
+    let walks = stage.walks([490.0, 0.0, 0.0], json!({"Place": [509.0, 0, 0]}));
+    let mut put = |components: Value| {
+        let spawn = json!({"do": "spawn", "parent": cells, "components": components});
+        match stage.engine.call(spawn) {
+            locus_protocol::Reply::Spawned(id) => id,
+            other => panic!("{other:?}"),
+        }
+    };
+    put(slab([24.0, 1.0, 9.0], [500.0, -0.5, 0.0]));
+    let who = put(walks);
+    let heard = format!("arrived:{}", who.0);
+    let run = |stage: &mut Stage| {
+        let leave = |stage: &mut Stage| {
+            for x in [0, 500] {
+                stage.set(camera, "Transform", "translation.x", json!(x));
+                stage.step(30);
+            }
+        };
+        stage.engine.call(json!({"do": "pause"}));
+        stage.step(60);
+        assert_eq!(stage.state(who), "Walking");
+        leave(stage);
+        assert_eq!(stage.state(who), "Walking");
+        assert_eq!(stage.heard(), "");
+        stage.until(who, "Arrived");
+        assert_eq!(stage.heard(), heard);
+        leave(stage);
+        assert_eq!(
+            (stage.state(who), stage.heard()),
+            ("Arrived".into(), heard.clone())
+        );
+        let end = stage.feet(who);
+        stage.engine.call(json!({"do": "stop"}));
+        end
+    };
+    assert_eq!(run(&mut stage), run(&mut stage), "it repeats");
 }

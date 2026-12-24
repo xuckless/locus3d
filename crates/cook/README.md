@@ -16,7 +16,7 @@ The pictures of a material file (`crates/engine/src/material.rs`) are cooked the
 | | |
 | --- | --- |
 | Tangents | For meshes with a normal map and none of their own, as Blender exports them. The algorithm is the one Bevy runs while loading, and the result the same |
-| Textures | KTX2 with all mips. BC7 for desktops, ASTC 4x4 for Android. Colours in sRGB, all else linear; normals have length 1 in every mip; cutouts (`MASK`) keep their coverage. Those whose sides are no multiple of 4 stay uncompressed, with mips |
+| Textures | KTX2 with all mips. BC7 for desktops, ASTC 4x4 for Android. Colours in sRGB, all else linear; normals have length 1 in every mip; `scale` of a normal map and `strength` of an occlusion map, which Bevy leaves out, are worked in; cutouts (`MASK`) keep their coverage. Those whose sides are no multiple of 4 stay uncompressed, with mips |
 | Meshes | Equal corners merged; triangles in order for the vertex cache, then against overdraw; corners in the order they are fetched. Triangles that are see-through (`BLEND`) keep their order. Positions are not rounded |
 
 Encoders: BC7F from Basis Universal is better at normals than bc7e, the ISPC one (41 dB against 37), and worse at colours where neither can be told from the source (54 against 57). It takes half the time or less, and is built from source where bc7e comes prebuilt. For ASTC, astcenc.

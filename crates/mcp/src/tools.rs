@@ -16,6 +16,7 @@ const READ_ONLY: &[&str] = &[
     "connections",
     "animations",
     "graphs",
+    "cells",
     "materials",
     "query",
     "get",

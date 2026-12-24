@@ -403,3 +403,47 @@ fn a_model_names_only_files_of_the_project() {
         }
     }
 }
+
+/// Bevy leaves these numbers out, and a weave drawn at full height sparkles.
+#[test]
+fn the_strength_of_bumps_and_occlusion_is_worked_in() {
+    let project = Project::new();
+    let text = fs::read_to_string(project.path(FILE)).unwrap();
+    let mut json: Value = serde_json::from_str(&text).unwrap();
+    json["materials"][0]["normalTexture"]["scale"] = 0.25.into();
+    json["materials"][0]["occlusionTexture"] = json!({"index": 1, "strength": 0.5});
+    fs::write(project.path(FILE), json.to_string()).unwrap();
+    for (file, texel) in [
+        ("a colour.png", [55, 90, 200, 255]),
+        ("normal.png", [189, 46, 204, 255]),
+    ] {
+        let plain = RgbaImage::from_pixel(8, 8, image::Rgba(texel));
+        plain
+            .save(project.path("assets/models").join(file))
+            .unwrap();
+    }
+    let (cooked, _) = project.cook(Format::Bc7);
+    let (gltf, buffer) = read(&cooked);
+    let first = |texture: usize| {
+        let texture = gltf.textures().nth(texture).unwrap();
+        let gltf::image::Source::View { view, .. } = texture.source().source() else {
+            panic!("all in one file");
+        };
+        let bytes = buffer[view.offset()..][..view.length()].to_vec();
+        let texture = ktx2::Reader::new(bytes).unwrap();
+        let mut texels = vec![0_u32; 64];
+        texture2ddecoder::decode_bc7(texture.levels().next().unwrap().data, 8, 8, &mut texels)
+            .unwrap();
+        let [blue, green, red, _] = texels[0].to_le_bytes();
+        [red, green, blue]
+    };
+    let near = |texel: [u8; 3], expected: [u8; 3]| {
+        let is_near = texel.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 2);
+        assert!(is_near, "{texel:?}, not {expected:?}");
+    };
+    // The colour that is the same file stays; of the numbers only red is occlusion.
+    near(first(0), [55, 90, 200]);
+    near(first(1), [155, 90, 200]);
+    // It leans a quarter as far.
+    near(first(2), [152, 95, 248]);
+}

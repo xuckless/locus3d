@@ -95,7 +95,10 @@ fn show(world: &mut World) {
             }
             for ((id, key), version) in wanted {
                 shown.tiles.entry((id, key)).or_insert_with(|| {
-                    let tile = all.all[&id].tile(key);
+                    let made = &all.all[&id];
+                    let tile = made.tile(key);
+                    // When the engine's zero moves it moves along, as all that is below nothing does.
+                    let middle = Transform::from_translation(made.offset(world.resource()));
                     let pictures = tile.map(|tile| [ground(tile, &all.rules), edges(tile)]);
                     let pictures = pictures.unwrap_or_else(|| {
                         [PrimitiveTopology::TriangleList; 2].map(|form| Mesh::new(form, default()))
@@ -104,6 +107,7 @@ fn show(world: &mut World) {
                         let picture = world.resource_mut::<Assets<Mesh>>().add(picture);
                         world
                             .spawn((
+                                middle,
                                 Mesh3d(picture),
                                 MeshMaterial3d(shown.material.clone()),
                                 HELP,

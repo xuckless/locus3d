@@ -6,6 +6,7 @@ pub mod author;
 mod brush;
 mod cameras;
 mod catch;
+pub mod cells;
 pub mod character;
 mod cooked;
 pub mod edit;
@@ -23,6 +24,7 @@ pub mod material;
 mod mode;
 pub mod model;
 pub mod nav;
+pub mod origin;
 mod picture;
 mod pointer;
 pub mod preview;
@@ -55,6 +57,7 @@ use bevy::winit::WinitPlugin;
 
 use animation::{Animation, AnimationState};
 use author::{Author, Authored};
+use cells::{Cell, Cells};
 use character::{Character, Stance, Steer};
 use environment::Environment;
 use execute::Inbox;
@@ -177,6 +180,7 @@ impl Plugin for EnginePlugin {
         };
         app.insert_resource(Project(project))
             .insert_resource(cameras::Canvas(target))
+            .init_resource::<origin::Origin>()
             .init_resource::<ids::Ids>()
             .init_resource::<edit::History>()
             .init_resource::<look::Selection>()
@@ -195,7 +199,7 @@ impl Plugin for EnginePlugin {
                 execute::plugin,
                 script::plugin,
                 signal::plugin,
-                instance::plugin,
+                (instance::plugin, cells::plugin),
                 (
                     model::plugin,
                     material::plugin,
@@ -248,7 +252,9 @@ impl Plugin for EnginePlugin {
             .author::<Orbit>()
             .author_checked::<Script>(script::check_script)
             .author::<Connections>()
-            .author_checked::<Instance>(instance::check_instance);
+            .author_checked::<Instance>(instance::check_instance)
+            .author_checked::<Cells>(cells::check_cells)
+            .author::<Cell>();
         app.register_required_components::<Camera3d, Lens>();
     }
 

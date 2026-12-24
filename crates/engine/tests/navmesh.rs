@@ -279,3 +279,118 @@ fn what_no_navmesh_can_be_is_refused() {
         engine.refused(json!({"do": "spawn", "components": components}));
     }
 }
+
+fn put(engine: &mut Engine, parent: Id, components: Value) -> Id {
+    match engine.call(json!({"do": "spawn", "parent": parent, "components": components})) {
+        Reply::Spawned(id) => id,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A strip of ground in three cells of 64 m with a wall in the first, an area in the second and a gap with a link over it at
+/// 38 m, and the camera that decides what is there. All of it from `middle` on.
+fn strip(middle: f32) -> (Engine, Id, Id) {
+    let mut engine = Engine::new();
+    engine.call(json!({"do": "new_scene"}));
+    let camera =
+        engine.spawn(json!({"Camera3d": {}, "Transform": {"translation": [middle, 9, 0]}}));
+    let cells = engine.spawn(json!({"Cells": {"size": 64, "reach": 30}}));
+    engine.spawn(json!({"Navmesh": {"size": [200, 20, 30]}, "Transform": {"translation": [middle + 48.25, 0, 0]}}));
+    let rows = [
+        cuboid([67.0, 1.0, 20.0], [middle + 3.5, -0.5, 0.0]),
+        cuboid([60.0, 1.0, 20.0], [middle + 69.0, -0.5, 0.0]),
+        cuboid([1.0, 3.0, 16.1], [middle + 7.0, 1.5, 3.0]),
+        json!({"NavArea": {"size": [3, 2, 14], "closed": true}, "Transform": {"translation": [middle + 60.0, 0, 4]}}),
+        json!({"NavLink": {"to": [4, 0, 0]}, "Transform": {"translation": [middle + 36.0, 0, 1]}}),
+    ];
+    for row in rows {
+        put(&mut engine, cells, row);
+    }
+    (engine, camera, cells)
+}
+
+const KM100: f32 = 102_400.0;
+
+#[test]
+fn a_way_through_cells_far_from_the_middle_is_as_one_there() {
+    let run = |middle: f32| {
+        let (mut engine, camera, _) = strip(middle);
+        let ends = [[middle, 0.0, 5.0], [middle + 80.0, 0.0, 7.0]];
+        let play = |engine: &mut Engine| {
+            engine.enter(Mode::Paused);
+            engine.call(json!({"do": "step", "ticks": 3}));
+            let mut ways = vec![path(engine, ends[0], [middle + 30.0, 0.0, 5.0])];
+            engine.refused(json!({"do": "path", "from": ends[0], "to": ends[1]}));
+            engine.call(json!({"do": "set", "id": camera, "component": "Transform", "path": "translation.x", "value": middle + 32.0}));
+            let mut when = None;
+            for tick in 0..20 {
+                engine.call(json!({"do": "step", "ticks": 1}));
+                let ask = json!({"do": "path", "from": ends[0], "to": ends[1]});
+                if let Ok(Reply::Path(way)) = engine.ask(common::command(ask)) {
+                    when = when.or(Some(tick));
+                    ways.push(way);
+                }
+            }
+            engine.call(json!({"do": "stop"}));
+            (when, ways)
+        };
+        let first = play(&mut engine);
+        assert_eq!(play(&mut engine), first, "it repeats");
+        first
+    };
+    let near = run(0.0);
+    let far = run(KM100);
+    assert!(near.1.iter().all(|way| way.arrives), "{near:?}");
+    let last = near.1.last().unwrap();
+    assert!(last.points.iter().any(|point| point.link.is_some()));
+    assert!(last.metres > 86.0, "around the wall and the area: {last:?}");
+    let numbers = |(when, ways): &(Option<u32>, Vec<Path>), middle: f32| {
+        let row = |way: &Path| {
+            let points = way
+                .points
+                .iter()
+                .map(|at| [at.point[0] - middle, at.point[1], at.point[2]]);
+            (way.metres, way.arrives, points.collect::<Vec<_>>())
+        };
+        (*when, ways.iter().map(row).collect::<Vec<_>>())
+    };
+    let (near, far) = (numbers(&near, 0.0), numbers(&far, KM100));
+    assert_eq!(near.0, far.0, "in the same tick");
+    for (near, far) in near.1.iter().zip(&far.1) {
+        assert_eq!((near.0, near.1), (far.0, far.1), "to the last digit");
+        for (near, far) in near.2.iter().zip(&far.2) {
+            // 32 bits hold no more of a place in the world.
+            assert!(Vec3::from(*near).distance(Vec3::from(*far)) < 0.01);
+        }
+    }
+}
+
+#[test]
+fn the_zero_that_moves_makes_no_tile_anew() {
+    let (mut engine, ..) = hall();
+    engine.spawn(cuboid([0.7, 2.0, 0.7], [1.234_567, 1.0, 5.432_1]));
+    engine.spawn(
+        json!({"NavArea": {"size": [1, 1, 1]}, "Transform": {"translation": [0.1, 0.0, 7.3]}}),
+    );
+    engine.spawn(json!({"NavLink": {}, "Transform": {"translation": [3.3, 0.0, 1.7]}}));
+    let versions = |engine: &mut Engine| {
+        listed(engine);
+        let all = engine.0.world().resource::<locus_engine::nav::Navmeshes>();
+        let made = all.all.values().next().unwrap();
+        (
+            made.versions.clone(),
+            made.offset(engine.0.world().resource()),
+        )
+    };
+    let way = path(&mut engine, BEHIND, BEFORE);
+    let (first, _) = versions(&mut engine);
+    for x in [0.0, 5000.0, 99_999.0, 0.0] {
+        engine.call(json!({"do": "look", "from": {"eye": [x, 5, 0], "at": [x, 0, 0]}}));
+        let (now, offset) = versions(&mut engine);
+        assert_eq!(now, first, "from {x}");
+        assert_eq!(offset.x.abs() < 2048.0, x < 2048.0, "it did move: {offset}");
+        // The question brings nobody anywhere, so it is answered from afar.
+        let now = path(&mut engine, BEHIND, BEFORE);
+        assert_eq!(now.metres, way.metres);
+    }
+}

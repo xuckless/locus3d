@@ -69,6 +69,7 @@ fn every_command_in_every_mode() {
             ALWAYS,
         ),
         (json!({"do": "graphs"}), ALWAYS),
+        (json!({"do": "cells"}), ALWAYS),
         (json!({"do": "materials"}), ALWAYS),
         (
             json!({"do": "query", "with": ["Shape"], "fetch": ["Shape"]}),
@@ -640,7 +641,8 @@ fn a_saved_scene_opens_the_same() {
     let Reply::Types(types) = engine.call(json!({"do": "types"})) else {
         panic!()
     };
-    for of in &types {
+    // But for a Cell, which only the engine makes.
+    for of in types.iter().filter(|of| of.name != "Cell") {
         engine.spawn(json!({ of.name.clone(): of.default }));
     }
     for name in ["", "two words", "\"quoted\" \\ and\nbroken", "ünï", "true"] {
@@ -781,6 +783,8 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "AnimationGraph",
         "AnimationState",
         "Camera3d",
+        "Cell",
+        "Cells",
         "Character",
         "Connections",
         "DirectionalLight",

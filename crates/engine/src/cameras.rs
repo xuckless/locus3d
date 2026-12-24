@@ -65,12 +65,20 @@ fn aim(
 
 /// The scene's camera: the one with the lowest id that is not hidden.
 pub fn scene_camera(world: &mut World) -> Option<Entity> {
-    let mut cameras =
-        world.query_filtered::<(Entity, &SceneId, &InheritedVisibility), With<Camera3d>>();
-    let visible = cameras.iter(world).filter(|(.., visible)| visible.get());
-    visible
-        .min_by_key(|(_, id, _)| id.0)
-        .map(|(entity, ..)| entity)
+    let mut cameras = world.query_filtered::<(Entity, &SceneId), With<Camera3d>>();
+    (cameras.iter(world))
+        .filter(|(entity, _)| is_visible(world, *entity))
+        .min_by_key(|(_, id)| id.0)
+        .map(|(entity, _)| entity)
+}
+
+/// As it says itself and those above it: Bevy's own answer comes late in each frame, and a game that just began has none.
+fn is_visible(world: &World, entity: Entity) -> bool {
+    let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
+    let mut said = std::iter::successors(Some(entity), above)
+        .filter_map(|entity| world.get::<Visibility>(entity))
+        .filter(|visible| **visible != Visibility::Inherited);
+    said.next() != Some(&Visibility::Hidden)
 }
 
 /// The Eye, if the view is what it sees.
@@ -145,8 +153,7 @@ pub fn start_from_scene_camera(world: &mut World) {
 
 /// From the Transforms, as a scene just opened has no places worked out yet.
 fn scene_camera_place(world: &mut World) -> Option<Transform> {
-    let mut cameras = world.query_filtered::<(Entity, &SceneId), With<Camera3d>>();
-    let (entity, _) = cameras.iter(world).min_by_key(|(_, id)| id.0)?;
+    let entity = scene_camera(world)?;
     Some(place(world, entity).compute_transform())
 }
 
