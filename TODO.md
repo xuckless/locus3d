@@ -87,9 +87,10 @@ Begun: terrain and sky (branch `world`).
 - [x] Brushes in the editor's view for sculpting and painting, with a ring on the ground
 - [x] `Scatter`: copies of a `Model` by density, slope, height and seed, which follow the ground
 - [ ] Terrain, further: scatter from Geometry Nodes; `locus cook` makes the pictures of its surfaces beforehand, which the engine now does the first time it shows them; brushes/CSG ported from Jackdaw
+- [x] The cells drawn in the editor's view, by whether they are loaded, while a `Cells` or something in it is chosen
 - [x] Streaming: a world cut into cells by a grid (`Cells`), in files of their own; loaded and let go around whoever looks or plays, read on other threads, made a few milliseconds a frame; ids, references, signals, undo and saves hold across cells
 - [x] Terrain in tiles (`split_terrain`): each in a cell, with its own pictures; no gap or seam at their borders, one brush over all
-- [ ] Streaming, further: putting a full cell of a running game away takes up to 6 ms at once; `Cells` in an `Instance`; the cells drawn in the editor
+- [ ] Streaming, further: putting a full cell of a running game away takes up to 6 ms at once; `Cells` in an `Instance`
 - [x] Levels of detail for every model, made by the cooker and chosen by the error in pixels; a figure is one mesh with few bones far away
 - [x] Cells that are away are seen as one mesh each (HLOD), ground, buildings and trees, simpler with each doubling of the distance; leafy trees in them as four pictures on two crossed squares. Made beside the game and kept nowhere
 - [x] The copies of a `Scatter` are drawn as patches: by themselves near the eye, else all of a patch as one mesh, simpler with each doubling of the distance. A forest of 55 000 trees is 9 000 entities, not 113 000

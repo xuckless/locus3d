@@ -696,15 +696,20 @@ impl<'a> Mind<'a> {
     }
 
     fn think(&mut self, job: &mut Job, bodies: &[Body], by_x: &[(f32, usize)], now: u64) {
+        // Who was thought for before hangs on the count of threads: nothing of that one may be left.
+        self.corners.clear();
+        self.seen.clear();
+        self.near.clear();
         let body = job.body(bodies);
         let Some(mut memory) = job.memory.take() else {
             return;
         };
+        // One that comes down from a link walks on in this very tick.
+        if matches!(job.route.state, RouteState::Walking | RouteState::Crossing) {
+            self.see(job, bodies, by_x);
+        }
         let wanted = match job.route.state {
-            RouteState::Walking => {
-                self.see(job, bodies, by_x);
-                self.walk(job, &mut memory, &body, bodies, now)
-            }
+            RouteState::Walking => self.walk(job, &mut memory, &body, bodies, now),
             RouteState::Crossing => cross(job, &mut memory, &body, now),
             _ => Ok(Vec3::ZERO),
         };
@@ -728,13 +733,12 @@ impl<'a> Mind<'a> {
         job.memory = Some(memory);
     }
 
-    /// Finds the nearest others.
+    /// Finds the nearest others, once for each walker.
     fn see(&mut self, job: &Job, bodies: &[Body], by_x: &[(f32, usize)]) {
         let own = job.body;
         let body = &bodies[own];
         let range = body.radius * SIGHT;
         let from = by_x.partition_point(|(x, _)| *x < body.feet.x - range);
-        self.seen.clear();
         for (x, at) in &by_x[from..] {
             if *x > body.feet.x + range {
                 break;
@@ -751,7 +755,6 @@ impl<'a> Mind<'a> {
         self.seen.truncate(NEIGHBOURS);
         let near = self.seen.iter();
         let near = near.map(|(far, at)| (*far, bodies[*at].seen_from(job.offset)));
-        self.near.clear();
         self.near.extend(near);
     }
 
