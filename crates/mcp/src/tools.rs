@@ -24,6 +24,8 @@ const READ_ONLY: &[&str] = &[
     "look",
     "actions",
     "cast",
+    "navmeshes",
+    "path",
     "engine_list",
     "engine_log",
 ];

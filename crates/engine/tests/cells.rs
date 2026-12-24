@@ -350,3 +350,44 @@ export function open(self: Id, data: unknown): void {
     engine.call(json!({"do": "step", "ticks": 3}));
     assert_eq!(engine.get(door).name.unwrap(), "Open to me");
 }
+
+#[test]
+fn a_script_remembers_a_cell_that_was_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut engine, camera, cells) = engine(&dir);
+    fs::create_dir(dir.path().join("scripts")).unwrap();
+    let chest = r#"import { set, type Id } from "locus";
+const opened = new Set<Id>();
+export function tick(mine: Id[]): void {}
+export function open(self: Id): void {
+  set(self, "Name", opened.has(self) ? "Empty" : "Gold");
+  opened.add(self);
+}
+"#;
+    fs::write(dir.path().join("scripts/chest.ts"), chest).unwrap();
+    let script = json!({"Script": {"file": "scripts/chest.ts"}});
+    let chest = put(&mut engine, cells, "Chest", 0.0, script);
+    let own = json!([{"signal": "opened", "target": chest, "function": "open"}]);
+    engine.call(json!({"do": "insert", "id": chest, "components": {"Connections": own}}));
+    let open = |engine: &mut Engine| {
+        engine.call(json!({"do": "emit", "id": chest, "signal": "opened"}));
+        engine.call(json!({"do": "step", "ticks": 2}));
+        engine.get(chest).name.unwrap()
+    };
+    for _ in 0..2 {
+        engine.enter(Mode::Paused);
+        engine.call(json!({"do": "step", "ticks": 1}));
+        assert_eq!(
+            open(&mut engine),
+            "Gold",
+            "a new game knows nothing of the last"
+        );
+        for x in [200.0, 0.0] {
+            engine.call(json!({"do": "set", "id": camera, "component": "Transform", "path": "translation.x", "value": x}));
+            engine.call(json!({"do": "step", "ticks": 30}));
+            assert_eq!(there(&mut engine).is_empty(), x > 0.0);
+        }
+        assert_eq!(open(&mut engine), "Empty");
+        engine.call(json!({"do": "stop"}));
+    }
+}

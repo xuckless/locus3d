@@ -855,6 +855,7 @@ pub fn realise(
                 }
             }
             if places {
+                origin::stand(world, entity, &record.components);
                 continue;
             }
             let mut entity = world.entity_mut(entity);

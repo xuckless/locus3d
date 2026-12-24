@@ -9,6 +9,7 @@ use avian3d::collider_tree::ColliderTrees;
 use avian3d::collision::collider::EnlargedAabb;
 use avian3d::prelude::{ColliderAabb, Position};
 use bevy::gizmos::transform_gizmo::TransformGizmoState;
+use bevy::math::{DAffine3, DVec3};
 use bevy::prelude::*;
 use locus_protocol::Components;
 use serde_json::{Value, json};
@@ -33,18 +34,53 @@ const FAR: f32 = 2048.0;
 /// Where an entity was put in the world, as long as it stays there: what was once added up would not come apart again.
 #[derive(Component, Clone, Copy)]
 struct Stood {
-    world: Vec3,
+    world: DVec3,
     here: Vec3,
 }
 
 /// Where one that is below no other is in the world.
-fn in_world(world: &World, entity: Entity) -> Option<Vec3> {
+fn in_world(world: &World, entity: Entity) -> Option<DVec3> {
     let here = world.get::<Transform>(entity)?.translation;
     let stood = world.get::<Stood>(entity);
     Some(match stood.filter(|stood| stood.here == here) {
         Some(stood) => stood.world,
-        None => here + world.resource::<Origin>().0,
+        None => here.as_dvec3() + world.resource::<Origin>().0.as_dvec3(),
     })
+}
+
+/// Where an entity is in the world, by the Transforms as they are now. It is the same to the last digit wherever the origin
+/// is.
+pub fn true_place(world: &World, entity: Entity) -> DAffine3 {
+    let mut place = DAffine3::IDENTITY;
+    let mut above = Some(entity);
+    while let Some(entity) = above {
+        above = world.get::<ChildOf>(entity).map(ChildOf::parent);
+        if let Some(transform) = world.get::<Transform>(entity) {
+            let at = match above {
+                Some(_) => transform.translation.as_dvec3(),
+                None => in_world(world, entity).expect("it has a Transform"),
+            };
+            let (scale, turn) = (transform.scale.as_dvec3(), transform.rotation.as_dquat());
+            place = DAffine3::from_scale_rotation_translation(scale, turn, at) * place;
+        }
+    }
+    place
+}
+
+/// Keeps where an entity was put, which the origin may be too far from to say.
+pub fn stand(world: &mut World, entity: Entity, components: &Components) {
+    if world.resource::<Origin>().0 != Vec3::ZERO
+        && is_top(world, entity)
+        && let Some(place) = shape::translation(components)
+        && in_world(world, entity).map(|at| at.as_vec3()) != Some(place)
+        && let Some(transform) = world.get::<Transform>(entity)
+    {
+        let stood = Stood {
+            world: place.as_dvec3(),
+            here: transform.translation,
+        };
+        world.entity_mut(entity).insert(stood);
+    }
 }
 
 /// Moves the origin near to a place, given from where it is now, if that has become far.
@@ -71,7 +107,7 @@ pub fn shift(world: &mut World, to: Vec3) {
         let stood = in_world(world, entity).expect("asked for");
         let mut transform = world.get_mut::<Transform>(entity).expect("asked for");
         let here = match is_scene {
-            true => stood - to,
+            true => (stood - to.as_dvec3()).as_vec3(),
             false => transform.translation + by,
         };
         transform.translation = here;
@@ -182,7 +218,7 @@ pub fn out(world: &World, entity: Entity, components: &mut Components) {
     if is_top(world, entity)
         && let Some(place) = in_world(world, entity)
     {
-        shape::put_translation(components, place);
+        shape::put_translation(components, place.as_vec3());
     }
 }
 
@@ -198,7 +234,7 @@ pub fn given(world: &World, entity: Entity, name: &str, value: &Value) -> Value 
             && let Some(place) = shape::translation(&one)
         {
             let here = (world.get::<Transform>(entity))
-                .filter(|_| in_world(world, entity) == Some(place))
+                .filter(|_| in_world(world, entity).map(|at| at.as_vec3()) == Some(place))
                 .map_or(place - origin, |transform| transform.translation);
             shape::put_translation(&mut one, here);
         }
