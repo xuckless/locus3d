@@ -38,7 +38,8 @@ avian3d = { version = "0.8.0", default-features = false, features = ["3d", "parr
 # Avian's interpolation, for its easing states.
 bevy_transform_interpolation = "0.6"
 # Sounds. Not by bevy_seedling: what plays is the game's state and goes by its ticks, and only the mixing is left to
-# Firewheel, by the same authors. Its readers of files are MPL, so these are others. All MIT, Apache-2.0 or BSD-3-Clause.
+# Firewheel, by the same authors. Its readers of files are MPL, so these are others, and so is
+# `triple_buffer`, in whose place is crates/triple-buffer. All are MIT, Apache-2.0 or BSD-3-Clause.
 audioadapter-buffers = "5.2"
 claxon = "0.4"
 firewheel = { version = "0.15", default-features = false, features = ["std", "sampler_node"] }
@@ -87,9 +88,11 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
+[patch.crates-io]
+# For Firewheel: the crate of this name is MPL-2.0.
+triple_buffer = { path = "crates/triple-buffer" }
 # Parallax after 0.10.1, until its next release: commit bf147518 checked out in ../parallax-locus3d, where
 # scripts/apply-patches.sh makes these. Then these rows go, and the paths in the dependencies above.
-[patch.crates-io]
 parallax-accesskit-atspi-common = { path = "../parallax-locus3d/build/parallax-gpui/parallax-accesskit-atspi-common" }
 parallax-accesskit-macos = { path = "../parallax-locus3d/build/parallax-gpui/parallax-accesskit-macos" }
 parallax-accesskit-unix = { path = "../parallax-locus3d/build/parallax-gpui/parallax-accesskit-unix" }

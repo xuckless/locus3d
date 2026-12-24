@@ -79,6 +79,8 @@ Which collider becomes which triangles, in `crates/engine/src/nav/ground.rs`, is
 | ogg, https://github.com/RustAudio/ogg, which lewton brings along | 0.8.0 | BSD-3-Clause, below |
 | pulseaudio, https://github.com/colinmarc/pulseaudio-rs, copyright 2023 Colin Marc; on Linux only | 0.3.2 | MIT |
 
+The crate `triple_buffer` that Firewheel asks for is MPL-2.0 and is not used: `crates/triple-buffer` takes its place, written anew without its source.
+
 How a head changes a sound by where it comes from was measured by IRCAM and AKG in the project LISTEN, http://recherche.ircam.fr/equipes/salles/listen/. The measurements are in `firewheel-ircam-hrtf`. They are copyright IRCAM, which permits their use for any purpose, educational, research or commercial, and asks to be named.
 
 ogg:

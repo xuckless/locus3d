@@ -51,7 +51,7 @@ pub struct Heard {
 }
 
 enum Out {
-    Device(#[expect(dead_code, reason = "it plays as long as it is kept")] Device),
+    Device(#[allow(dead_code, reason = "it plays as long as it is kept")] Device),
     File {
         processor: Box<FirewheelProcessor>,
         file: WavWriter<BufWriter<File>>,
