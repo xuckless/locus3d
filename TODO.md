@@ -67,6 +67,8 @@ Begun: the controller (branch `character`), and blending (branch `motion`).
 
 ## Phase 4: World and look
 
+- [x] `Environment`: exposure, a sky that gives light, tone, contrast, occlusion and antialiasing, for every camera of a scene
+- [ ] A sky picture (HDRI) and a real atmosphere with the time of day; bloom; soft sun shadows; skin that light goes into
 - [ ] Terrain: heightmap, splatmap, LOD/clipmap, scatter from Geometry Nodes; sculpting and brushes/CSG ported from Jackdaw
 - [ ] Streaming: spatial grid, async I/O, HLOD, virtual textures
 - [ ] Desktop: meshlets, Solari ray tracing. Android: plain raster. One material source for both

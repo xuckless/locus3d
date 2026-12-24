@@ -6,6 +6,7 @@ pub mod author;
 mod cameras;
 mod cooked;
 pub mod edit;
+pub mod environment;
 pub mod execute;
 mod gizmo;
 mod ids;
@@ -42,6 +43,7 @@ use bevy::winit::WinitPlugin;
 
 use animation::Animation;
 use author::{Author, Authored};
+use environment::Environment;
 use execute::Inbox;
 use instance::Instance;
 use model::Model;
@@ -160,7 +162,7 @@ impl Plugin for EnginePlugin {
                 input::plugin,
                 action::plugin,
                 shape::plugin,
-                cameras::plugin,
+                (cameras::plugin, environment::plugin),
                 picture::plugin,
                 gizmo::plugin,
                 pointer::plugin,
@@ -176,6 +178,7 @@ impl Plugin for EnginePlugin {
             .author::<Visibility>()
             .author::<Camera3d>()
             .author_checked::<Lens>(shape::check_lens)
+            .author_checked::<Environment>(environment::check_environment)
             .author::<DirectionalLight>()
             .author::<PointLight>()
             .author::<SpotLight>()

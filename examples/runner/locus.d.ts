@@ -91,6 +91,7 @@ declare module "locus" {
     "Camera3d": Camera3d;
     "Connections": Connections;
     "DirectionalLight": DirectionalLight;
+    "Environment": Environment;
     "Instance": string;
     "Joint": Joint;
     "Lens": Lens;
@@ -115,6 +116,8 @@ declare module "locus" {
   export type Connection = { signal: string; target: number; function: string };
   export type Connections = Array<Connection>;
   export type DirectionalLight = { color: Color; illuminance: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number };
+  export type Edges = "Off" | "Smooth" | "Temporal" | "Multisampled";
+  export type Environment = { exposure: number; sky: Color; horizon: Color; ground: Color; brightness: number; tone: Tone; contrast: number; saturation: number; occlusion: boolean; edges: Edges };
   export type Hsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Hsva = { hue: number; saturation: number; value: number; alpha: number };
   export type Hwba = { hue: number; whiteness: number; blackness: number; alpha: number };
@@ -137,6 +140,7 @@ declare module "locus" {
   export type SpotLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number; outer_angle: number; inner_angle: number };
   export type Srgba = { red: number; green: number; blue: number; alpha: number };
   export type Surface = { base_color: Color; metallic: number; roughness: number; emissive: LinearRgba };
+  export type Tone = "Natural" | "Film" | "Soft";
   export type Transform = { translation: Vec3; rotation: Quat; scale: Vec3 };
   export type Vec2 = [number, number];
   export type Vec3 = [number, number, number];
