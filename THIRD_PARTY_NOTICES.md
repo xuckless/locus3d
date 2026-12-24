@@ -1,6 +1,6 @@
 # Third-party notices
 
-Code copied or ported into this repository is listed here with its source, version and licence text. Cargo dependencies carry their own licences; those whose notices a shipped game must show are listed at the end.
+Code copied or ported into this repository is listed here with its source, version and licence text. Cargo dependencies carry their own licences. `tools/player.sh` puts the texts of all that are in a finished game beside its program (`crates/notices`), with this file; those that need more words are listed at the end.
 
 ## Copied code
 
@@ -35,9 +35,7 @@ Steps, the hold to the ground, the ride on platforms and the pushing in `crates/
 | V8, https://v8.dev | 15.8, prebuilt by the `v8` crate | BSD-3-Clause, below |
 | Libraries built into V8: ICU (Unicode-3.0), Abseil, Highway and libc++ (Apache-2.0, libc++ with LLVM exception), simdutf, fp16, fast_float, dragonbox | as in `third_party/` of the `v8` crate | their own |
 | `v8` crate, https://github.com/denoland/rusty_v8 | 158.1.0 | MIT |
-| Wasmtime and Cranelift, https://github.com/bytecodealliance/wasmtime | 52.0.1 | Apache-2.0 WITH LLVM-exception |
-| wit-component, https://github.com/bytecodealliance/wasm-tools | 0.264.0 | Apache-2.0 WITH LLVM-exception, Apache-2.0 or MIT |
-| swc (`swc_ts_fast_strip`, `swc_common`), https://github.com/swc-project/swc | 62.0.0, 28.0.0 | Apache-2.0 |
+| Wasmtime, and in the engine its compiler Cranelift, https://github.com/bytecodealliance/wasmtime | 52.0.1 | Apache-2.0 WITH LLVM-exception |
 
 V8:
 
@@ -98,10 +96,14 @@ ogg:
 >
 > THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE FOUNDATION OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## In the engine: the cooker
+## In the engine: the cooker and the compilers of scripts
+
+Not in finished games.
 
 | What | Version | Licence |
 | --- | --- | --- |
+| wit-component, https://github.com/bytecodealliance/wasm-tools | 0.264.0 | Apache-2.0 WITH LLVM-exception, Apache-2.0 or MIT |
+| swc (`swc_ts_fast_strip`, `swc_common`), https://github.com/swc-project/swc | 62.0.0, 28.0.0 | Apache-2.0 |
 | meshoptimizer, https://github.com/zeux/meshoptimizer, in the `meshopt` crate | 1.3, 0.7.0 | MIT, below; the crate MIT or Apache-2.0 |
 | ctt, https://github.com/cwfitzgerald/ctt | 0.7.0 | MIT, Apache-2.0 or Zlib |
 | BC7F from Basis Universal, https://github.com/BinomialLLC/basis_universal, copyright 2019-2026 Binomial LLC, in `ctt-bc7f` | 0.7.0 | Apache-2.0 |

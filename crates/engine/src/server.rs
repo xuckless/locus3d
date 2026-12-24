@@ -3,7 +3,6 @@
 
 use std::io::{self, BufReader, Write};
 use std::net::Shutdown;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,6 +13,7 @@ use std::{fmt, fs, process};
 use bevy::log::tracing_subscriber::{Layer, layer::Context};
 use bevy::log::{BoxedLayer, tracing};
 use bevy::prelude::*;
+use locus_protocol::socket::{UnixListener, UnixStream};
 use locus_protocol::{
     CommandError, Event, FromEngine, Level, Log, Mode, Request, Status, read_message, write_message,
 };

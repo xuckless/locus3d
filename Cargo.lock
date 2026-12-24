@@ -6388,6 +6388,17 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.24",
+ "uds_windows",
+]
+
+[[package]]
+name = "locus-soft"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glam 0.33.12",
+ "pollster",
+ "wgpu 30.0.2",
 ]
 
 [[package]]

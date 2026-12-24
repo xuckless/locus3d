@@ -59,9 +59,13 @@ struct Curtain {
     compiling: Arc<AtomicUsize>,
 }
 
-/// The game with these files. `own` is the player's directory, for saved games and inputs, and `socket` where it takes
+/// The game with these files. `own` is the player's directory, for saved games and inputs, and `socket` gives where it takes
 /// commands, if it does.
-pub fn open(files: &Path, own: PathBuf, socket: &Path) -> io::Result<App> {
+pub fn open(
+    files: &Path,
+    own: PathBuf,
+    socket: impl FnOnce() -> io::Result<PathBuf>,
+) -> io::Result<App> {
     let game = Game::read(files)?;
     fs::create_dir_all(&own)?;
     // Everywhere the engine is started in the project's directory.
@@ -78,7 +82,7 @@ pub fn open(files: &Path, own: PathBuf, socket: &Path) -> io::Result<App> {
     let path = game.scene.into();
     order(&inbox, Command::Open { path });
     if game.commands {
-        app.insert_resource(Server::open(socket, inbox)?);
+        app.insert_resource(Server::open(&socket()?, inbox)?);
     }
 
     let compiling = Arc::new(AtomicUsize::new(usize::MAX));

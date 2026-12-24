@@ -184,8 +184,9 @@ pub fn package(engine: &Path, project: &Path, wish: &Wish) -> io::Result<PathBuf
     let target = wish.target;
     let player = player(target)?;
     let packages = project.join(".locus/packages");
-    let out = absolute(wish.out.unwrap_or(&packages))?;
-    fs::create_dir_all(&out)?;
+    let out = wish.out.unwrap_or(&packages);
+    fs::create_dir_all(out)?;
+    let out = out.canonicalize()?;
     // Beside where it goes, so that it only has to be renamed.
     let stage = tempfile::Builder::new()
         .prefix(".packing")
@@ -368,9 +369,7 @@ fn apk(
     zip.start_file("assets/files", small)?;
     zip.write_all(list.as_bytes())?;
     // Android maps it from the APK as it is; stores compress what they send.
-    let plain = SimpleFileOptions::default()
-        .compression_method(CompressionMethod::Stored)
-        .large_file(true);
+    let plain = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     zip.start_file(format!("lib/{processor}/liblocus_engine.so"), plain)?;
     io::copy(&mut File::open(library)?, &mut zip)?;
     zip.finish()?;

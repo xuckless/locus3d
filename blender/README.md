@@ -107,6 +107,7 @@ Put the file on an entity: `{"Model": "models/tree.glb"}`. Its objects and bones
 - `locus do '{"do": "animations", "id": 7}'` lists the actions by name, and `{"Animation": {"name": "Walk", "speed": 1, "looped": true}}` beside the `Model` plays one, shape keys included, while the game runs. In Edit the model stands in its rest pose. Its poses are those of Blender's frames, straight in between.
 - An `AnimationGraph` in its place mixes actions and goes from one to another, by a file of the project; the project's `AGENTS.md` shows one. Actions that are mixed, such as a walk and a run, should begin with the same foot.
 - An action that gets on, instead of walking on the spot: `"root_motion": "Entity"` on the `Animation` moves the entity by its topmost bone. In a Rigify rig animate the control `root`, and tick Deform on that bone once the mesh is bound, or it stays behind and the hips stand in for it, sway and all.
+- `{"Jiggle": {"chains": [{"bone": "Tail1"}]}}` beside the `Model` has that bone and those below it swing by themselves. Leave them without keys, or key them for the pose they swing about.
 - `{"Feet": {}}` beside the `Model` puts the feet of a Rigify or CloudRig character on uneven ground.
 - Each bone's joint is where Blender has it, to a tenth of a millimetre; a test measures it.
 

@@ -1,5 +1,5 @@
-//! The way in on Android, where there is no command line. `tools/android.sh` builds the engine as a library and puts it into
-//! an APK with the files of a project, whose scene is then played at once.
+//! The way in on Android, where there is no command line. `tools/player.sh` builds the engine as a library, and
+//! `locus package` puts it into an APK with the files of a game, which is then played at once.
 
 use std::ffi::{CString, c_int, c_void};
 use std::path::Path;
@@ -72,7 +72,7 @@ fn run(android: &AndroidApp) -> io::Result<()> {
     // Only the app itself can get to the socket, and `adb shell run-as` if it may be debugged.
     let socket = files.join("engine.sock");
     let _ = fs::remove_file(&socket);
-    player::open(&project, files.join("own"), &socket)?.run();
+    player::open(&project, files.join("own"), || Ok(socket))?.run();
     Ok(())
 }
 

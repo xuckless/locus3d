@@ -9,7 +9,7 @@ use futures_channel::mpsc::{UnboundedSender, unbounded};
 use futures_util::StreamExt;
 use locus_protocol::{
     ClientError, Command, CommandError, Components, Entity as Thing, Event, Id, Level, Log, Mode,
-    Reply, Status,
+    PoseFrom, Reply, Status,
 };
 use locus_view::Input;
 use parallax::{gpui::LiveImage, prelude::*};
@@ -39,7 +39,7 @@ const USES: [(Kind, &str, &str); 4] = [
     (Kind::Material, "Material", project::ASSETS),
 ];
 /// Those that go onto an entity and don't become one.
-const WORN: [Kind; 2] = [Kind::Script, Kind::Material];
+const WORN: [Kind; 3] = [Kind::Script, Kind::Material, Kind::Pose];
 /// The console keeps this many lines, and drops the oldest `LOG_CUT` at once when it has more.
 const LOG_MOST: usize = 10_000;
 const LOG_CUT: usize = 1_000;
@@ -514,6 +514,12 @@ impl Model {
                 Ok(file) => self.open_material(Some(file), cx),
                 Err(why) => cx.emit(Refused::Because(why)),
             },
+            Kind::Pose => match self.known.posed() {
+                Some(id) => self.take_pose(file, id, cx),
+                None => cx.emit(Refused::Because(
+                    "Choose a model that takes the pose.".into(),
+                )),
+            },
             _ => cx.open_with_system(&path),
         }
     }
@@ -764,6 +770,15 @@ impl Model {
             let has = |entity: &Thing, name| entity.components.contains_key(name);
             !id.is_inner() && !entity.is_some_and(|it| has(it, "Shape") || has(it, "Model"))
         };
+        if let (Kind::Pose, Some(id)) = (kind, target) {
+            // Of all of the model, whichever of its parts it fell on.
+            let mut line = self.known.line(id);
+            let model = line.find(|entity| entity.components.contains_key("Model"));
+            return match model {
+                Some(model) => self.take_pose(path, model.id, cx),
+                None => cx.emit(Refused::Because("Only a model takes a pose.".into())),
+            };
+        }
         match (WORN.contains(&kind), target, self.component_of(path, kind)) {
             (_, _, Err(why)) => cx.emit(Refused::Because(why)),
             (true, None, _) => {
@@ -782,6 +797,16 @@ impl Model {
             }
             (_, _, Ok(components)) => self.add(components, target, cx),
         }
+    }
+
+    fn take_pose(&self, path: &Path, id: Id, cx: &mut Context<Self>) {
+        let command = Command::UsePose {
+            id,
+            from: PoseFrom::File(path.to_string_lossy().into_owned()),
+            mirrored: false,
+            amount: 1.,
+        };
+        self.tell(command, cx);
     }
 
     /// What names a file in the scene, and the entity after it if it gets one of its own. Or why it can't be there.

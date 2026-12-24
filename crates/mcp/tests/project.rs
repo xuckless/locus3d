@@ -233,11 +233,21 @@ fn a_package_has_all_that_its_game_needs() {
             command.output().unwrap()
         };
         for (args, why) in [
-            (&["--target", "windows"][..], "there is no program that plays games on windows"),
-            (&["--target", "amiga"], "there is no target \"amiga\", only linux"),
+            (
+                &["--target", "windows"][..],
+                "there is no program that plays games on windows",
+            ),
+            (
+                &["--target", "amiga"],
+                "there is no target \"amiga\", only linux",
+            ),
         ] {
             let output = package(args);
-            assert!(!output.status.success() && text(&output).contains(why), "{}", text(&output));
+            assert!(
+                !output.status.success() && text(&output).contains(why),
+                "{}",
+                text(&output)
+            );
         }
         fs::write(game.join("game.json"), r#"{"name": "Coin Run"}"#).unwrap();
         // Twice, as the second takes the place of the first.

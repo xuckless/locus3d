@@ -517,6 +517,13 @@ fn lookers(world: &mut World) -> Vec<Vec3> {
     from
 }
 
+/// From where the scene is seen: where a picture is being taken, and where its camera is.
+pub fn eyes(world: &mut World) -> Vec<Vec3> {
+    let also = world.resource::<crate::afar::Gallery>().also;
+    let also = also.map(|at| at - world.resource::<Origin>().0);
+    also.into_iter().chain([lookers(world)[0]]).collect()
+}
+
 /// Takes note of the cells that edits made and took away.
 fn adopt(world: &mut World) {
     let mut cells = world.query::<(&SceneId, &Cell, &ChildOf)>();
@@ -1048,7 +1055,12 @@ pub fn settle(world: &mut World, command: &Command) -> bool {
         return true;
     }
     let from = match command {
-        Command::Look { from } | Command::Screenshot { from, .. } => from.map(|from| from.eye),
+        Command::Look { from, camera } | Command::Screenshot { from, camera, .. } => {
+            let camera = camera.and_then(|camera| world.resource::<Ids>().get(camera));
+            let camera = camera.map(|camera| origin::true_place(world, camera).translation);
+            from.map(|from| from.eye)
+                .or(camera.map(|at| at.as_vec3().to_array()))
+        }
         Command::Cast { from, .. } => Some(*from),
         _ => None,
     };

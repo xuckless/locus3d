@@ -27,16 +27,22 @@ pub enum Act {
     Redo,
     Duplicate,
     Rename,
+    PutDown,
+    Join,
+    Pack,
+    SavePose,
     Delete,
     Palette,
     Left,
     Below,
     Right,
     Focus,
+    Through,
     Select,
     Move,
     Rotate,
     Scale,
+    Pose,
     Sculpt,
     Narrower,
     Wider,
@@ -78,7 +84,7 @@ pub struct Row {
 }
 
 /// Keys follow Godot where it has one.
-pub const ACTIONS: [Row; 30] = [
+pub const ACTIONS: [Row; 36] = [
     row(
         Act::New,
         "New Scene",
@@ -189,11 +195,54 @@ pub const ACTIONS: [Row; 30] = [
         Run::Editor(has_selection),
     ),
     row(
+        Act::PutDown,
+        "Put Down",
+        "arrow-down-to-line",
+        Menu::Edit,
+        true,
+        Some("end"),
+        Run::Command(|known| {
+            let ids = known.selected_roots();
+            let put = Command::PutDown { ids };
+            in_mode(known, &[Mode::Edit], put).filter(|_| has_selection(known))
+        }),
+    ),
+    row(
+        Act::Join,
+        "Join to the Second",
+        "puzzle",
+        Menu::Edit,
+        false,
+        Some("j"),
+        Run::Command(|known| match *known.selected() {
+            [id, to] => in_mode(known, &[Mode::Edit], Command::Join { id, to }),
+            _ => None,
+        }),
+    ),
+    row(
+        Act::Pack,
+        "Make a Scene of It…",
+        "package-plus",
+        Menu::Edit,
+        false,
+        None,
+        Run::Editor(|known| editing(known) && has_selection(known)),
+    ),
+    row(
+        Act::SavePose,
+        "Save the Pose…",
+        "bookmark-plus",
+        Menu::Edit,
+        false,
+        None,
+        Run::Editor(|known| editing(known) && known.posed().is_some()),
+    ),
+    row(
         Act::Delete,
         "Delete",
         "trash-2",
         Menu::Edit,
-        false,
+        true,
         Some("delete"),
         Run::Command(|known| {
             let edits: Vec<_> = (known.selected_roots().into_iter())
@@ -251,6 +300,23 @@ pub const ACTIONS: [Row; 30] = [
         }),
     ),
     row(
+        Act::Through,
+        "Look through Camera",
+        "scan-eye",
+        Menu::View,
+        false,
+        Some("c"),
+        Run::Command(|known| {
+            let through = known.status.as_ref()?.through;
+            // The same key leads out again.
+            let id = match through {
+                Some(_) => None,
+                None => Some(known.camera()?),
+            };
+            in_mode(known, &[Mode::Edit], Command::UseCamera { id, ratio: None })
+        }),
+    ),
+    row(
         Act::Select,
         "Select",
         "mouse-pointer-2",
@@ -285,6 +351,15 @@ pub const ACTIONS: [Row; 30] = [
         false,
         Some("r"),
         Run::Command(|known| tool(known, Tool::Scale)),
+    ),
+    row(
+        Act::Pose,
+        "Pose",
+        "bone",
+        Menu::View,
+        false,
+        Some("y"),
+        Run::Command(|known| tool(known, Tool::Pose)),
     ),
     row(
         Act::Sculpt,
@@ -424,7 +499,9 @@ impl Act {
             Self::Move => status.tool == Tool::Move,
             Self::Rotate => status.tool == Tool::Rotate,
             Self::Scale => status.tool == Tool::Scale,
+            Self::Pose => status.tool == Tool::Pose,
             Self::Sculpt => status.tool == Tool::Sculpt,
+            Self::Through => status.through.is_some(),
             Self::Play => status.mode == Mode::Playing,
             Self::Pause => status.mode == Mode::Paused,
             _ => false,

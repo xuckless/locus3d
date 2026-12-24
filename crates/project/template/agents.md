@@ -113,7 +113,7 @@ A `Navigator` makes a `Character` walk by itself, on the `Navmesh` that fits its
 
 A world too large to be there at once stands below an entity with `Cells`: `{"Cells": {"size": 64, "reach": 200}}`. Spawn things with it as their `parent`, with their place from there; the engine puts each into the square `Cell` where it is, an entity between the two, from whose middle its `Transform` counts then. Each cell has a file beside the scene's, `main.cells/7/3_-2.bsn` for the cell 3, -2 of entity 7, and only those within `reach` of the camera, or in the game of a `Character` that is in no cell, are loaded. The others are seen as one simple mesh each, so that the land does not end there; only the eye knows of those, and what has bones is not on them. `cells` lists all; `query` finds only what is there. `get`, `set`, signals, references and undo reach every entity by its id. To see what is far, `look`, `cast` or `screenshot` from there. A place far from the middle is exact in a cell, 100 km away too; for one that is in no cell 32 bits are good to 8 mm there. The `Transform` of a thing in a cell counts from the cell: a script asks `place(entity)` for where it is in the world. `{"do": "split_terrain", "id": 4, "across": 8}` cuts a `Terrain` that is too large to be there at once into tiles in such cells, which look, are walked on and are sculpted as one. Keep out of cells what always counts: the player, the camera, the sun, the `Environment`. In a game a cell that is left keeps the components of what is in it until the game ends, and its scripts keep their variables.
 
-`Senses` notice those that have a `Presence`: `{"Senses": {"sight": 20, "cone": 110, "sides": ["player"]}}` on a guard and `{"Presence": {"side": "player"}}` on the player. It sees along its -Z, but not through what is `Solid`, and feels who touches it. What it knows is in its `Noticed`, the most certain first: of each `entity` the `state` (`Suspected`, `Present`, `Remembered`), the `certainty`, the `place` where it was last and the `age` of that. Its signals, with the other's id: "noticed", "unseen", "forgotten". Lower `visible` for one that hides. While its cell is away no time goes by for one with `Senses`: it comes back with what it knew. One whose own cell goes away is as one out of sight: remembered where it was, forgotten in time, and the same `entity` when it is back.
+`Senses` notice those that have a `Presence`: `{"Senses": {"sight": 20, "cone": 110, "sides": ["player"]}}` on a guard and `{"Presence": {"side": "player"}}` on the player. It sees along its -Z, but not through what is `Solid`, feels who touches it, and hears the `Sound` of one with a `Presence` or of what hangs below it, within the sound's `reach` times its `volume`, behind a wall from less than half as far; `hearing` 0.5 is half as good, 0 deaf. What only a script or `play_sound` plays, such as a step, is heard if it says who makes it: `playSound("sounds/step.wav", at, {by: self, reach: 12})`. By hearing alone it knows the place, but stays at `Suspected` or `Remembered`. To lure a guard, throw a stone with a `Presence` whose `side` it listens for. What it knows is in its `Noticed`, the most certain first: of each `entity` the `state` (`Suspected`, `Present`, `Remembered`), the `certainty`, the `place` where it was last and the `age` of that. Its signals, with the other's id: "heard" (after a second without news of it), "noticed", "unseen", "forgotten". Lower `visible` for one that hides. While its cell is away no time goes by for one with `Senses`: it comes back with what it knew. One whose own cell goes away is as one out of sight: remembered where it was, forgotten in time, and the same `entity` when it is back.
 
 A `Behaviour` has somebody act by itself, by a tree in a file: see "Behaviour" below.
 
@@ -173,6 +173,8 @@ Moments of an action that have names, pose markers in Blender, are signals of th
 
 ### A character that walks
 
+`{"Jiggle": {"chains": [{"bone": "DEF-Ponytail1"}]}}` beside the `Model` has a ponytail, a tail, ears or the ends of a scarf swing by themselves: that bone and all below it. `swings` is how stiff it is, in swings a second: 0 a rope, 1.5 hair, 5 nearly stiff; `damping` how soon it is still, `bend` how far each bone may turn, in degrees, and `radius` how far it keeps from the body and the ground. The body is found as for a `Ragdoll`. An error names the bones that the model has.
+
 The controller is on one entity, `{"Character": {}, "Solid": {"Of": {"Capsule": {"radius": 0.4, "length": 1.0}}}}`, and the model on a child of it, `{"Model": "models/hero.glb", "AnimationGraph": {"file": "animations/hero.json"}, "Feet": {}, "Transform": {"translation": [0, -0.91, 0]}}`: as far below as the middle of the capsule is above the ground. Scripts steer the parent as if there were no model.
 
 `character` in the graph's file has the engine set parameters in every tick by what the character really does: `Speed` along the ground and `Rise` in metres a second, `Airborne` and `Crouching` 1 or 0. No script is needed for this:
@@ -208,6 +210,15 @@ Give `at` the speed that each action was made for, or the feet slide. An action 
 
 A `Character` above it does not walk while it lies, goes along with it, and walks again from where it stands. While it gets up its `Steer` is cleared.
 
+## Staging
+
+Poses, pieces and cameras, by commands while the scene is being edited. Each is one undo step.
+
+- Poses. `{"do": "reach", "id": 21, "to": [0.4, 1.3, -0.5]}` bends an arm so that the hand, entity 21, comes to that place in the world, and answers with how far it is from there still; a foot in the same way. Every other bone turns by its `Transform`. Find bones by `{"do": "query", "with": ["Name"]}`. `{"do": "use_pose", "id": 7, "from": {"animation": {"name": "Walk", "seconds": 0.3}}}` has a model stand as in a moment of an animation, a good beginning; `{"file": "poses/wave.pose.json"}` as in a file that `save_pose` wrote; `"rest"` as in its own file. With the id of a bone only what is from there down, with `"mirrored": true` the sides are changed, with `"amount": 0.5` it goes half of the way. An animation that plays in the game goes over a pose.
+- Pieces of a kit. A `Socket` (`{"Socket": {"kind": "wall"}}`) on an entity below the piece says where another may stand: its Z axis points out, its Y axis up. In Blender it is an empty whose front (-Y) points out. `{"do": "join", "id": 12, "to": 9}` puts piece 12 to piece 9 where two free sockets of a kind are nearest; name the sockets themselves to choose. `{"do": "put_down", "ids": [12]}` has a thing stand on what is below it. `{"do": "pack", "ids": [9, 12], "file": "scenes/house.bsn"}` makes a scene file of them, with an `Instance` in their place.
+- Cameras. `{"do": "frame", "id": 3, "on": [7], "shot": "medium", "around": 30}` puts camera 3 where it has entity 7 in its picture: `wide`, `full`, `medium` or `close_up`, from 30 degrees to its right; `"over": 8` looks past the shoulder of 8. The answer says what stands between. `{"do": "look", "camera": 3}` and `screenshot` with `camera` see through it.
+- `Shots` on any entity shows the game through one camera after the other: `{"Shots": {"playing": true, "list": [{"camera": 3, "seconds": 2}, {"camera": 4, "seconds": 1.5}]}}`. It emits "cut" with the number of the shot and "ended"; a script begins it with `playing`. What the actors do in each shot can hang on "cut".
+
 ## Behaviour
 
 `{"Behaviour": {"file": "behaviours/guard.behaviour.json", "marks": {"round": [12, 13]}}, "Navigator": {}, "Senses": {"sides": ["player"]}}` on a `Character` has it act by itself while the game runs. Write the file:
@@ -224,6 +235,10 @@ A `Character` above it does not walk while it lies, goes along with it, and walk
     {"name": "search", "when": [{"noticed": "player", "state": "Remembered"}], "all": [
       {"go": "noticed", "speed": 0.6},
       {"wait": [1, 3]}
+    ]},
+    {"name": "listen", "when": [{"noticed": "player", "state": "Suspected"}], "all": [
+      {"wait": 0.5},
+      {"go": "noticed", "speed": 0.4}
     ]},
     {"name": "patrol", "all": [{"go": {"mark": "round"}, "speed": 0.4}, {"wait": 2}]}
   ]}
@@ -300,6 +315,14 @@ locus do '{"do": "stop"}'
 locus do '{"do": "replay", "path": "jump.replay.jsonl"}'   # {"ticks": 60, "same": true, "differs": []}
 locus do '{"do": "quit"}'
 ```
+
+## A finished game
+
+`locus package` makes one for somebody who has nothing of the engine: in `.locus/packages`, or where `--out` says, a directory with a program and its files for `--target linux` or `windows`, and an APK for `android` (`android-x86_64` for an emulator). Everything is cooked and compiled beforehand; Markdown, playtests, `saves` and what begins with a dot are left out, and so is every picture that is only in cooked ones. Fonts, sounds and pictures of others bring licences of their own: put those texts beside them, and they go along. With `--trial` it takes commands as an engine does, so that you can look into it; never give that one away. The APK is signed with a key that proves nothing, unless `--key` names a keystore; `apksigner` asks for its password itself.
+
+`game.json` beside this file says the rest, and may leave anything out: `{"name": "Coin Run", "id": "com.example.coinrun", "scene": "scenes/main.bsn", "version": 1}`. Android knows a game by its `id` for ever, and takes a new APK only with a `version` at least as high and the same key. Saved games are in the player's own directory, in Linux `~/.local/share/<name>`.
+
+It needs a program that plays games there (`LOCUS_PLAYERS` names their directory, else `players` beside `locus`). `tools/player.sh` in the engine's repository builds one for each system. TypeScript does not run on Android yet; Rust scripts do.
 
 ## Mistakes agents make
 

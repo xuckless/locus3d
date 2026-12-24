@@ -91,12 +91,14 @@ Begun: terrain and sky (branch `world`).
 - [ ] Streaming, further: putting a full cell of a running game away takes up to 6 ms at once; `Cells` in an `Instance`; the cells drawn in the editor
 - [x] Levels of detail for every model, made by the cooker and chosen by the error in pixels; a figure is one mesh with few bones far away
 - [x] Cells that are away are seen as one mesh each (HLOD), ground, buildings and trees, simpler with each doubling of the distance; leafy trees in them as four pictures on two crossed squares. Made beside the game and kept nowhere
-- [ ] Far things, further: the copies of a `Scatter` that are there are an entity each, 113 000 in a forest of 45 trees on 100 by 100 m, which costs the CPU more than the GPU takes to draw it (`examples/speed.rs`); characters that stand in a cell that is away are not seen
+- [x] The copies of a `Scatter` are drawn as patches: by themselves near the eye, else all of a patch as one mesh, simpler with each doubling of the distance. A forest of 55 000 trees is 9 000 entities, not 113 000
+- [ ] Figures of fewer entities: each bone of a model is one, 392 of the 450 of a Rain. Bevy reads the skin from them, so fewer need a skin of our own that takes a pose from one component, with an entity only for a bone that a script, an attachment or the feet ask for
+- [ ] Far things, further: characters that stand in a cell that is away are not seen
 - [x] Large coordinates: no shaking 100 km from the middle, in physics and picture. The engine's own zero moves along with the camera (`origin.rs`), unseen from outside; `big_space` would have made every Transform another, and Avian does not know it
 - [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget
 - [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles
 - [ ] Ray tracing on the desktop (Solari): light that bounces, soft shadows, reflections, with a denoiser of a permissive licence; a choice in `Environment`, and the plain picture wherever the GPU can't
-- [x] Android, plain raster (`tools/android.sh`): an APK of a project without Gradle, its files unpacked on the first start; textures in ASTC; a lighter `Environment`; a stick and turning by touch; Rust scripts compiled when it is packed. Terrain in tiles with its ground cooked, a `Navigator`, an animated model and a ragdoll run there too. A release build is 160 MB and can't be debugged. Seen in an emulator on a desktop's GPU (`tools/android-check.sh`), never on a phone
+- [x] Android, plain raster (`locus package --target android`): an APK of a project without Gradle, its files unpacked on the first start; textures in ASTC; a lighter `Environment`; a stick and turning by touch; Rust scripts compiled when it is packed. Terrain in tiles with its ground cooked, a `Navigator`, an animated model and a ragdoll run there too. The library is 106 MB, and 38 MB when it is sent. Seen in an emulator on a desktop's GPU (`tools/android-check.sh`), never on a phone
 - [ ] Android on a real phone: the drivers of Adreno and Mali, how fast and how warm, whether multisampled edges cost as little as they should, notches, sound. No gamepads: gilrs has none there. When Android ends the activity, as for a new theme, the game ends too and has to be started again
 - [ ] TypeScript on Android. Until then a script says that it can't run. Two ways, of which the first is recommended:
   - V8 of our own: the `v8` crate takes a library that was built elsewhere (`RUSTY_V8_ARCHIVE`). It has to be built from source for arm64, and for x86_64 for the emulator, whenever the crate's version is raised, on a machine for that and not on ours. The crate's own script for it is reported broken (issue 1895, PR 2086). Then nothing in the engine changes but one condition in its `Cargo.toml`, and scripts count as on the desktop
@@ -104,10 +106,11 @@ Begun: terrain and sky (branch `world`).
 
 ## Phase 5: Simulation and effects
 
-- [ ] GPU solver (XPBD), in ticks, with the CPU as its measure in tests: distance, bend, volume and pins; the same input settles in the same way
+- [x] GPU solver (XPBD), in ticks, with the CPU as its measure in tests: distance, bend, volume and pins; the same input settles in the same way (`crates/soft`)
 - [ ] Cloth: capes, skirts, flags; pinned by a vertex mask from Blender; against bone colliders, the world and itself; wind; torn when asked
 - [ ] Hair: strands from Blender's hair curves, guides simulated and the rest following; drawn as strands with their own light, as cards or a mesh far away and on Android
-- [ ] Jiggle: chains of bones for ponytails, tails and straps, on the CPU, for any rig
+- [x] Jiggle: chains of bones for ponytails, tails, ears and scarves, by the component `Jiggle`, on the CPU, for any rig; they keep off the body and the ground
+- [ ] Jiggle asleep when it is still or nobody sees it, and set up in the editor by a click on a bone
 - [ ] All three: set up in the editor and by commands, asleep when still or unseen, whole after a teleport, and together with the ragdoll
 - [x] Particles as files (`.effect.json`, on Hanabi): sparks, dust, smoke, fire and the trail of a weapon, by the component `Effect` or once by `burst`; on the ground, lit by the sun and the sky; the same in every run, but for the order in which clouds cover each other
 - [ ] Particles that point lights and shadow maps light, that haze covers, and that walls stop as well as the ground
@@ -119,11 +122,11 @@ Begun: terrain and sky (branch `world`).
 
 - [x] Navmesh (navmesh-rs, Recast and Detour in Rust): made in the background from what is solid and from terrain, by tile, and anew where the world changed; areas with a cost, links for jumps and doors, several sizes of walker; shown in the editor
 - [x] Finding a way and avoiding each other (after DetourCrowd), steering the same `Steer` as a player; crowds
-- [x] Senses: sight by cone and ray, touch; what was noticed is remembered and fades
-- [ ] Hearing, from the sounds that play
+- [x] Senses: sight by cone and ray, touch, and hearing, from the sounds that play; what was noticed is remembered and fades
 - [x] Behaviour as files: trees and utility scores, with actions and conditions in scripts; what an NPC thinks can be read by a command and seen in the editor; the same in every run
 - [ ] Local models, in a process of their own, never waited for by a tick: dialogue as a stream, choosing among actions that exist, vision; answers recorded, so that a playtest repeats without a model; works without any model, and none is shipped or fetched unasked. Built and tested with a stand-in that answers from a file, and llama.cpp's server as far as it goes without a model (b13683: it starts, takes our key only, and says why a file is no model). Not tested, as no model is there: that a real one loads and streams, keeps to the grammar of its choices, takes a picture, stops when nobody listens, and what it takes of memory beside a game. On Android there are only recorded answers yet
-- [ ] Staging tools from ArtCraft: posing, kitbashing, camera blocking
+- [x] Staging, after ArtCraft's idea and without its code, which is for Three.js: limbs that reach, poses as files, mirrored and in part; sockets where the pieces of a kit meet, steps for the gizmo, things put down on what is below, a scene file made of what was put together; looking through a camera, framing by the kind of shot, and `Shots` that cut between cameras. In the editor and by commands
+- [ ] Staging, further: cameras that glide from shot to shot, and a timeline with keys
 - [ ] Text or image to 3D mesh and textures through the cooker, behind a provider interface
 
 ## Phase 7: Ship 1.0
@@ -134,7 +137,8 @@ A game made on the engine is not part of this for now. Each feature is proved by
 - [x] Saved games: a game as how it differs from its scene, so an old one goes on in a newer scene; cells that are away are in it; a script keeps its variables by `saving` and `loading`. Replays: what went into each tick, played again and compared entity by entity. The ways of walkers and the steps of behaviours begin anew after a load; particles are not kept
 - [ ] Profiler: CPU flamegraph, GPU pass timers, memory, physics wireframes
 - [ ] Ask before a project that came from elsewhere may build or start anything, in the editor and for `locus`: cargo runs the `build.rs` and the macros of its Rust scripts as soon as it is opened
-- [ ] Packaging for Linux, Windows and Android; asset bundles, pipeline precompilation; the licence notices of everything built in, made by a tool (V8 brings libraries of its own)
+- [x] Packaging: `locus package` makes a finished game for Linux, Windows or Android, without editor, cooker and compilers, its files cooked and compiled, with the licences of all that is built in, collected by a tool of ours that refuses copyleft. The game begins when its files are loaded and the GPU's programs are compiled. Played: the runner on Linux and in an Android emulator
+- [ ] Packaging, further: the program for Windows is only type-checked, as a linker (`lld-link`), the libraries of Visual Studio and V8's archive for it are missing here; a phone; a program for Linux needs the glibc of the machine that built it, so it is to be built on an old one. Bevy gives wgpu no cache for pipelines, so nothing compiled is kept for the next start but what the driver keeps
 - [ ] Performance pass; docs and script templates
 
 ## After 1.0

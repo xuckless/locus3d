@@ -24,7 +24,7 @@ fn open() -> io::Result<App> {
         home.is_absolute().then(|| home.join(below))
     });
     let home = home.ok_or_else(|| io::Error::other("the user has no directory"))?;
-    player::open(&files, home.join(name), &engine_socket(process::id())?)
+    player::open(&files, home.join(name), || engine_socket(process::id()))
 }
 
 fn main() -> AppExit {

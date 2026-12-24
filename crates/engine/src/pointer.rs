@@ -4,6 +4,7 @@
 //! |---|---|
 //! | left click | chooses what is there, of a model first the whole |
 //! | left drag on a handle | the gizmo's |
+//! | left drag on a joint, with the tool for it | bends the limb |
 //! | left drag on a terrain, with the tool for it | the brush's |
 //! | left drag, or with Alt over such a terrain too | orbits the selection, or what was last looked at |
 //! | Shift and left drag, or middle drag | pans |
@@ -20,6 +21,7 @@ use bevy::window::PrimaryWindow;
 use locus_protocol::{CommandError, Id, Mode};
 
 use crate::Screen;
+use crate::animation::posing::Pull;
 use crate::brush::Sweep;
 use crate::cameras::{self, Eye, eye_in_use};
 use crate::gizmo;
@@ -27,6 +29,7 @@ use crate::ids::Ids;
 use crate::instance::Inner;
 use crate::look::{self, Selection};
 use crate::mode::Game;
+use crate::{execute, shots};
 
 /// A press that moves further than this, in pixels, is a drag.
 const CLICK_SLOP: f32 = 4.0;
@@ -80,6 +83,7 @@ enum Hand {
         reach: f32,
     },
     Sculpting(Sweep),
+    Posing(Pull),
     /// What is down is the gizmo's or the game's.
     NotOurs,
 }
@@ -89,8 +93,13 @@ enum Hand {
 struct Pivot(Vec3);
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Pivot>()
-        .add_systems(PreUpdate, take.after(InputSystems));
+    app.init_resource::<Pivot>().add_systems(
+        PreUpdate,
+        (take, shots::go_along)
+            .chain()
+            .after(InputSystems)
+            .before(execute::work),
+    );
 }
 
 fn take(world: &mut World, mut hand: Local<Hand>) {
@@ -136,11 +145,18 @@ fn take(world: &mut World, mut hand: Local<Hand>) {
         (Hand::Free, Some((MouseButton::Left, ..)), _) if gizmo::is_under_pointer(world) => {
             Hand::NotOurs
         }
-        (Hand::Free, Some((MouseButton::Left, _, way)), Some(at)) => Hand::Down {
-            at,
-            moved: Vec2::ZERO,
-            way,
-        },
+        (Hand::Posing(_), ..) if !buttons.pressed(MouseButton::Left) => Hand::Free,
+        (Hand::Posing(pull), ..) => Hand::Posing(pull.go_on(world)),
+        (Hand::Free, Some((MouseButton::Left, _, way)), Some(at)) => {
+            match Pull::begin(world, at).filter(|_| !alt) {
+                Some(pull) => Hand::Posing(pull),
+                None => Hand::Down {
+                    at,
+                    moved: Vec2::ZERO,
+                    way,
+                },
+            }
+        }
         (Hand::Free, Some((button, _, way)), Some(_)) => Hand::Dragging {
             button,
             way,

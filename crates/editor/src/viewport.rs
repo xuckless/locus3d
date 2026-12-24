@@ -23,11 +23,19 @@ use crate::{
     look::{CARD, EDGE, FLOAT, ICON, MARK, Tone, WORDS, mark},
     model::Model,
     panel::dock_panel,
+    staging,
 };
 
 /// The toolbar's buttons, a list for each group between two lines.
 const TOOLBAR: [&[Act]; 2] = [
-    &[Act::Select, Act::Move, Act::Rotate, Act::Scale, Act::Sculpt],
+    &[
+        Act::Select,
+        Act::Move,
+        Act::Rotate,
+        Act::Scale,
+        Act::Pose,
+        Act::Sculpt,
+    ],
     &[Act::Play, Act::Pause, Act::Step, Act::Stop],
 ];
 
@@ -57,6 +65,10 @@ const CONTROLS: [(&str, &[(&str, &str)]); 2] = [
             ("Right button and W A S D", "Fly; Q goes down, E up"),
             ("Wheel", "Zoom towards the pointer"),
             ("F", "Look at the selection"),
+            (
+                "Y, then drag a joint",
+                "Bend an arm or a leg of the chosen model",
+            ),
             ("T, then drag", "Shape and paint the ground of a terrain"),
             ("[ and ]", "Make the brush narrower and wider"),
         ],
@@ -346,6 +358,7 @@ impl Viewport {
                 (group.iter().map(|act| button(*act).into_any_element()))
                     .chain([line(cx).into_any_element()])
             }))
+            .children(staging::steps(&self.model, cx))
             .child(
                 div()
                     .min_w_12()
@@ -368,6 +381,10 @@ impl Viewport {
                 // A row of its own, as only some of the brushes would fit beside the tools.
                 this.child(div().w_full().flex().child(self.brushes.clone()))
             })
+            .when(Act::Pose.is_on(&model.known) && !running, |this| {
+                this.child(staging::poses(&self.model, &self.home, cx))
+            })
+            .children(staging::seat(&self.model, cx).filter(|_| !running))
             .when(running, |this| {
                 this.child(slip(cx).px_2p5().child("Changes made now are lost at Stop"))
             })
@@ -518,6 +535,7 @@ impl Render for Viewport {
                         .border_color(Tone::Accent.of(cx)),
                 )
             })
+            .children(staging::guides(&self.model, self.bounds.size, cx).filter(|_| !runs))
             .child(self.toolbar(window, cx))
             .children(self.unwell(cx))
     }

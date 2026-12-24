@@ -76,7 +76,7 @@ fn write(place: &Path, file: &str, bytes: &[u8]) -> Result<(), String> {
     .map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// Writes what a model's scenes are from far away, for the cells that are not there.
+/// Writes what a model's scenes are from far away, for cells that are not there and for forests.
 fn stand(project: &Path, file: &str, place: &Path) -> Result<(), String> {
     let gltf = gltf::Gltf::open(project.join(file)).map_err(|error| error.to_string())?;
     (0..gltf.scenes().len()).try_for_each(|scene| {
@@ -118,7 +118,7 @@ pub fn pack(
             texts += &text;
         }
     }
-    let has_cells = texts.contains("locus::Cells");
+    let is_seen_afar = ["Cells", "Scatter"].iter().any(|name| texts.contains(name));
     sources.retain(|file| !texts.contains(file.strip_prefix(ASSETS).unwrap_or(file)));
 
     for file in &all {
@@ -126,7 +126,7 @@ pub fn pack(
         let failed = |error: String| format!("{file}: {error}");
         let extension = file.rsplit('.').next().unwrap_or_default();
         let bytes = if is_gltf(file) {
-            if has_cells {
+            if is_seen_afar {
                 stand(project, file, place).map_err(failed)?;
             }
             let source = Source::open(project, file, &bytes).map_err(failed)?;

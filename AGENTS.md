@@ -43,7 +43,10 @@ crates/engine    the Bevy app that carries commands out
 crates/editor    the Parallax app; starts an engine process
 crates/mcp       MCP server: one tool a command, made from the schema; and the `locus` command line
 crates/cook      turns the glTF files of a project into ones that are quick to load, in its `.locus/`. No Bevy; its README has the measurements
-crates/project   makes a new project, for `locus new` and the editor. No Bevy. Its scene and playtest are those of `examples/runner`
+crates/soft      cloth, hair and jelly as particles that are held together: one solver on the GPU, and a plain one on the CPU that is its
+                 measure in tests, which need a Vulkan driver. No Bevy
+crates/notices   the licences of all crates in a program, for `tools/player.sh`
+crates/project   makes a new project, for `locus new` and the editor, and finished games, for `locus package`. No Bevy. Its scene and playtest are those of `examples/runner`
 spikes/    phase 0 experiments, each its own cargo workspace with a README holding its result; not production code
 ```
 
@@ -53,6 +56,7 @@ spikes/    phase 0 experiments, each its own cargo workspace with a README holdi
 - `cargo run -p locus-engine -- [mode] [scene.bsn]`: run the engine, on the demo scene when none is named. No mode opens a window; `--headless` needs no display server, and with lavapipe (`VK_DRIVER_FILES`) no GPU; `--screenshot out.png` saves one picture and exits; `--view` is for the editor only. Every mode but `--screenshot` takes commands on `$XDG_RUNTIME_DIR/locus3d/<pid>.sock`. The directory it is started in is the project, with its `assets/`.
 - `cargo run -p locus-engine -- --types`, in a project: writes `locus.d.ts`, the typings of its TypeScript scripts, and a `tsconfig.json` if it has none. `examples/runner` is such a project; `locus run playtest.jsonl` in it plays it.
 - `cargo run -p locus-engine -- --cook [target]`, in a project (`locus cook --target <target>` for its users): cooks the models that changed. The engine also does it in the background. Raise `VERSION` in `crates/cook/src/lib.rs` when the same source comes out different.
-- `tools/android.sh <project> [x86_64|aarch64]`: an APK of a project. `tools/android-check.sh` plays one on a device or an emulator, by hand; not while something compiles, as an emulator takes 4 GB. The engine reads files by `std::fs` there too: they are unpacked (`crates/engine/src/unpack.rs`).
+- `tools/player.sh <linux|windows|android|android-x86_64>`: builds the program that plays finished games there, without editor, cooker and compilers (feature `player`, not `tools`), and the notices of all that is in it; it takes some ten minutes each. Then `locus package --target <target>` in a project makes the game, by `crates/engine/src/pack.rs` and `crates/project/src/package.rs`. A dependency with a licence that we do not take ends `player.sh` with an error.
+- `tools/android-check.sh` plays a game on a device or an emulator, by hand; not while something compiles, as an emulator takes 4 GB. The engine reads files by `std::fs` there too: they are unpacked (`crates/engine/src/unpack.rs`).
 - When a command, a script function or a component changes, change `crates/project/template` too: it is what agents learn the engine from.
 - `cargo fmt --all`, `cargo clippy --workspace --all-targets`, `cargo nextest run`

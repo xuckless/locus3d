@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Plays the runner on an Android device or emulator, by hand and never in CI:
-#   tools/android-check.sh make <x86_64|aarch64>       its APK; best while no emulator takes the memory
+#   tools/android-check.sh make <android|android-x86_64>   its APK; best while no emulator takes the memory
 #   tools/android-check.sh <serial> [pictures]         installs and plays it; adb devices lists the serials
 # Its scripts are the Rust ones of a new project, as TypeScript does not run there yet. Checks that fingers walk, turn and
 # jump, and that the game goes on after it was put away. Pictures of what was seen go into the directory `pictures`.
@@ -12,7 +12,11 @@ if [ "${1:-}" = make ]; then
   cp -r "$here"/examples/runner/{input.json,scenes} "$walk"
   cp "$here"/crates/project/template/*.rs "$walk/scripts"
   sed -i 's/\.ts"/.rs"/' "$walk"/scenes/*.bsn
-  exec "$here/tools/android.sh" "$walk" "${2:?for which architecture?}"
+  target=${2:?for which target?}
+  "$here/tools/player.sh" "$target"
+  (cd "$here" && cargo build --workspace --bins)
+  cd "$walk"
+  exec "$here/target/debug/locus" package --target "$target" --trial --out "$here/target/android"
 fi
 serial=${1:?which device? adb devices lists them}
 pictures=${2:-$here/target/android}
@@ -22,8 +26,8 @@ game=dev.locus3d.game.walk
 activity=$game/android.app.NativeActivity
 mkdir -p "$pictures"
 
-arch=$(adb shell getprop ro.product.cpu.abi | sed 's/arm64-v8a/aarch64/')
-adb install -r "$here/target/android/walk-$arch.apk"
+target=$(adb shell getprop ro.product.cpu.abi | sed 's/arm64-v8a/android/; s/^x86_64/android-x86_64/')
+adb install -r "$here/target/android/walk-$target.apk"
 
 # Sends one command to the engine and gives the value of its answer.
 ask() {

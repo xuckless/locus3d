@@ -31,7 +31,7 @@ case $target in
       "CARGO_TARGET_${under^^}_LINKER=$clang++" \
       cargo rustc "${what[@]}" --lib --crate-type cdylib --target "$target" --profile player -- \
       -C link-arg=-lc++abi -C link-arg=-Wl,-z,max-page-size=16384 \
-      -C link-arg=-Wl,--pack-dyn-relocs=relr -C link-arg=-Wl,--icf=all
+      -C link-arg=-Wl,--pack-dyn-relocs=relr -C link-arg=-Wl,--icf=safe
     ;;
   *) cargo build "${what[@]}" --bin locus-player --target "$target" --profile player ;;
 esac
@@ -41,5 +41,5 @@ mkdir -p "$out/notices"
 cp "$built" "$out/"
 cargo run -p locus-notices -- "$target" "${what[@]}" > "$out/notices/crates.txt"
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$out/notices/rust.html"
-cat LICENSE THIRD_PARTY_NOTICES.md > "$out/notices/engine.md"
+cat LICENSE NOTICE THIRD_PARTY_NOTICES.md > "$out/notices/engine.md"
 echo "$out"

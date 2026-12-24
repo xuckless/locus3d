@@ -12,6 +12,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{TextureFormat, TextureViewDimension};
 use common::{Engine, command};
 use locus_cook::Format;
+use locus_engine::Screen;
 use locus_engine::edit::Gesture;
 use locus_engine::script::Project;
 use locus_engine::terrain::cook_all;
@@ -790,4 +791,134 @@ fn the_ground_of_a_scene_is_cooked_for_a_target() {
     assert_eq!(cook(), (0, 2));
     fs::remove_file(project.join("assets/rough.png")).unwrap();
     assert_eq!(cook().0, 1, "it is told what is missing");
+}
+
+/// An engine that shows what a window would, with a stone two metres wide, and the eye over the middle.
+fn seeing() -> (Engine, tempfile::TempDir) {
+    let project = tempfile::tempdir().unwrap();
+    let path = project.path().to_path_buf();
+    let mut engine = Engine::with(move |app| {
+        app.insert_resource(Project(path))
+            .insert_resource(Screen::Editor);
+    });
+    let stone = json!([{"name": "Stone", "mesh": 0}]);
+    model::put(project.path(), "stone.glb", &model::glb(stone, json!({})));
+    engine.call(json!({"do": "new_scene"}));
+    (engine, project)
+}
+
+/// Where stones are seen, by themselves or among others, once that has not changed for a while.
+fn seen_stones(engine: &mut Engine) -> Vec<Vec3> {
+    let now = |engine: &mut Engine| {
+        let world = engine.0.world_mut();
+        let mut all = world.query::<(&Mesh3d, &GlobalTransform, &InheritedVisibility)>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let mut stones = Vec::new();
+        for (mesh, place, _) in all.iter(world).filter(|(.., shown)| shown.get()) {
+            let corners = meshes.get(mesh).and_then(|mesh| {
+                let corners = mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3()?;
+                let indices = mesh.indices().map(|indices| indices.iter().collect());
+                Some((
+                    corners,
+                    indices.unwrap_or_else(|| (0..corners.len()).collect()),
+                ))
+            });
+            let Some((corners, indices)): Option<(_, Vec<usize>)> = corners else {
+                continue;
+            };
+            // The 12 triangles of a stone follow each other, and come after the ground.
+            let place = |corner: &usize| place.transform_point(corners[*corner].into());
+            stones.extend(indices.rchunks(36).filter_map(|stone| {
+                let corners: Vec<Vec3> = stone.iter().map(place).collect();
+                let low = corners.iter().copied().reduce(Vec3::min)?;
+                let high = corners.iter().copied().reduce(Vec3::max)?;
+                let is_stone = stone.len() == 36 && high.y - low.y > 1.9 && high.x - low.x < 4.0;
+                is_stone.then(|| low.midpoint(high))
+            }));
+        }
+        stones.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.z.total_cmp(&b.z)));
+        stones
+    };
+    let mut known = (Vec::new(), 0);
+    for _ in 0..5000 {
+        engine.0.update();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        let seen = now(engine);
+        known = match seen == known.0 {
+            true => (seen, known.1 + 1),
+            false => (seen, 0),
+        };
+        if known.1 > 200 {
+            break;
+        }
+    }
+    known.0
+}
+
+#[track_caller]
+fn same_places(seen: &[Vec3], right: &[Vec3]) {
+    assert_eq!(seen.len(), right.len());
+    for place in right {
+        let found = seen.iter().any(|other| other.distance(*place) < 0.05);
+        assert!(found, "none is seen at {place}");
+    }
+}
+
+#[test]
+fn copies_far_away_are_one_mesh_and_stand_where_they_did() {
+    let (mut engine, _project) = seeing();
+    let land = json!({"Terrain": {"size": [512, 512], "height": 40, "depth": 10}});
+    let ground = engine.spawn(land);
+    let drawn = |engine: &mut Engine| {
+        let world = engine.0.world_mut();
+        world
+            .query::<(&Mesh3d, &InheritedVisibility)>()
+            .iter(world)
+            .count()
+    };
+    copies(&mut engine);
+    let of_ground = drawn(&mut engine);
+    let stones = json!({"Model": "stone.glb", "Solid": "AsSeen", "Scatter": {"density": 400, "scale": [1, 1]}});
+    engine.call(json!({"do": "spawn", "parent": ground, "components": stones}));
+    let all = copies(&mut engine);
+    assert!(all.len() > 9000, "{}", all.len());
+    same_places(&seen_stones(&mut engine), &all);
+    let from_here = drawn(&mut engine) - of_ground;
+    assert!(from_here < all.len() / 8, "{from_here}");
+
+    // Those far away go with their ground too, and what is hit is the stone.
+    let way = json!([[200, 0, 200], [220, 0, 200]]);
+    engine.call(sculpt(ground, json!("raise"), way, 5.0));
+    let raised = copies(&mut engine);
+    assert_ne!(raised, all);
+    same_places(&seen_stones(&mut engine), &raised);
+    let high = raised.iter().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    let hit = down(&mut engine, high.x, high.z).expect("a stone");
+    near(hit.distance, 99.0 - high.y, "its top");
+}
+
+#[test]
+fn copies_of_a_cell_that_is_away_stand_where_they_will() {
+    let (mut engine, _project) = seeing();
+    let land = json!({"Transform": {"translation": [1000, 0, 0]},
+        "Terrain": {"size": [512, 512], "height": 40, "depth": 10}});
+    let ground = engine.spawn(land);
+    let stones = json!({"Model": "stone.glb", "Solid": "AsSeen", "Scatter": {"density": 100, "scale": [1, 1]}});
+    engine.call(json!({"do": "spawn", "parent": ground, "components": stones}));
+    engine.call(json!({"do": "split_terrain", "id": ground, "across": 2}));
+    let bodies = |engine: &mut Engine| {
+        let world = engine.0.world_mut();
+        let mut bodies = world.query_filtered::<&GlobalTransform, (
+            With<avian3d::prelude::Collider>,
+            Without<locus_engine::shape::Solid>,
+        )>();
+        let places = bodies.iter(world).map(|copy| copy.translation());
+        places.collect::<Vec<Vec3>>()
+    };
+    let afar = seen_stones(&mut engine);
+    assert_eq!(bodies(&mut engine), [], "none of them is there");
+    engine.call(json!({"do": "look", "from": {"eye": [1000, 9, 0], "at": [1000, 0, 9]}}));
+    let near = bodies(&mut engine);
+    assert!(near.len() > 2000, "{}", near.len());
+    same_places(&afar, &near);
 }

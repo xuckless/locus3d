@@ -8,7 +8,7 @@ repository.workspace = true
 [features]
 default = ["tools"]
 # Compilers and cookers, for work on a project. A finished game has what they made.
-tools = ["dep:swc_common", "dep:swc_ts_fast_strip", "dep:wit-component", "locus-cook/cook", "wasmtime/all-arch", "wasmtime/cranelift", "wasmtime/parallel-compilation"]
+tools = ["dep:ash", "dep:locus-view", "dep:swc_common", "dep:swc_ts_fast_strip", "dep:wit-component", "locus-cook/cook", "wasmtime/all-arch", "wasmtime/cranelift", "wasmtime/parallel-compilation"]
 # Only so that the program of a finished game is not built with everything else.
 player = []
 
@@ -22,7 +22,7 @@ name = "locus-player"
 required-features = ["player"]
 
 [dependencies]
-ash.workspace = true
+ash = { workspace = true, optional = true }
 audioadapter-buffers.workspace = true
 avian3d.workspace = true
 bevy = { workspace = true, features = ["jpeg", "raw_vulkan_init"] }
@@ -42,7 +42,7 @@ jackdaw_bsn.workspace = true
 lewton.workspace = true
 locus-cook.workspace = true
 locus-protocol.workspace = true
-locus-view.workspace = true
+locus-view = { workspace = true, optional = true }
 navmesh-rs.workspace = true
 rayon.workspace = true
 serde.workspace = true
