@@ -74,6 +74,28 @@ declare module "locus" {
   export function emit(entity: Id, signal: string, data?: unknown): void;
 
   /**
+   * Keeps the game under a name, with all that is otherwise than in its scene, after this tick. What a script holds in
+   * variables is kept by two functions that it exports: `saving(self: Id)` gives anything that JSON can say, and
+   * `loading(self: Id, data)` gets it back when the game is loaded. `about` is for a menu.
+   */
+  export function saveGame(name: string, about?: unknown): void;
+  /** Goes on from a saved game of this scene after this tick. The scripts start anew. */
+  export function loadGame(name: string): void;
+  export function deleteGame(name: string): void;
+  export interface SavedGame {
+    name: string;
+    /** When it was saved, in seconds since 1970. */
+    time: number;
+    tick: number;
+    scene: string | null;
+    about: unknown;
+    /** Why it can't be loaded. */
+    error: string | null;
+  }
+  /** The newest first. */
+  export function savedGames(): SavedGame[];
+
+  /**
    * Asks the language model that speaks for an entity with a `Persona`. Its answer comes in its `Dialogue`, word by word,
    * over the ticks to come; then it emits "answered" with the text, "chose" with the choice, or "speechless" with why: so
    * without a model too. A new question takes the place of one that is open.
