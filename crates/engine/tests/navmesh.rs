@@ -377,7 +377,10 @@ fn the_zero_that_moves_makes_no_tile_anew() {
         listed(engine);
         let all = engine.0.world().resource::<locus_engine::nav::Navmeshes>();
         let made = all.all.values().next().unwrap();
-        (made.versions.clone(), made.offset(engine.0.world()))
+        (
+            made.versions.clone(),
+            made.offset(engine.0.world().resource()),
+        )
     };
     let way = path(&mut engine, BEHIND, BEFORE);
     let (first, _) = versions(&mut engine);

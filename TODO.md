@@ -63,6 +63,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Joint limits of our own, as Avian's spherical ones measure wrong
 - [ ] Report those to Avian: swing is measured on the wrong axis, twist is distorted at large swing (`spikes/ragdoll/README.md`)
 - [x] What 12 substeps cost: 0.1 ms a tick without, 1 ms with 20 ragdolls; only while one is awake (`spikes/ragdoll/README.md`)
+- [ ] A `Character` on one box of 5 km loses the ground for single ticks, near the middle too; it rises 1 mm and stands again. The normal that comes back wobbles by up to 1.5 degrees, once by 19. On a box of 400 m it does not; it is the shape cast against a very large form (parry), not the moving zero
 - [ ] Motion matching
 
 ## Phase 4: World and look
@@ -105,7 +106,7 @@ Begun: terrain and sky (branch `world`).
 ## Phase 6: NPCs and AI creation
 
 - [x] Navmesh (navmesh-rs, Recast and Detour in Rust): made in the background from what is solid and from terrain, by tile, and anew where the world changed; areas with a cost, links for jumps and doors, several sizes of walker; shown in the editor
-- [ ] Finding a way and avoiding each other (Landmass), steering the same `Steer` as a player; crowds
+- [x] Finding a way and avoiding each other (after DetourCrowd), steering the same `Steer` as a player; crowds
 - [ ] Senses: sight by cone and ray, hearing from the sounds that play, touch; what was noticed is remembered and fades
 - [ ] Behaviour as files: trees and utility scores, with actions and conditions in scripts; what an NPC thinks can be read by a command and seen in the editor; the same in every run
 - [ ] Local models, in a process of their own, never waited for by a tick: dialogue as a stream, choosing among actions that exist, vision; answers recorded, so that a playtest repeats without a model; works without any model, and none is shipped or fetched unasked

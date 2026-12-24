@@ -8,6 +8,7 @@ use avian3d::character_controller::move_and_slide::{DepenetrationConfig, MoveHit
 use avian3d::prelude::*;
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
+use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 
 use crate::TICK_HZ;
 use crate::cameras::{place, put};
@@ -299,26 +300,34 @@ fn walk(world: &mut World, space: &mut SystemState<MoveAndSlide>) {
         }
     }
     let still = SpatialQueryFilter::from_excluded_entities(moving);
-    for entity in all(world) {
-        let went = {
-            let world = &*world;
-            let (Ok(space), Some(form)) = (space.get(world), world.get::<Collider>(entity)) else {
+    let all = all(world);
+    // Side by side, as if all others stood still. Then in turn those again that come near one before them, so that the
+    // result is the same as if all went in turn.
+    let alone: Vec<Option<Went>> = {
+        let world = &*world;
+        let Ok(space) = space.get(world) else { return };
+        let went = all.par_splat_map(ComputeTaskPool::get(), None, |_, some| {
+            let went = |entity: &Entity| tick(world, &space, &still, *entity);
+            some.iter().map(went).collect::<Vec<_>>()
+        });
+        went.into_iter().flatten().collect()
+    };
+    let mut before: Vec<(Vec2, f32)> = Vec::new();
+    let mut pushed: Vec<Entity> = Vec::new();
+    for (entity, went) in all.into_iter().zip(alone) {
+        let Some(mut went) = went else { continue };
+        let (at, reach) = (went.place.translation.xz(), went.reach);
+        let is_near =
+            |(other, far): &(Vec2, f32)| at.distance_squared(*other) < (far + reach).powi(2);
+        if before.iter().any(is_near) || went.leans.iter().any(|body| pushed.contains(body)) {
+            let Ok(space) = space.get(world) else { return };
+            let Some(again) = tick(world, &space, &still, entity) else {
                 continue;
             };
-            let settings = world.get::<Character>(entity).expect("listed");
-            let walker = Walker {
-                world,
-                space: &space,
-                form,
-                settings,
-                flat: settings.steepest_slope.to_radians().cos(),
-                feet: -form.aabb(Vec3::ZERO, Quat::IDENTITY, 0.0).min.y,
-                others: others(world, entity),
-                still: &still,
-            };
-            walker.tick(entity)
-        };
-        let Some(went) = went else { continue };
+            went = again;
+        }
+        before.push((went.place.translation.xz(), went.reach));
+        pushed.extend(went.pushes.iter().map(|(body, ..)| *body));
         put(world, entity, went.place);
         let mut entity = world.entity_mut(entity);
         if let Some(mut steer) = entity.get_mut::<Steer>() {
@@ -344,6 +353,28 @@ fn walk(world: &mut World, space: &mut SystemState<MoveAndSlide>) {
     }
 }
 
+/// Where a character goes in this tick.
+fn tick(
+    world: &World,
+    space: &MoveAndSlide,
+    still: &SpatialQueryFilter,
+    entity: Entity,
+) -> Option<Went> {
+    let form = world.get::<Collider>(entity)?;
+    let settings = world.get::<Character>(entity)?;
+    let walker = Walker {
+        world,
+        space,
+        form,
+        settings,
+        flat: settings.steepest_slope.to_radians().cos(),
+        feet: -form.aabb(Vec3::ZERO, Quat::IDENTITY, 0.0).min.y,
+        others: others(world, entity),
+        still,
+    };
+    walker.tick(entity)
+}
+
 /// What a tick makes of a character.
 struct Went {
     place: Transform,
@@ -353,6 +384,9 @@ struct Went {
     velocity: Vec3,
     /// Body, impulse and where it is pushed.
     pushes: Vec<(Entity, Vec3, Vec3)>,
+    /// No farther from its place is all that decided this, but for the bodies that it leans on.
+    reach: f32,
+    leans: Vec<Entity>,
 }
 
 /// One character in one tick, and what it moves through. Bodies are where the last tick left them.
@@ -421,13 +455,11 @@ impl Walker<'_, '_, '_> {
             stance.wants_jump = ticks(jump_buffer) + 1;
         }
         // One that leaves the ground takes the ground's motion along.
-        let along = ground.as_ref().map_or(Vec3::ZERO, |ground| {
-            let body = self
-                .world
-                .resource::<Ids>()
-                .get(locus_protocol::Id(ground.entity));
-            body.map_or(Vec3::ZERO, |body| self.ride(body, self.under(at)).0 / TICK)
+        let stood_on = ground.as_ref().and_then(|ground| {
+            let ids = self.world.resource::<Ids>();
+            ids.get(locus_protocol::Id(ground.entity))
         });
+        let along = stood_on.map_or(Vec3::ZERO, |body| self.ride(body, self.under(at)).0 / TICK);
         let drive = steer.drive.as_ref().filter(|_| stood);
         let jumps = stance.wants_jump > 0 && (stood || stance.may_jump > 0);
         let mut velocity = stance.velocity;
@@ -523,12 +555,18 @@ impl Walker<'_, '_, '_> {
         let mut near: Vec<Entity> = near.into_iter().map(|contact| contact.body).collect();
         near.sort_unstable();
         near.dedup();
+        let size = self.form.aabb(Vec3::ZERO, Quat::IDENTITY, 0.0).size().xz();
+        let fastest = (at - start).length().max(pushing.length() * TICK);
+        let leans = near.iter().copied().chain(stood_on).collect();
         Some(Went {
             place,
             stance,
             near,
             velocity: (at - start) / TICK,
             pushes,
+            // Its whole width instead of half: some more than any of its looks go.
+            reach: size.max_element() + 2.0 * fastest + SKIN * 4.0,
+            leans,
         })
     }
 

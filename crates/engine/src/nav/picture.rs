@@ -97,7 +97,7 @@ fn show(world: &mut World) {
                     let made = &all.all[&id];
                     let tile = made.tile(key);
                     // When the engine's zero moves it moves along, as all that is below nothing does.
-                    let middle = Transform::from_translation(made.offset(world));
+                    let middle = Transform::from_translation(made.offset(world.resource()));
                     let pictures = tile.map(|tile| [ground(tile, &all.rules), edges(tile)]);
                     let pictures = pictures.unwrap_or_else(|| {
                         [PrimitiveTopology::TriangleList; 2].map(|form| Mesh::new(form, default()))

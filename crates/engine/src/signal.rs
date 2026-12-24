@@ -96,6 +96,10 @@ pub fn move_targets(components: &mut Components, instance: Id) {
         let target = follow["target"].as_u64().expect("normalised");
         follow["target"] = json!(inner_id(instance, Id(target)));
     }
+    let navigator = components.get_mut("Navigator");
+    if let Some(goal) = navigator.and_then(|navigator| navigator.pointer_mut("/goal/Entity")) {
+        *goal = json!(inner_id(instance, Id(goal.as_u64().expect("normalised"))));
+    }
 }
 
 /// Puts the calls in line that a signal of an entity leads to. `data` is only asked for if there are any.
