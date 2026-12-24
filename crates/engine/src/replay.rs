@@ -1,5 +1,5 @@
 //! Replays: a game written down as its scene and what went into each tick, and played again from that. As ticks give the same
-//! result each time, that is all of it: to find what went wrong in a game, or to see whether a change broke one.
+//! result each time, that is all of it, with what language models answered, which are not asked again: to find what went wrong in a game, or to see whether a change broke one.
 //!
 //! The file has a line of JSON for each tick in which something went in, written at once, so a crash leaves it whole. While
 //! one is written or played no frame has two ticks, and each tick waits for what is else made beside the game.
@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::edit::{History, Saved};
 use crate::input::Held;
+use crate::mind::worker::Heard;
 use crate::mode::{self, Order};
 use crate::saves::{self, Shelf};
 use crate::scene::{self, file_error};
@@ -63,6 +64,9 @@ pub struct Tick {
     /// How far down the inputs of gamepads and fingers are, from here on.
     #[serde(skip_serializing_if = "Option::is_none")]
     others: Option<BTreeMap<String, f32>>,
+    /// What was heard of the answers of language models, by who gave them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    answers: Vec<(Id, Heard)>,
 }
 
 fn is_zero(motion: &Vec2) -> bool {
@@ -106,6 +110,11 @@ pub fn plugin(app: &mut App) {
 /// Whether each tick has to be the same every time, however long it takes.
 pub fn is_on(world: &World) -> bool {
     !matches!(world.resource::<Tape>(), Tape::Off)
+}
+
+/// Whether a game is played from its file, which also has what models answered.
+pub fn is_played(world: &World) -> bool {
+    matches!(world.resource::<Tape>(), Tape::Playing { .. })
 }
 
 fn write(file: &mut File, line: &Line) -> std::io::Result<()> {
@@ -227,9 +236,8 @@ pub fn play(world: &mut World, path: &Path, is_watched: bool) -> Result<u32, Com
         let path = world.resource::<Project>().0.join(&scene);
         scene::open(world, &path)?;
     }
-    begin(world)?;
-    action::borrow(world, rebound);
     let shelf = own_shelf(world);
+    // Before the game begins, which would else ask for its answers elsewhere.
     world.insert_resource(Tape::Playing {
         ticks,
         done: 0,
@@ -238,6 +246,8 @@ pub fn play(world: &mut World, path: &Path, is_watched: bool) -> Result<u32, Com
         is_watched,
         shelf,
     });
+    begin(world)?;
+    action::borrow(world, rebound);
     if is_watched {
         mode::transition(world, Order::Play)?;
     }
@@ -264,7 +274,20 @@ pub fn prompt(world: &mut World) {
     }
 }
 
-/// At the start of a tick, with what keys, buttons and the pointer did since the last one: writes it down, or puts what is
+/// At the start of a tick, with what it is to hear of the answers of models: writes it down, or puts what is written in its
+/// place.
+pub fn listen(world: &mut World, answers: &mut Vec<(Id, Heard)>) {
+    match &mut *world.resource_mut::<Tape>() {
+        Tape::Off => {}
+        Tape::Recording { tick, .. } => tick.answers.clone_from(answers),
+        Tape::Playing { ticks, done, .. } => {
+            let now = ticks.front_mut().filter(|tick| tick.number == *done + 1);
+            *answers = now.map_or_else(Vec::new, |tick| std::mem::take(&mut tick.answers));
+        }
+    }
+}
+
+/// The same with what keys, buttons and the pointer did since the last one: writes it down, or puts what is
 /// written in its place.
 pub fn hear(world: &mut World, before: Held) {
     world.resource_scope(|world, mut tape: Mut<Tape>| match &mut *tape {

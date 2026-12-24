@@ -42,7 +42,7 @@ use locus_protocol::{Command, CommandError, Mode};
 use crate::cells::{self, Store};
 use crate::edit::{self, Records};
 use crate::ids::Ids;
-use crate::{TICK_HZ, action, behaviour, effect, input, nav, replay, saves, script};
+use crate::{TICK_HZ, action, behaviour, effect, input, mind, nav, replay, saves, script};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
@@ -86,6 +86,7 @@ pub fn edit_only(command: &Command) -> bool {
             | Command::SetMaterial { .. }
             | Command::Record { .. }
             | Command::Replay { .. }
+            | Command::UseAnswers { .. }
     )
 }
 
@@ -158,6 +159,7 @@ pub fn plugin(app: &mut App) {
                 cells::tick,
                 count,
                 saves::give_back,
+                mind::hear,
                 input::deliver,
                 action::feed,
             )
@@ -217,6 +219,7 @@ pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
         Mode::Edit => {
             input::let_go(world);
             action::reset(world);
+            mind::end(world);
             cells::show(world, &run.before, run.cells);
             saves::forget(world);
             world.resource_mut::<Ids>().next = run.next;
@@ -259,6 +262,7 @@ fn begin(world: &mut World) -> Run {
     let mut ids = world.resource_mut::<Ids>();
     let next = ids.next;
     ids.next = next.max(FIRST_OF_GAME);
+    mind::begin(world);
     Run {
         tick: 0,
         before,

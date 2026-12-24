@@ -74,26 +74,18 @@ declare module "locus" {
   export function emit(entity: Id, signal: string, data?: unknown): void;
 
   /**
-   * Keeps the game under a name, with all that is otherwise than in its scene, after this tick. What a script holds in
-   * variables is kept by two functions that it exports: `saving(self: Id)` gives anything that JSON can say, and
-   * `loading(self: Id, data)` gets it back when the game is loaded. `about` is for a menu.
+   * Asks the language model that speaks for an entity with a `Persona`. Its answer comes in its `Dialogue`, word by word,
+   * over the ticks to come; then it emits "answered" with the text, "chose" with the choice, or "speechless" with why: so
+   * without a model too. A new question takes the place of one that is open.
+   *
+   * With `by`, such as "player", the text is a line of the `Dialogue`; without, an instruction. With `choices` it answers
+   * with one of them. With `sees` it gets a picture of what is before its eyes. `words`: about so many at most, 40 if not
+   * given.
    */
-  export function saveGame(name: string, about?: unknown): void;
-  /** Goes on from a saved game of this scene after this tick. The scripts start anew. */
-  export function loadGame(name: string): void;
-  export function deleteGame(name: string): void;
-  export interface SavedGame {
-    name: string;
-    /** When it was saved, in seconds since 1970. */
-    time: number;
-    tick: number;
-    scene: string | null;
-    about: unknown;
-    /** Why it can't be loaded. */
-    error: string | null;
-  }
-  /** The newest first. */
-  export function savedGames(): SavedGame[];
+  export function ask(
+    entity: Id,
+    question: { text: string; by?: string; choices?: string[]; sees?: boolean; words?: number },
+  ): void;
 
   export interface Velocity {
     /** Metres a second. */
@@ -136,6 +128,7 @@ declare module "locus" {
     "Cells": Cells;
     "Character": Character;
     "Connections": Connections;
+    "Dialogue": Dialogue;
     "DirectionalLight": DirectionalLight;
     "Effect": Effect;
     "Environment": Environment;
@@ -155,6 +148,7 @@ declare module "locus" {
     "Navmesh": Navmesh;
     "Noticed": Noticed;
     "Orbit": Orbit;
+    "Persona": Persona;
     "PointLight": PointLight;
     "Presence": Presence;
     "Ragdoll": Ragdoll;
@@ -192,6 +186,9 @@ declare module "locus" {
   export type Connection = { signal: string; target: number; function: string };
   export type Connections = Array<Connection>;
   export type Crossing = "Walk" | "Jump" | "Door";
+  export type Dialogue = { state: DialogueState; lines: Array<DialogueLine>; choice: string; why: string };
+  export type DialogueLine = { by: string; text: string };
+  export type DialogueState = "Silent" | "Thinking" | "Speaking" | "Speechless";
   export type DirectionalLight = { color: Color; illuminance: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number };
   export type Drive = { velocity: Vec3; turn: number };
   export type Edges = "Off" | "Smooth" | "Temporal" | "Multisampled";
@@ -234,6 +231,7 @@ declare module "locus" {
   export type Oklaba = { lightness: number; a: number; b: number; alpha: number };
   export type Oklcha = { lightness: number; chroma: number; hue: number; alpha: number };
   export type Orbit = { yaw: number; pitch: number; at: null | Vec3; reach: number };
+  export type Persona = { about: string; remembers: number };
   export type Pictures = { color: string; normal: string; packed: string; occlusion: string; roughness: string; metallic: string; emission: string; height: string };
   export type Playing = { state: string; over: number; since: number; fade: number; in_step: boolean; speed: number; looped: boolean; root_motion: RootMotion };
   export type PointLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number };

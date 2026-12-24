@@ -25,7 +25,7 @@ const MODES: [Mode; 3] = [Mode::Edit, Mode::Playing, Mode::Paused];
 /// A parent (0) with a child (1), and a box (2) that falls onto a floor (3), under a light (4), before a camera (5).
 fn furnish(engine: &mut Engine) {
     let parts = [
-        json!({"Name": "Parent"}),
+        json!({"Name": "Parent", "Persona": {}}),
         json!({"Name": "Child", "Shape": {"Sphere": {"radius": 0.5}}, "Transform": {"translation": [3, 0.5, 0]}}),
         json!({"Name": "Box", "Shape": {"Cuboid": {"size": [1, 1, 1]}}, "Surface": {"roughness": 0.25},
             "RigidBody": "Dynamic", "Solid": "AsSeen", "Transform": {"translation": [0, 3, 0]}}),
@@ -139,6 +139,12 @@ fn every_command_in_every_mode() {
         (
             json!({"do": "replay", "path": dir.path().join("a.jsonl")}),
             EDIT,
+        ),
+        (json!({"do": "questions"}), ALWAYS),
+        (json!({"do": "use_answers", "from": "model"}), EDIT),
+        (
+            json!({"do": "ask", "id": 0, "question": {"text": "Who is there?"}}),
+            [false, true, true],
         ),
         (json!({"do": "stop"}), ALWAYS),
         (json!({"do": "new_scene"}), EDIT),
@@ -826,6 +832,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Cells",
         "Character",
         "Connections",
+        "Dialogue",
         "DirectionalLight",
         "Effect",
         "Environment",
@@ -845,6 +852,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Navmesh",
         "Noticed",
         "Orbit",
+        "Persona",
         "PointLight",
         "Presence",
         "Ragdoll",

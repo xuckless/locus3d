@@ -214,6 +214,15 @@ fn a_wrong_file_is_refused_with_the_place() {
             json!({"go": {"wander": 5}, "score": [{"value": "a", "from": 1}]}),
             "from one number to another",
         ),
+        (
+            json!({"ask": "What?", "choose": [{"wait": 1}, {"wait": 2}]}),
+            "each with another name",
+        ),
+        (
+            json!({"choose": [{"wait": 1}, {"call": "x"}]}),
+            "go with \"ask\"",
+        ),
+        (json!({"wait": 1, "sees": true}), "go with \"ask\""),
     ];
     for (tree, expected) in rows {
         stage.write(&json!({"values": {"a": 1}, "do": tree}));
@@ -240,6 +249,7 @@ fn a_wrong_file_is_refused_with_the_place() {
 fn what_the_entity_lacks_is_listed() {
     let mut stage = Stage::new();
     let rows = [
+        (json!({"ask": "Greet"}), json!({}), Some("has no Persona")),
         (json!({"go": "home"}), json!({}), Some("has no Navigator")),
         (json!({"go": "home"}), json!({"Navigator": {}}), None),
         (

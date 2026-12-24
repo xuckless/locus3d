@@ -48,6 +48,8 @@ export const loadGame = (name) => host.load_game(name);
 export const deleteGame = (name) => host.delete_game(name);
 export const savedGames = () => JSON.parse(host.saved_games());
 
+export const ask = (entity, question) => host.ask(entity, json(question));
+
 export const velocity = (entity) => host.get_velocity(entity);
 export const setVelocity = (entity, given) => host.set_velocity(entity, { ...host.get_velocity(entity), ...given });
 export const push = (entity, impulse) => host.push(entity, impulse);

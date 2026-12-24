@@ -19,11 +19,12 @@ use crate::author::Authored;
 use crate::cells::{self, Store};
 use crate::edit::{self, Record, Records, Saved};
 use crate::ids::Ids;
+use crate::mind::worker::Question;
 use crate::mode::{self, Game, Order};
 use crate::scene::{self, SceneFile, file_error, write_whole};
 use crate::script::{self, Project, own_files};
 use crate::signal::{self, Call};
-use crate::{action, effect, instance, server};
+use crate::{action, effect, instance, mind, server};
 
 /// Of the format. It grows when an older engine can't read what this one writes. That a component got a field, or is gone,
 /// is no reason: each is checked as one from a command is.
@@ -87,6 +88,8 @@ struct Save {
     /// Else all that stands on something would touch it anew.
     touching: Vec<(Id, Id)>,
     calls: Vec<Call>,
+    /// Those that a language model has not answered yet, by whom it speaks for.
+    questions: BTreeMap<Id, Question>,
     /// What scripts gave, by entity.
     scripts: BTreeMap<Id, Value>,
 }
@@ -417,6 +420,7 @@ pub fn save(world: &mut World, name: &str, about: Value) -> Result<(), CommandEr
         velocities: velocities(world),
         touching: signal::touching(world).to_vec(),
         calls: signal::to_come(world),
+        questions: mind::open(world),
         scripts,
     };
     let game = serde_json::to_vec(&save).map_err(|error| CommandError::File(error.to_string()))?;
@@ -481,6 +485,7 @@ pub fn load(world: &mut World, name: &str) -> Result<(), CommandError> {
         let _ = action::use_context(world, &context, active);
     }
     signal::resume(world, save.touching, save.calls);
+    mind::ask_again(world, save.questions);
     world.resource_mut::<Kept>().0 = save.scripts;
     Ok(())
 }

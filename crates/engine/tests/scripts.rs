@@ -225,6 +225,7 @@ export function tick(mine: Id[], dt: number): void {
     refused(() => locus.emit(99, "rang"));
     refused(() => locus.burst("effects/dust.effect.json", [0, 0, 0], [0, 0, 0]));
     refused(() => locus.animate(2, { speed: 1, strike: true }));
+    refused(() => locus.ask(2, { text: "Who is there?", choices: ["a friend", "nobody"] }));
     locus.saveGame("tour", { level: 2 });
     refused(() => locus.saveGame("a/b"));
     refused(() => locus.loadGame("none"));
@@ -340,6 +341,7 @@ fn tick(mine: &[Id], dt: f32) {
     refused(emit(99, "rang", ()));
     refused(burst("effects/dust.effect.json", (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)));
     refused(animate(2, &[("speed", 1.0), ("strike", 1.0)]));
+    refused(ask(2, json!({"text": "Who is there?", "choices": ["a friend", "nobody"]})));
     save_game("tour", json!({"level": 2})).unwrap();
     refused(save_game("a/b", ()));
     refused(load_game("none"));
@@ -370,7 +372,7 @@ fn both_languages_have_every_function() {
         game.step(2);
         game.call(json!({"do": "hold", "keys": ["KeyS"]}));
         game.step(1);
-        let said = game.said(49);
+        let said = game.said(50);
         assert!(said.iter().all(|(_, from, _)| from == file));
         all.push(
             said.into_iter()
@@ -429,6 +431,7 @@ fn both_languages_have_every_function() {
         "Warn there is no entity 99",
         &format!("Warn {bad} the direction can't be zero; [0, 1, 0] is up"),
         "Warn the entity has no AnimationGraph",
+        "Warn the entity has no Persona",
         &format!(
             r#"Warn {bad} a saved game has a name of letters, digits, spaces, - and _, such as "slot 1""#
         ),

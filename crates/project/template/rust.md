@@ -65,6 +65,11 @@ fn tick(mine: &[Id], dt: f32) {
     let numbers = read_transforms(mine).unwrap(); // fast for thousands: 10 numbers each, translation, rotation, scale
     write_transforms(mine, &numbers).unwrap();
 
+    for id in query(&["Persona"], &[]).unwrap() {
+        if ticks == 1 {
+            ask(id, json!({"text": "Who goes there?", "by": "player"})).unwrap(); // its Dialogue has the answer, later
+        }
+    }
     for &id in mine {
         emit(id, "ticked", json!({"ticks": ticks})).unwrap(); // calls what its Connections say
     }

@@ -2,7 +2,7 @@ A script is one `.ts` file that imports only from `"locus"`; `locus.d.ts` descri
 
 ```ts
 import {
-  add, animate, burst, cast, deleteGame, despawn, down, emit, get, loadGame, place, pointer, pressed, push, query,
+  add, animate, ask, burst, cast, deleteGame, despawn, down, emit, get, loadGame, place, pointer, pressed, push, query,
   queryWithout, readTransforms, released, remove, rumble, saveGame, savedGames, set, setVelocity, spawn, useContext, value,
   velocity, writeTransforms, type Id,
 } from "locus";
@@ -52,6 +52,7 @@ export function tick(mine: Id[], dt: number): void {
   const numbers = readTransforms(mine); // fast for thousands: 10 numbers each, translation, rotation, scale
   writeTransforms(mine, numbers);
 
+  for (const id of query("Persona")) if (ticks === 1) ask(id, { text: "Who goes there?", by: "player" }); // its Dialogue has the answer, later
   for (const id of mine) emit(id, "ticked", { ticks }); // calls what its Connections say; the data is any JSON
 }
 

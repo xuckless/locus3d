@@ -1022,6 +1022,7 @@ impl Inspector {
         let mut rows = match (folded, self.kinds.get(name)) {
             (true, _) => Vec::new(),
             _ if name == "Thoughts" => self.thoughts(value, cx),
+            _ if name == "Dialogue" => dialogue(value, cx),
             (false, Some(kind)) => self.rows("Value", kind, &Place::component(name), value, 0, cx),
             // A type the engine shows and doesn't let anyone edit.
             (false, None) => vec![row("Value", 0, raw(value, cx), cx)],
@@ -1244,6 +1245,24 @@ fn boxed(place: &Place, cx: &App) -> Button {
                 .text_sm()
                 .font_weight(FontWeight::NORMAL)
         })
+}
+
+/// What was said to and by somebody with a Persona, who by and in full.
+fn dialogue(value: &Value, cx: &App) -> Vec<AnyElement> {
+    let text = |of: &Value| of.as_str().unwrap_or_default().to_string();
+    let said = value["lines"].as_array().into_iter().flatten();
+    let said = said.map(|line| (text(&line["by"]), text(&line["text"])));
+    let facts = [("Choice", "choice"), ("Why", "why")];
+    let facts = facts.map(|(name, field)| (name.to_string(), text(&value[field])));
+    [("State".into(), text(&value["state"]))]
+        .into_iter()
+        .chain(said)
+        .chain(facts.into_iter().filter(|(_, text)| !text.is_empty()))
+        .map(|(name, text)| {
+            let text = div().flex_1().min_w_0().text_xs().child(text);
+            row(&name, 0, text.into_any_element(), cx)
+        })
+        .collect()
 }
 
 /// "shadow_maps_enabled" as a person writes it.

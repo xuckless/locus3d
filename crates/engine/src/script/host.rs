@@ -15,7 +15,7 @@ use crate::ids::{Ids, owner};
 use crate::origin::{self, Origin};
 use crate::script::Project;
 use crate::{
-    action, animation, behaviour, cameras, edit, effect, graph, input, saves, shape, signal,
+    action, animation, behaviour, cameras, edit, effect, graph, input, mind, saves, shape, signal,
 };
 
 wasmtime::component::bindgen!({
@@ -433,6 +433,15 @@ impl wit::saves::Host for Host {
 
     fn saved_games(&mut self) -> Outcome<String> {
         serde_json::to_string(&saves::list(self.world()?)).map_err(|error| error.to_string())
+    }
+}
+
+impl wit::minds::Host for Host {
+    fn ask(&mut self, id: u64, question: String) -> Outcome<()> {
+        let question = serde_json::from_str(&question).map_err(|error| error.to_string())?;
+        mind::ask(self.world()?, Id(id), question)
+            .map(drop)
+            .map_err(told)
     }
 }
 

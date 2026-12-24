@@ -66,6 +66,9 @@ imports! {
         delete_game(name)
         saved_games()
     }
+    minds {
+        ask(entity, question)
+    }
     logging {
         log(level, text)
     }
