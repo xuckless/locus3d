@@ -54,13 +54,13 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 
 ## Phase 3: Character
 
-Begun: blending (branch `motion`).
+Begun: the ragdoll (branch `ragdoll`).
 
 - [x] Kinematic controller (`Character`, steered by `Steer`, its state in `Stance`): slopes, steps, platforms, pushing, crouching; `Trigger` volumes
 - [x] Playing an action by its name, the same pose at the same tick in every run
 - [x] Third-person camera (`Follow`, `Orbit`): turned by mouse and stick, stays out of walls
 - [ ] The pointer caught in the engine's own window while a camera turns by it
-- [ ] Animation graph and blending, root motion, foot IK by raycast
+- [x] Animation graph and blending, root motion, foot IK by raycast; tried on Blender Studio's Rain, on stairs and slopes
 - [ ] Active ragdoll: PD torque toward the animated pose, impact reactions, get up. Drives run per substep, 60 Hz with 12 substeps
 - [ ] Fix Avian's spherical joint limits (patch, then a PR): swing is measured on the wrong axis, twist is distorted at large swing (0.44 rad past the limit in the spike)
 - [ ] Lying ragdolls miss their pose by about 0.4 rad where the floor blocks a limb: ease the drive on contact
@@ -68,6 +68,8 @@ Begun: blending (branch `motion`).
 - [ ] Motion matching
 
 ## Phase 4: World and look
+
+Begun: terrain and sky (branch `world`).
 
 - [x] `Environment`: exposure, a sky that gives light, tone, contrast, occlusion and antialiasing, for every camera of a scene
 - [ ] A sky picture (HDRI) and a real atmosphere with the time of day; bloom; soft sun shadows; skin that light goes into
