@@ -30,6 +30,9 @@ use crate::cameras;
 use crate::ids::SceneId;
 use crate::script::{Project, inside};
 
+/// Whether the GPU is that of a phone, for which some of it is too much. An emulator counts as one.
+const PHONE: bool = cfg!(target_os = "android");
+
 /// The world around the scene, for all its cameras. One entity has it; without one the scene has the default.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
@@ -157,12 +160,36 @@ pub fn check_environment(around: &mut Environment) -> Result<(), String> {
     }
 }
 
+/// The same with what a phone's GPU can draw in time.
+fn light(around: Environment) -> Environment {
+    Environment {
+        // Worked out anew for every picture.
+        sky: match around.sky {
+            Sky::Atmosphere => Sky::default(),
+            sky => sky,
+        },
+        // Many passes over the whole picture, each of which such a GPU has to load and store.
+        bloom: 0.0,
+        occlusion: false,
+        // The one way that costs such a GPU little: it draws in tiles, and keeps the finer picture in them.
+        edges: match around.edges {
+            Edges::Off => Edges::Off,
+            Edges::Smooth | Edges::Temporal | Edges::Multisampled => Edges::Multisampled,
+        },
+        // Fewer metres on a smaller map keep them about as fine.
+        shadows: around.shadows.min(60.0),
+        ..around
+    }
+}
+
 /// What the cameras have now.
 #[derive(Resource, Default)]
 pub struct Shown {
     around: Option<Environment>,
     /// The sky's picture, of six sides.
     cube: Handle<Image>,
+    /// The light from all sides, unless the GPU makes it from the picture.
+    light: Handle<Image>,
     /// The colour of far things, as bright as the sky is there.
     horizon: LinearRgba,
     /// The one `Atmosphere` there is is made.
@@ -176,12 +203,16 @@ struct Dome {
     cube: Image,
     /// The mean at the horizon.
     horizon: Vec3,
+    /// The means above and below it.
+    halves: [Vec3; 2],
 }
 
 pub fn plugin(app: &mut App) {
     // The sky is the light from all sides.
     app.insert_resource(GlobalAmbientLight::NONE)
-        .insert_resource(DirectionalLightShadowMap { size: 4096 })
+        .insert_resource(DirectionalLightShadowMap {
+            size: if PHONE { 2048 } else { 4096 },
+        })
         .init_resource::<Shown>()
         .add_systems(
             PostUpdate,
@@ -212,6 +243,9 @@ fn choose(
     if wanted.sky == Sky::Picture(String::new()) {
         wanted.sky = Sky::default();
     }
+    if PHONE {
+        wanted = light(wanted);
+    }
     let asked = (shown.coming.as_ref()).map_or(shown.around.as_ref(), |(coming, _)| Some(coming));
     if asked != Some(&wanted) {
         shown.coming = None;
@@ -228,7 +262,8 @@ fn choose(
                     *horizon,
                     *ground,
                 );
-                shown.cube = light.diffuse_map;
+                shown.cube = light.diffuse_map.clone();
+                shown.light = light.diffuse_map;
                 shown.horizon = horizon.to_linear();
             }
             Sky::Picture(file) if known != Some(&wanted.sky) => {
@@ -253,8 +288,13 @@ fn choose(
         let (wanted, _) = shown.coming.take().expect("it is what is done");
         match done {
             Ok(dome) => {
+                let [top, ground] = dome.halves.map(LinearRgba::from_vec3);
+                let horizon = LinearRgba::from_vec3(dome.horizon);
+                let light =
+                    EnvironmentMapLight::hemispherical_gradient(&mut images, top, horizon, ground);
                 shown.cube = images.add(dome.cube);
-                shown.horizon = LinearRgba::from_vec3(dome.horizon);
+                shown.light = light.diffuse_map;
+                shown.horizon = horizon;
             }
             Err(error) => error!("the sky is not shown: {error}"),
         }
@@ -325,7 +365,9 @@ fn dome(path: &Path) -> Result<Dome, String> {
         Vec3::from(picture.get_pixel(x as u32, y as u32).0)
     };
     // A quarter turn fills one side.
-    let side = (width / 4).next_power_of_two().clamp(64, 2048);
+    let side = (width / 4)
+        .next_power_of_two()
+        .clamp(64, if PHONE { 512 } else { 2048 });
     let seen = |towards: Vec3| {
         let around = towards.x.atan2(-towards.z) / std::f32::consts::TAU + 0.5;
         let down = towards.y.clamp(-1.0, 1.0).acos() / std::f32::consts::PI;
@@ -360,7 +402,19 @@ fn dome(path: &Path) -> Result<Dome, String> {
     let horizon: Vec3 = (0..width as i64)
         .map(|x| texel(x, height as i64 / 2 - 1))
         .sum();
+    // Rows near the poles are of less of the sky.
+    let half = |rows: std::ops::Range<u32>| {
+        let row = |y: u32| {
+            let share = ((y as f32 + 0.5) / height as f32 * std::f32::consts::PI).sin();
+            let sum: Vec3 = (0..width).map(|x| texel(x.into(), y.into())).sum();
+            (sum / width as f32 * share, share)
+        };
+        let (light, shares) =
+            (rows.map(row)).fold((Vec3::ZERO, 0.0), |all, row| (all.0 + row.0, all.1 + row.1));
+        light / shares
+    };
     Ok(Dome {
+        halves: [half(0..height / 2), half(height / 2..height)],
         cube: cube(side, bytemuck::cast_slice(&texels).to_vec()),
         horizon: horizon / width as f32,
     })
@@ -420,6 +474,7 @@ fn surround(
     let shadows = CascadeShadowConfigBuilder {
         first_cascade_far_bound: around.shadows / 15.0,
         maximum_distance: around.shadows,
+        num_cascades: if PHONE { 2 } else { 4 },
         ..default()
     };
     for sun in suns.iter().filter(|sun| is_new || new_suns.contains(*sun)) {
@@ -487,17 +542,18 @@ fn surround(
             ));
         let cube = &shown.cube;
         match around.sky {
-            Sky::Gradient { .. } => {
-                camera.insert(EnvironmentMapLight {
-                    diffuse_map: cube.clone(),
-                    specular_map: cube.clone(),
+            Sky::Picture(_) if !PHONE => {
+                camera.insert(GeneratedEnvironmentMapLight {
+                    environment_map: cube.clone(),
                     intensity: around.brightness,
                     ..default()
                 });
             }
-            Sky::Picture(_) => {
-                camera.insert(GeneratedEnvironmentMapLight {
-                    environment_map: cube.clone(),
+            // To make light from a picture takes six storage textures at once, which many phones do not have.
+            Sky::Gradient { .. } | Sky::Picture(_) => {
+                camera.insert(EnvironmentMapLight {
+                    diffuse_map: shown.light.clone(),
+                    specular_map: shown.light.clone(),
                     intensity: around.brightness,
                     ..default()
                 });
@@ -561,6 +617,24 @@ fn surround(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_phone_gets_the_light_kind_of_everything_heavy() {
+        let heavy = Environment {
+            exposure: 14.0,
+            sky: Sky::Atmosphere,
+            bloom: 0.3,
+            occlusion: true,
+            edges: Edges::Temporal,
+            ..default()
+        };
+        let light = light(heavy);
+        assert_eq!(light.exposure, 14.0);
+        assert_eq!(light.sky, Sky::default());
+        assert_eq!((light.bloom, light.occlusion), (0.0, false));
+        assert_eq!(light.edges, Edges::Multisampled);
+        assert_eq!(super::light(light.clone()), light);
+    }
+
     /// The sides in the renderer's order, each with what is painted in that direction.
     #[test]
     fn a_picture_of_all_directions_goes_on_the_right_sides() {
@@ -596,6 +670,8 @@ mod tests {
             assert_eq!([r, g, b], expected, "side {face}");
         }
         assert!((dome.horizon - vec3(0.5, 0.5, 2.25)).length() < 0.01);
+        let [top, ground] = dome.halves;
+        assert!(top.x > dome.horizon.x && ground.x < dome.horizon.x);
         image::Rgb32FImage::new(9, 9).save(&path).unwrap();
         assert!(super::dome(&path).is_err_and(|error| error.contains("twice as wide")));
     }
