@@ -461,8 +461,10 @@ fn the_strength_of_bumps_and_occlusion_is_worked_in() {
     near(bumps(1), [189, 46, 204]);
 }
 
+type Moved = ([u32; 3], Vec<(usize, u32)>);
+
 /// The corners of a primitive, each as its place and the nodes that move it, those with no weight left out.
-fn moved(node: &gltf::Node, buffer: &[u8]) -> Vec<([u32; 3], Vec<(usize, u32)>)> {
+fn moved(node: &gltf::Node, buffer: &[u8]) -> Vec<Moved> {
     let primitive = node.mesh().unwrap().primitives().next().unwrap();
     let bones: Vec<usize> = node
         .skin()
