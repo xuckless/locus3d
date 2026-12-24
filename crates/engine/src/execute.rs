@@ -15,6 +15,7 @@ use crate::animation::pose::{self, Posed};
 use crate::animation::posing;
 use crate::author::Authored;
 use crate::behaviour::Tree;
+use crate::cooked;
 use crate::edit::{self, Gesture, History};
 use crate::graph::Graph;
 use crate::look::{self, Selection};
@@ -26,9 +27,9 @@ use crate::schema::schema;
 use crate::shots::{self, Framing};
 use crate::terrain::{Along, patches};
 use crate::{
-    TICK_HZ, action, brush, cameras, cells, cooked, data_file, effect, environment, gizmo, input,
-    instance, interface, kit, material, mind, model, nav, pointer, preview, replay, saves, script,
-    signal, sound, terrain, words,
+    TICK_HZ, action, brush, cameras, cells, data_file, effect, environment, gizmo, input, instance,
+    interface, kit, material, mind, model, nav, pointer, preview, replay, saves, script, signal,
+    sound, terrain, trust, words,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -687,6 +688,7 @@ pub fn status(world: &World) -> Status {
         brush: world.resource::<brush::Held>().0,
         steps: world.resource::<kit::Stepping>().0,
         through: shots::through(world),
+        trusted: trust::is_given(world),
     }
 }
 

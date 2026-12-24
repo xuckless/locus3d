@@ -18,6 +18,7 @@ The earlier Odin Three.js replacement is on branch `archive/threejs-odin`, tag `
 - **In-game UI** is Bevy UI. Shipped games do not carry Parallax.
 - **Physics:** Avian. Fixed-tick simulation, serialisable state, interpolated rendering.
 - **Scripting:** one WIT interface to the ECS, two hosts, both hot reloadable. TypeScript/JavaScript first, on embedded V8 (QuickJS if V8 does not work out; measured in `spikes/scripting/`), for the game's own trusted scripts. Wasmtime components second: Rust, then any language; sandboxed, so also the path for mods.
+- **A project that was not made here runs nothing** until a person allows it (`crates/project/src/trust.rs`): whatever new thing builds or starts something for a project asks `trust::is_given` first. No command can allow it, and no file of a project.
 - **AI generation** sits behind a provider interface. No paid service is ever required.
 - **Networking** comes after 1.0; phase 1 keeps the simulation ready for it.
 
@@ -53,6 +54,7 @@ spikes/    phase 0 experiments, each its own cargo workspace with a README holdi
 
 - `tools/parallax.sh`: first, once, and when its commit changes. The editor is built with a Parallax newer than the last release, in `../parallax-locus3d`; cargo needs it there for every crate.
 - `cargo run -p locus-engine -- [mode] [scene.bsn]`: run the engine, on the demo scene when none is named. No mode opens a window; `--headless` needs no display server, and with lavapipe (`VK_DRIVER_FILES`) no GPU; `--screenshot out.png` saves one picture and exits; `--view` is for the editor only. Every mode but `--screenshot` takes commands on `$XDG_RUNTIME_DIR/locus3d/<pid>.sock`. The directory it is started in is the project, with its `assets/`.
+- `locus trust examples`, once: else the example is a project from elsewhere, and its scripts do not run.
 - `cargo run -p locus-engine -- --types`, in a project: writes `locus.d.ts`, the typings of its TypeScript scripts, and a `tsconfig.json` if it has none. `examples/runner` is such a project; `locus run playtest.jsonl` in it plays it.
 - `cargo run -p locus-engine -- --cook [target]`, in a project (`locus cook --target <target>` for its users): cooks the models that changed. The engine also does it in the background. Raise `VERSION` in `crates/cook/src/lib.rs` when the same source comes out different.
 - `tools/android.sh <project> [x86_64|aarch64]`: an APK of a project. `tools/android-check.sh` plays one on a device or an emulator, by hand; not while something compiles, as an emulator takes 4 GB. The engine reads files by `std::fs` there too: they are unpacked (`crates/engine/src/unpack.rs`).

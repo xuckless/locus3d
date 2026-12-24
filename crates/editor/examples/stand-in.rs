@@ -139,6 +139,7 @@ impl World {
                 brush: Default::default(),
                 steps: Default::default(),
                 through: None,
+                trusted: true,
             },
             types: types(),
         };

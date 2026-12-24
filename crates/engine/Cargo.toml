@@ -33,6 +33,7 @@ image = { workspace = true, features = ["exr", "hdr", "jpeg"] }
 jackdaw_bsn.workspace = true
 lewton.workspace = true
 locus-cook.workspace = true
+locus-project.workspace = true
 locus-protocol.workspace = true
 locus-view.workspace = true
 navmesh-rs.workspace = true

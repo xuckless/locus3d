@@ -73,6 +73,7 @@ pub fn stand_in(socket: PathBuf) -> Receiver<Command> {
                             brush: Default::default(),
                             steps: Default::default(),
                             through: None,
+                            trusted: true,
                         })),
                         _ => Ok(Reply::Done),
                     };

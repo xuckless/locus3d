@@ -1,11 +1,13 @@
 //! The command line for agents and people without MCP: one command, or a playtest from a file.
 
-use std::fs;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
+use std::path::Path;
 use std::process::ExitCode;
+use std::{env, fs};
 
 use locus_mcp::command;
 use locus_mcp::engine::{Engines, Life, program};
+use locus_project::trust::Trusted;
 use locus_project::{Language, RUST, TYPESCRIPT};
 use locus_protocol::Command;
 use serde::Deserialize;
@@ -18,7 +20,11 @@ const USAGE: &str = "usage:
   locus tools [command]                the commands; of one, the schema of its arguments
   locus do [--engine <socket>] <json>  send one command, for example '{\"do\": \"status\"}'
   locus start [scene]                  start a headless engine that stays until quit
-  locus run <file>                     play a file of commands against a fresh headless engine";
+  locus run <file>                     play a file of commands against a fresh headless engine
+  locus trust [directory]              allow the project there, or here, to build and start what is in it: its scripts can
+                                       run any program. A new project of your own is allowed already; allow no other
+                                       before you know it
+  locus trust --not [directory]        take that back";
 
 /// How far a number may be from the expected one, unless its line says otherwise.
 const WITHIN: f64 = 0.001;
@@ -114,11 +120,65 @@ fn new(directory: &str, language: &Language) -> Result<(), String> {
 }
 
 fn cook(target: Option<&str>) -> Result<(), String> {
+    // For Android it compiles the scripts.
+    if target == Some("android") {
+        ask_for_trust()?;
+    }
     let done = locus_project::cook(&program()?, ".".as_ref(), target);
     match done.map_err(|error| error.to_string())? {
         true => Ok(()),
         false => Err("not all was cooked".into()),
     }
+}
+
+/// Before an engine is started: asks who sits there whether a project that is not from here may run its code. Without
+/// anybody the engine starts all the same, and runs none of it.
+fn ask_for_trust() -> Result<(), String> {
+    let list = Trusted::own();
+    let project = env::current_dir().map_err(|error| error.to_string())?;
+    if list.has(&project) || !(io::stdin().is_terminal() && io::stderr().is_terminal()) {
+        return Ok(());
+    }
+    eprint!(
+        "{} was not made on this machine. Its scripts can run any program as you.\nAllow it to build and start them? [y/N] ",
+        project.display()
+    );
+    let mut answer = String::new();
+    (io::stdin().read_line(&mut answer)).map_err(|error| error.to_string())?;
+    match answer.trim().to_lowercase().as_str() {
+        "y" | "yes" => list.allow(&project).map_err(|error| error.to_string()),
+        _ => Ok(()),
+    }
+}
+
+fn trust(directory: &Path, allow: bool) -> Result<(), String> {
+    let list = Trusted::own();
+    let at = |error: io::Error| format!("{}: {error}", directory.display());
+    if allow {
+        list.allow(directory).map_err(at)?;
+        println!("allowed: {}", directory.display());
+        return Ok(());
+    }
+    list.forget(directory).map_err(at)?;
+    match list.by(directory) {
+        None => println!("no longer allowed: {}", directory.display()),
+        Some(by) => {
+            return Err(format!(
+                "it is still allowed by {}, which it is in",
+                by.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn start(engines: &Engines, scene: Option<&Path>, life: Life) -> Result<Value, String> {
+    ask_for_trust()?;
+    let started = engines.start(scene, life)?;
+    if let Some(note) = started["note"].as_str() {
+        eprintln!("{note}");
+    }
+    Ok(started)
 }
 
 fn run(engines: &Engines, args: &[&str]) -> Result<(), String> {
@@ -146,11 +206,15 @@ fn run(engines: &Engines, args: &[&str]) -> Result<(), String> {
             let command = serde_json::from_str(command).map_err(|error| error.to_string())?;
             println!("{}", send(engines, command)?);
         }
-        ["start"] => println!("{}", engines.start(None, Life::Stays)?),
-        ["start", scene] => println!("{}", engines.start(Some(scene.as_ref()), Life::Stays)?),
+        ["start"] => println!("{}", start(engines, None, Life::Stays)?),
+        ["start", scene] => println!("{}", start(engines, Some(scene.as_ref()), Life::Stays)?),
+        ["trust"] => trust(".".as_ref(), true)?,
+        ["trust", "--not"] => trust(".".as_ref(), false)?,
+        ["trust", "--not", directory] => trust(directory.as_ref(), false)?,
+        ["trust", directory] if !directory.starts_with('-') => trust(directory.as_ref(), true)?,
         ["run", file] => {
             let lines = fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
-            engines.start(None, Life::WithUs)?;
+            start(engines, None, Life::WithUs)?;
             for (number, line) in lines.lines().enumerate() {
                 if !line.trim().is_empty() {
                     play(engines, line)

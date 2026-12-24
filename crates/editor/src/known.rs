@@ -379,6 +379,7 @@ pub mod tests {
                 brush: Default::default(),
                 steps: Default::default(),
                 through: None,
+                trusted: true,
             }),
             entities: (entities.iter())
                 .map(|(id, parent)| Entity {

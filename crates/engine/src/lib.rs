@@ -57,6 +57,7 @@ pub mod sound;
 mod strike;
 pub mod terrain;
 mod touch;
+pub mod trust;
 #[cfg(any(test, target_os = "android"))]
 mod unpack;
 mod upscale;
@@ -253,7 +254,7 @@ impl Plugin for EnginePlugin {
                     mind::plugin,
                 ),
                 execute::plugin,
-                (script::plugin, saves::plugin, replay::plugin),
+                (script::plugin, trust::plugin, saves::plugin, replay::plugin),
                 (interface::plugin, words::plugin, signal::plugin),
                 (instance::plugin, cells::plugin),
                 (

@@ -6446,6 +6446,7 @@ dependencies = [
  "jackdaw_bsn",
  "lewton",
  "locus-cook",
+ "locus-project",
  "locus-protocol",
  "locus-view",
  "navmesh-rs",
@@ -6489,6 +6490,7 @@ dependencies = [
 name = "locus-project"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tempfile",
 ]
 
