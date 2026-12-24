@@ -104,7 +104,7 @@ Begun: terrain and sky (branch `world`).
 
 ## Phase 5: Simulation and effects
 
-- [ ] GPU solver (XPBD), in ticks, with the CPU as its measure in tests: distance, bend, volume and pins; the same input settles in the same way
+- [x] GPU solver (XPBD), in ticks, with the CPU as its measure in tests: distance, bend, volume and pins; the same input settles in the same way (`crates/soft`)
 - [ ] Cloth: capes, skirts, flags; pinned by a vertex mask from Blender; against bone colliders, the world and itself; wind; torn when asked
 - [ ] Hair: strands from Blender's hair curves, guides simulated and the rest following; drawn as strands with their own light, as cards or a mesh far away and on Android
 - [x] Jiggle: chains of bones for ponytails, tails, ears and scarves, by the component `Jiggle`, on the CPU, for any rig; they keep off the body and the ground

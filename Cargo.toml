@@ -14,6 +14,7 @@ locus-cook = { path = "crates/cook" }
 locus-project = { path = "crates/project" }
 locus-protocol = { path = "crates/protocol" }
 locus-view = { path = "crates/view" }
+locus-soft = { path = "crates/soft" }
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 # Fields in the order they are declared. The editor's dependencies ask for it, and the engine must not answer differently when it is built with them.

@@ -1,0 +1,16 @@
+[package]
+name = "locus-soft"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# No Bevy here: the solver takes a device and buffers.
+[dependencies]
+bytemuck = { workspace = true, features = ["derive"] }
+# The one of Bevy 0.20.
+glam = { version = "0.33", features = ["bytemuck"] }
+wgpu.workspace = true
+
+[dev-dependencies]
+pollster = "1"
