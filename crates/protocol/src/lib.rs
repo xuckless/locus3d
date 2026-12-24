@@ -320,6 +320,20 @@ pub enum Command {
     /// too and writes down what it says and in which tick, or {"recorded": "talk.answers.jsonl"}, which needs no model
     /// and has a playtest repeat to the tick.
     UseAnswers { from: Answers },
+    /// Tell what a player sees of the game's interface: its boxes with their places and words, the menu that is open and
+    /// what has the focus. While editing: those of the box that is selected.
+    Interface {},
+    /// Press a button of the interface, as a player would who sees it: one that is hidden, not enabled or behind a menu
+    /// can't be pressed. Only while the game runs or is paused.
+    Press { id: Id },
+    /// Choose the language of the game's words, by the name of its file in `locales/`, such as "de". It is the player's own
+    /// setting, kept in language.user.json for every game after, and in no saved game. In a game that is recorded or
+    /// replayed it lasts until that ends.
+    UseLanguage {
+        /// None: that of the system.
+        #[serde(default)]
+        language: Option<String>,
+    },
     /// The player's own inputs for an action, instead of those in input.json. Kept in input.user.json, for every game after.
     Rebind {
         action: String,
@@ -1159,6 +1173,7 @@ pub enum Reply {
     Path(Path),
     Actions(Actions),
     Questions(Questions),
+    Interface(Interface),
     /// How far the end of a limb is from where it was to go, in metres.
     Reached(f32),
     Framed(Framed),
@@ -1166,6 +1181,38 @@ pub enum Reply {
     Picture(PathBuf),
     SavedGames(Vec<SavedGame>),
     Replayed(Replayed),
+}
+
+/// What a player sees of the game's interface.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Interface {
+    /// Each before those in it, and later ones over earlier ones.
+    pub boxes: Vec<ShownBox>,
+    /// The entity of the menu that is open, which has all keys and clicks.
+    pub menu: Option<Id>,
+    /// What Enter or the lower button of a gamepad presses, or the pointer is over.
+    pub focus: Option<Id>,
+    /// The one that is spoken, by its file in `locales/`.
+    pub language: Option<String>,
+    pub languages: Vec<String>,
+    /// Messages that a language lacks, and what is wrong with its file.
+    pub missing: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ShownBox {
+    pub id: Id,
+    pub name: Option<String>,
+    /// Its left, top, right and bottom edge in the view, in pixels, as `pick` and pictures count them.
+    pub rect: [f32; 4],
+    /// The words of its Label, as they are shown.
+    pub text: Option<String>,
+    /// Whether it is a button or a slider that the player can use now.
+    pub can_press: bool,
+    /// Of a switch.
+    pub on: Option<bool>,
+    /// Of a slider.
+    pub value: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

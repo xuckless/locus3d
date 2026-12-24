@@ -29,7 +29,7 @@ use crate::origin::Origin;
 use crate::script::{Project, inside};
 use crate::senses::{self, Presence};
 use crate::terrain::scatter::Chance;
-use crate::{Screen, TICK_HZ, cameras, server, signal, strike};
+use crate::{Screen, TICK_HZ, cameras, interface, server, signal, strike};
 use file::{ENDINGS, Head, Samples};
 use mix::{Heard, Mixer};
 
@@ -540,7 +540,7 @@ fn mix(world: &mut World, mixer: &mut Mixer, ticks: u64) -> Result<(), String> {
     load(world, mixer.is_file());
     let runs = match mixer.is_file() {
         true => ticks > 0,
-        false => mode::ticking(world),
+        false => mode::ticking(world) && !interface::stops(world),
     };
     let sounds = world.resource::<Sounds>();
     let heard: Vec<Heard> = (sounds.playing.iter())

@@ -39,7 +39,7 @@ const PICTURES: &[&str] = &[".png", ".jpg", ".jpeg"];
 const MATERIALS: Names = asset(&[".material.json"]);
 
 /// By component and field, as `Place::ends` has it; the field is empty for a component that is nothing but the name.
-const FIELDS: [(&str, &str, Names); 29] = [
+const FIELDS: [(&str, &str, Names); 33] = [
     (
         "Script",
         "file",
@@ -118,6 +118,10 @@ const FIELDS: [(&str, &str, Names); 29] = [
     (MATERIAL, "pictures.metallic", asset(PICTURES)),
     (MATERIAL, "pictures.emission", asset(PICTURES)),
     (MATERIAL, "pictures.height", asset(PICTURES)),
+    ("Panel", "picture", asset(PICTURES)),
+    ("Label", "font", asset(&[".ttf", ".otf"])),
+    ("Label", "with.*.Of.entity", Names::Entity),
+    ("Bar", "value.Of.entity", Names::Entity),
     ("Follow", "target", Names::Entity),
     ("Shots", "list.*.camera", Names::Entity),
     ("Navigator", "goal.Entity", Names::Entity),

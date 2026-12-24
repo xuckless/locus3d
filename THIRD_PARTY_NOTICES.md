@@ -32,6 +32,10 @@ How the light is put on in `crates/engine/src/rays/light.wesl` is after `deferre
 
 Steps, the hold to the ground, the ride on platforms and the pushing in `crates/engine/src/character.rs` are after `src/kcc.rs` and `src/dynamics.rs` of https://github.com/janhohenheim/bevy_ahoy, by Jan Hohenheim. MIT or Apache-2.0, at your choice; taken under Apache-2.0. In every shipped game.
 
+### Fira Sans
+
+`crates/engine/fonts`, regular and bold, as in `bevy_feathers` 0.20.1, from https://github.com/mozilla/Fira. SIL Open Font License 1.1, in [its directory](crates/engine/fonts/LICENSE). Copyright 2012-2015, The Mozilla Foundation and Telefonica S.A. In every shipped game.
+
 ## In every shipped game: the script hosts
 
 | What | Version | Licence |
