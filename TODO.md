@@ -105,7 +105,8 @@ Begun: terrain and sky (branch `world`).
 
 - [x] Navmesh (navmesh-rs, Recast and Detour in Rust): made in the background from what is solid and from terrain, by tile, and anew where the world changed; areas with a cost, links for jumps and doors, several sizes of walker; shown in the editor
 - [x] Finding a way and avoiding each other (after DetourCrowd), steering the same `Steer` as a player; crowds
-- [ ] Senses: sight by cone and ray, hearing from the sounds that play, touch; what was noticed is remembered and fades
+- [x] Senses: sight by cone and ray, touch; what was noticed is remembered and fades
+- [ ] Hearing, from the sounds that play
 - [ ] Behaviour as files: trees and utility scores, with actions and conditions in scripts; what an NPC thinks can be read by a command and seen in the editor; the same in every run
 - [ ] Local models, in a process of their own, never waited for by a tick: dialogue as a stream, choosing among actions that exist, vision; answers recorded, so that a playtest repeats without a model; works without any model, and none is shipped or fetched unasked
 - [ ] Staging tools from ArtCraft: posing, kitbashing, camera blocking

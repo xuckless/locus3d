@@ -1,0 +1,255 @@
+//! What one notices: in its cone and not behind something solid, sooner when near and in full view, by touch from behind;
+//! how it remembers and forgets, and what it tells.
+
+mod common;
+#[path = "common/ear.rs"]
+mod ear;
+
+use common::Engine;
+use ear::Ear;
+use locus_protocol::Id;
+use serde_json::{Value, json};
+
+static SIGNALS: [&str; 3] = ["noticed", "unseen", "forgotten"];
+
+fn body(components: Value, at: [f32; 3]) -> Value {
+    let mut body = json!({
+        "Solid": {"Of": {"Capsule": {"radius": 0.3, "length": 1.2}}},
+        "RigidBody": "Kinematic",
+        "Transform": {"translation": at},
+    });
+    let all = body.as_object_mut().unwrap();
+    all.extend(components.as_object().unwrap().clone());
+    body
+}
+
+struct Stage {
+    engine: Engine,
+    ear: Ear,
+    watcher: Id,
+}
+
+impl Stage {
+    /// A watcher at the zero that looks along -Z, its eyes 0.7 up. The game is held.
+    fn new(senses: Value, others: &[Value]) -> (Self, Vec<Id>) {
+        let mut engine = Engine::new();
+        let ear = Ear::new(&mut engine, &SIGNALS);
+        let watcher = body(
+            json!({"Senses": senses, "Connections": ear.connections()}),
+            [0.0; 3],
+        );
+        let watcher = engine.spawn(watcher);
+        let others = others
+            .iter()
+            .map(|other| engine.spawn(other.clone()))
+            .collect();
+        engine.call(json!({"do": "pause"}));
+        let stage = Self {
+            engine,
+            ear,
+            watcher,
+        };
+        (stage, others)
+    }
+
+    fn step(&mut self, ticks: u32) {
+        self.engine.call(json!({"do": "step", "ticks": ticks}));
+    }
+
+    fn put(&mut self, id: Id, at: [f32; 3]) {
+        self.engine.call(json!({"do": "set", "id": id, "component": "Transform", "path": "translation", "value": at}));
+    }
+
+    fn noticed(&mut self) -> Vec<Value> {
+        let noticed = self.engine.get(self.watcher).components["Noticed"].clone();
+        noticed.as_array().unwrap().clone()
+    }
+}
+
+#[test]
+fn it_sees_what_is_in_its_cone_and_not_hidden() {
+    let someone = |at: [f32; 3]| body(json!({"Presence": {}}), at);
+    let wall = |size: [f32; 3], at: [f32; 3]| json!({"Solid": {"Of": {"Cuboid": {"size": size}}}, "RigidBody": "Static", "Transform": {"translation": at}});
+    let ahead = [0.0, 0.0, -8.0];
+    // The scene, the senses, and whether it notices the first entity within a second.
+    let rows = [
+        ("ahead", vec![someone(ahead)], json!({}), true),
+        ("behind", vec![someone([0.0, 0.0, 8.0])], json!({}), false),
+        (
+            "behind, seen all around",
+            vec![someone([0.0, 0.0, 8.0])],
+            json!({"cone": 360}),
+            true,
+        ),
+        // 50 and 60 degrees to the side, of 55.
+        (
+            "on the edge",
+            vec![someone([6.1, 0.0, -5.1])],
+            json!({}),
+            true,
+        ),
+        (
+            "beside the cone",
+            vec![someone([6.9, 0.0, -4.0])],
+            json!({}),
+            false,
+        ),
+        (
+            "too far",
+            vec![someone([0.0, 0.0, -21.0])],
+            json!({}),
+            false,
+        ),
+        (
+            "in a bush",
+            vec![body(json!({"Presence": {"visible": 0}}), ahead)],
+            json!({}),
+            false,
+        ),
+        (
+            "with nothing to see",
+            vec![body(json!({}), ahead)],
+            json!({}),
+            false,
+        ),
+        (
+            "behind a wall",
+            vec![someone(ahead), wall([4.0, 4.0, 0.5], [0.0, 0.0, -4.0])],
+            json!({}),
+            false,
+        ),
+        (
+            "its head over a wall",
+            vec![someone(ahead), wall([4.0, 2.0, 0.5], [0.0, -0.5, -7.0])],
+            json!({}),
+            true,
+        ),
+        (
+            "of another side",
+            vec![body(json!({"Presence": {"side": "guards"}}), ahead)],
+            json!({"sides": ["player"]}),
+            false,
+        ),
+        (
+            "of that side",
+            vec![body(json!({"Presence": {"side": "player"}}), ahead)],
+            json!({"sides": ["player"]}),
+            true,
+        ),
+    ];
+    for (what, others, senses, expected) in rows {
+        let (mut stage, others) = Stage::new(senses, &others);
+        stage.step(90);
+        let heard = stage.ear.heard(&mut stage.engine);
+        let text = format!("noticed:{}", others[0].0);
+        assert_eq!(heard, if expected { text.as_str() } else { "" }, "{what}");
+        assert_eq!(!stage.noticed().is_empty(), expected, "{what}");
+    }
+}
+
+#[test]
+fn it_takes_longer_far_away_and_half_hidden() {
+    let ticks = |visible: f32, z: f32| {
+        let other = body(json!({"Presence": {"visible": visible}}), [0.0, 0.0, z]);
+        let (mut stage, _) = Stage::new(json!({}), &[other]);
+        let mut ticks = 0;
+        while stage
+            .noticed()
+            .first()
+            .is_none_or(|notice| notice["state"] != "Present")
+        {
+            stage.step(4);
+            ticks += 4;
+            assert!(ticks < 600, "{visible} at {z}");
+        }
+        ticks
+    };
+    let near = ticks(1.0, -2.0);
+    // 0.3 seconds are 18 ticks.
+    assert!((16..=28).contains(&near), "{near}");
+    assert!(ticks(1.0, -18.0) > 2 * near);
+    assert!(ticks(0.3, -2.0) > 2 * near);
+}
+
+#[test]
+fn it_remembers_and_forgets() {
+    let other = body(json!({"Presence": {}}), [0.0, 0.0, -5.0]);
+    let (mut stage, others) = Stage::new(json!({"memory": 2}), &[other]);
+    let other = others[0];
+    stage.step(60);
+    stage.put(other, [0.0, 0.0, 9.0]);
+    stage.step(60);
+    let noticed = stage.noticed();
+    assert_eq!(noticed.len(), 1);
+    assert_eq!(noticed[0]["state"], "Remembered");
+    assert_eq!(noticed[0]["place"], json!([0.0, 0.0, -5.0]));
+    let certainty = noticed[0]["certainty"].as_f64().unwrap();
+    assert!((0.4..0.6).contains(&certainty), "{certainty}");
+    // Seen again, it is known at once.
+    stage.put(other, [0.0, 0.0, -9.0]);
+    stage.step(5);
+    assert_eq!(stage.noticed()[0]["state"], "Present");
+    stage.put(other, [0.0, 0.0, 9.0]);
+    stage.step(130);
+    assert_eq!(stage.noticed(), Vec::<Value>::new());
+    let id = other.0;
+    assert_eq!(
+        stage.ear.heard(&mut stage.engine),
+        format!("noticed:{id} unseen:{id} noticed:{id} unseen:{id} forgotten:{id}")
+    );
+}
+
+#[test]
+fn it_feels_who_touches_it() {
+    let behind = [0.0, 0.0, 2.0];
+    let mut other = body(json!({"Presence": {}}), behind);
+    other["RigidBody"] = json!("Dynamic");
+    let (mut stage, others) = Stage::new(json!({}), &[other]);
+    stage.step(10);
+    assert_eq!(stage.noticed(), Vec::<Value>::new());
+    stage.put(others[0], [0.0, 0.0, 0.59]);
+    stage.step(5);
+    let noticed = stage.noticed();
+    assert_eq!(
+        (&noticed[0]["by"], &noticed[0]["entity"]),
+        (&json!("Touch"), &json!(others[0]))
+    );
+}
+
+#[test]
+fn it_repeats_to_the_tick() {
+    let others: Vec<Value> = (0..12)
+        .map(|at| {
+            let (x, z) = (at as f32 * 1.5 - 8.0, -4.0 - (at % 5) as f32 * 3.0);
+            body(
+                json!({"Presence": {}, "Senses": {"cone": 200}}),
+                [x, 0.0, z],
+            )
+        })
+        .collect();
+    let run = |ticks: [u32; 3]| {
+        let (mut stage, others) = Stage::new(json!({}), &others);
+        for (ticks, other) in ticks.into_iter().zip(&others) {
+            stage.step(ticks);
+            stage.put(*other, [0.0, 0.0, -2.0]);
+        }
+        let all: Vec<Value> = (others.iter())
+            .map(|id| stage.engine.get(*id).components["Noticed"].clone())
+            .collect();
+        (all, stage.noticed(), stage.ear.heard(&mut stage.engine))
+    };
+    assert_eq!(run([13, 30, 50]), run([13, 30, 50]));
+}
+
+#[test]
+fn what_no_senses_can_be_is_refused() {
+    let mut engine = Engine::new();
+    for wrong in [
+        json!({"Senses": {"cone": 361}}),
+        json!({"Senses": {"sight": -1}}),
+        json!({"Senses": {"memory": 0}}),
+        json!({"Presence": {"visible": 1.5}}),
+    ] {
+        engine.refused(json!({"do": "spawn", "components": wrong}));
+    }
+}

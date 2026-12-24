@@ -13,7 +13,7 @@ use navmesh_rs::bake::TileKey;
 use navmesh_rs::detour::{MeshTile, POLYTYPE_GROUND};
 
 use super::{NavArea, NavLink, Navmesh, Navmeshes, Rules, corners};
-use crate::cameras::{HELP, eye_in_use, place};
+use crate::cameras::{HELP, place, shows_help};
 use crate::ids::{Ids, SceneId};
 use crate::look::Selection;
 
@@ -25,7 +25,8 @@ const DEAREST: f32 = 10.0;
 const LIFT: f32 = 0.04;
 
 #[derive(Default, Reflect, GizmoConfigGroup)]
-struct Lines;
+/// For lines that only the person who edits sees.
+pub struct Lines;
 
 /// The pictures of tiles, each with the version it is of.
 #[derive(Resource, Default)]
@@ -59,7 +60,7 @@ fn is_wanted(world: &mut World) -> bool {
         let entity = world.entity(entity);
         entity.contains::<Navmesh>() || entity.contains::<NavArea>() || entity.contains::<NavLink>()
     });
-    has && eye_in_use(world).is_some()
+    has && shows_help(world)
 }
 
 fn show(world: &mut World) {
