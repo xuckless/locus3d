@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use glam::{Mat4, Quat, UVec2, Vec2, Vec3, Vec4Swizzles, vec3};
 use locus_soft::{
-    Around, Block, Cell, Goal, Ground, Link, PATCH, Pose, Shape, Start, Tick, cpu, gpu,
+    Around, Block, Cell, Goal, Ground, Link, PATCH, POINTS, Pose, Shape, Start, Tick, cpu, gpu,
 };
 use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, MapMode, PollType, Queue};
 
@@ -379,6 +379,29 @@ fn scenes() -> Vec<Scene> {
             },
         },
         Scene {
+            name: "a strand in the wind that is drawn to where it was",
+            shape: Shape::new(vec![Vec3::X.extend(1.0)], &[], &[], &[]).unwrap(),
+            moves: |_, _| {
+                let around = Around {
+                    wind: Vec3::X * 5.0,
+                    drag: 4.0,
+                    ..calm()
+                };
+                let goal = Goal {
+                    from: Vec3::X,
+                    to: Vec3::X,
+                    pull: 100.0,
+                    ..Goal::NONE
+                };
+                (around, vec![goal])
+            },
+            most: CLOSE,
+            ends: |_, at| {
+                let right = vec3(1.2, -0.0981, 0.0);
+                assert!(at[0].distance(right) < 2e-3, "{}, not {right}", at[0]);
+            },
+        },
+        Scene {
             name: "a jelly that hangs",
             shape: jelly(),
             moves: still,
@@ -547,6 +570,95 @@ fn a_mesh_shows_the_particles_and_no_torn_triangle() {
         .collect();
     // They begin at the fifth, and of each four numbers it reads three.
     assert_eq!(bits[3..], [0, 1, 2, 2, 2, 0]);
+}
+
+#[test]
+fn a_strand_goes_with_its_bone_and_its_guides() {
+    let gpu = Gpu::new();
+    let (device, solver) = (&gpu.device, &gpu.solver);
+    let line: Vec<Vec3> = (0..POINTS).map(|at| Vec3::Y * at as f32).collect();
+    let shape = Shape::new(
+        line.iter().map(|at| at.extend(0.0)).collect(),
+        &[],
+        &[],
+        &[],
+    )
+    .unwrap();
+    let before = sheet(corners);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let crowd = gpu::Crowd::new(device, solver, &mut encoder, &[&before, &shape], None);
+    // The guide is not where its bones have it.
+    let mut goals = vec![Goal::NONE; POINTS];
+    for (goal, at) in goals.iter_mut().zip(&line) {
+        (goal.from, goal.to) = (*at - Vec3::X * 2.0, *at - Vec3::X);
+    }
+    let (first, asleep) = (
+        still(&before, 0),
+        Around {
+            start: Start::Asleep,
+            ..calm()
+        },
+    );
+    let all: [(&Around, &[Goal]); 2] = [(&first.0, &first.1), (&asleep, &goals)];
+    crowd.tick(device, solver, &mut encoder, &TICK, &all);
+    gpu.queue.submit([encoder.finish()]);
+    let guides = [(0, 0.5), (0, 0.25), (0, 0.25)];
+    let strand = gpu::Strand::new(guides, [1, 0, 0, 0], [1.0, 0.0, 0.0, 0.0]);
+    let grown: Vec<Vec3> = line.iter().map(|at| *at + Vec3::Z).collect();
+    let tress = gpu::Tress::new(device, &[strand], &grown);
+    let size = (1 + 2 * POINTS as u64) * 48;
+    let rows = [
+        // A guide that was in no tick moves nothing.
+        (None, 0.0, Vec3::Y * 5.0),
+        (Some(1.0), 0.0, Vec3::Y * 5.0 + Vec3::X),
+        // Thinner than a pixel, it is a pixel wide.
+        (None, 0.01, Vec3::Y * 5.0),
+    ];
+    for (share, pixel, moved) in rows {
+        let vertices = device.create_buffer(&BufferDescriptor {
+            label: None,
+            size,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let draw = gpu::DrawStrands {
+            thing: 1,
+            tress: &tress,
+            local: Mat4::IDENTITY,
+            bones: &[Mat4::ZERO, Mat4::from_translation(Vec3::Y * 5.0)],
+            share,
+            eye: vec3(0.0, 5.0, 100.0),
+            pixel,
+            width: 0.5,
+            vertices: &vertices,
+            first_corner: 1,
+            layout: gpu::Layout {
+                stride: 12,
+                place: 0,
+                normal: 4,
+                tangent: 8,
+            },
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        crowd.draw_strands(device, solver, &mut pass, &draw);
+        drop(pass);
+        gpu.queue.submit([encoder.finish()]);
+        let numbers = gpu.read((&vertices, 0..size));
+        for (point, at) in grown.iter().enumerate() {
+            let [left, right] = [0, 1].map(|edge| numbers[3 * (1 + 2 * point + edge)]);
+            let found = left.midpoint(right);
+            assert!(
+                found.distance(*at + moved) < 1e-3,
+                "{found}, not {}",
+                *at + moved
+            );
+            assert!(numbers[3 * (1 + 2 * point) + 2].distance(Vec3::Y) < 1e-3);
+        }
+        let wide = numbers[3].distance(numbers[6]);
+        let right = (pixel * grown[0].distance(draw.eye - Vec3::Y * 5.0)).max(0.5);
+        assert!((wide - right).abs() < 1e-2, "{wide}, not {right}");
+    }
 }
 
 #[test]

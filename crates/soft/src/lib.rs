@@ -43,7 +43,8 @@ pub struct Goal {
     /// How far from there the particle may be, in metres. At 0 it is pinned.
     pub room: f32,
     pub to: Vec3,
-    pub unused: f32,
+    /// How fast it is drawn there, in metres a second squared for each metre that it is away. At 0 it is not.
+    pub pull: f32,
 }
 
 impl Goal {
@@ -52,7 +53,7 @@ impl Goal {
         from: Vec3::ZERO,
         room: f32::MAX,
         to: Vec3::ZERO,
-        unused: 0.0,
+        pull: 0.0,
     };
 }
 
@@ -95,6 +96,9 @@ pub struct Pose {
     pub turn: Quat,
 }
 
+/// Points of a strand of hair.
+pub const POINTS: usize = 12;
+
 /// Heights to a side of a `Ground`.
 pub const PATCH: usize = 16;
 
@@ -129,7 +133,8 @@ pub struct Around {
     pub carried: Pose,
     pub gravity: Vec3,
     pub wind: Vec3,
-    /// How much the wind against its face moves a particle, a metre: by this times the square of how fast that is.
+    /// How much the wind against its face moves a particle, a metre: by this times the square of how fast that is. One that
+    /// is in no triangle has no face, and takes over this much of the wind in a second.
     pub drag: f32,
     /// How much of its speed it loses in a second.
     pub calm: f32,
