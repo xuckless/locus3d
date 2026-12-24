@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 use bevy::render::mesh::allocator::{MeshAllocator, MeshAllocatorSettings};
-use bevy::render::render_resource::{BufferUsages, ComputePassDescriptor};
+use bevy::render::render_resource::{
+    BufferDescriptor, BufferUsages, ComputePassDescriptor, MapMode, PollType,
+};
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
 use locus_soft::gpu::{Crowd, Draw, Dress, Solver};
@@ -192,4 +194,38 @@ fn weave(
     }
     drop(pass);
     queue.submit([encoder.finish()]);
+}
+
+/// Where the points of an entity's cloth are, as the GPU has them after the frames so far. It waits for the GPU, so it is for
+/// tests and tools, and not for games.
+pub fn places(app: &mut App, entity: Entity) -> Vec<Vec3> {
+    let world = app.world();
+    let parts = super::parts(world, entity).into_iter();
+    let slots = parts.filter_map(|(part, _)| Some(world.get::<Worn>(part)?.slot));
+    let slots: Vec<usize> = slots.collect();
+    let render = app.sub_app(RenderApp).world();
+    let Some(crowd) = &render.resource::<Loom>().crowd else {
+        return Vec::new();
+    };
+    let device = render.resource::<RenderDevice>().wgpu_device();
+    let read = |slot: usize| {
+        let (places, range) = crowd.places(slot);
+        let size = range.end - range.start;
+        let copy = device.create_buffer(&BufferDescriptor {
+            label: Some("cloth copy"),
+            size,
+            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&default());
+        encoder.copy_buffer_to_buffer(places, range.start, &copy, 0, size);
+        render.resource::<RenderQueue>().submit([encoder.finish()]);
+        copy.slice(..)
+            .map_async(MapMode::Read, |done| done.expect("it can be read"));
+        (device.poll(PollType::wait_indefinitely())).expect("the GPU gets done");
+        let bytes = copy.slice(..).get_mapped_range().expect("it is there");
+        let places: Vec<Vec4> = bytemuck::pod_collect_to_vec(&bytes);
+        places.into_iter().map(Vec4::truncate).collect::<Vec<_>>()
+    };
+    slots.into_iter().flat_map(read).collect()
 }

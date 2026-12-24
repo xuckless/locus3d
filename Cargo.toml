@@ -57,6 +57,11 @@ strsim = "0.11"
 ureq = { version = "3.6", default-features = false }
 # Recast and Detour in Rust alone: navmeshes and ways over them. With libm, the same on every machine.
 navmesh-rs = { version = "=0.2.6", default-features = false, features = ["crowd", "detour", "libm", "parallel", "polyref64", "recast"] }
+# The words of games in their languages, by Mozilla's Fluent; MIT or Apache-2.0.
+fluent-bundle = "0.16"
+fluent-syntax = "0.12"
+sys-locale = "0.3"
+unic-langid = "0.9"
 # Actions, contexts and how inputs become values; MIT or Apache-2.0.
 bevy_enhanced_input = { version = "0.27", default-features = false }
 # The two script hosts. V8's build downloads its prebuilt library, about 42 MB.

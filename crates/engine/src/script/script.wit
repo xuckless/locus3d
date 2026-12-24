@@ -112,6 +112,13 @@ interface signals {
     emit: func(entity: entity, signal: string, data: string) -> result<_, string>;
 }
 
+interface words {
+    /// A message of the files in `locales/` in the player's language. `values` is the JSON of what it needs.
+    translate: func(key: string, values: string) -> result<string, string>;
+    /// The player's language from now on, by the name of its file. None is that of the system.
+    use-language: func(name: option<string>) -> result<_, string>;
+}
+
 /// What is done after this tick, but for the list.
 interface saves {
     /// Keeps the game under a name. `about` is JSON for a menu to show.
@@ -149,6 +156,7 @@ world script {
     import effects;
     import sounds;
     import signals;
+    import words;
     import saves;
     import minds;
     import logging;

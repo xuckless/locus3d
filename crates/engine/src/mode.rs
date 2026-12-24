@@ -20,6 +20,7 @@
 //! | SetVolume | refused | until the game ends | the same |
 //! | Emit | refused | called at the end of the next tick | the same |
 //! | UseContext | refused | until the game ends | the same |
+//! | Press | refused | yes | yes |
 //! | SaveGame | refused | yes | yes |
 //! | LoadGame | starts the game, held where that was | goes on from there | held there |
 //! | Record, Replay | start the game, held | refused | refused |
@@ -44,7 +45,8 @@ use crate::cells::{self, Store};
 use crate::edit::{self, Records};
 use crate::ids::Ids;
 use crate::{
-    TICK_HZ, action, behaviour, cloth, effect, input, mind, nav, replay, saves, script, sound,
+    TICK_HZ, action, behaviour, cloth, effect, input, interface, mind, nav, replay, saves, script,
+    sound,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +162,25 @@ impl Game {
 #[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
 struct TickStart;
 
+/// Then all that moves the game on.
+#[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
+struct Tick;
+
+/// While a menu has the game stand still, only what the menu says is done.
+fn go_on(world: &mut World) {
+    if interface::stops(world) {
+        script::deliver(world);
+        finish_easing(world);
+        let _ = world.run_system_cached(signal_message_update_system);
+        return;
+    }
+    world.run_schedule(FixedFirst);
+    world.run_schedule(FixedPreUpdate);
+    world.run_schedule(FixedUpdate);
+    world.run_schedule(FixedPostUpdate);
+    world.run_schedule(FixedLast);
+}
+
 pub fn plugin(app: &mut App) {
     app.init_resource::<Game>()
         .insert_resource(Time::<Fixed>::from_hz(TICK_HZ))
@@ -167,11 +188,13 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             TickStart,
             (
+                interface::begin,
                 cells::tick,
-                count,
+                count.run_if(not(interface::stops)),
                 saves::give_back,
                 mind::hear,
                 input::deliver,
+                interface::act,
                 action::feed,
             )
                 .chain(),
@@ -188,7 +211,9 @@ pub fn plugin(app: &mut App) {
         )
         // Bevy drops old messages only after a tick, so without ticks they would pile up.
         .add_systems(First, signal_message_update_system.run_if(not(ticking)));
-    (app.world_mut().resource_mut::<FixedMainScheduleOrder>()).insert_before(FixedFirst, TickStart);
+    app.add_systems(Tick, go_on);
+    (app.world_mut().resource_mut::<FixedMainScheduleOrder>()).labels =
+        vec![TickStart.intern(), Tick.intern()];
     // Where ticks take longer than the time they stand for, more of them in a frame would only make the next one later
     // still. Below 20 frames a second the game slows down.
     let mut clock = app.world_mut().resource_mut::<Time<Virtual>>();
@@ -230,6 +255,7 @@ pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
         Mode::Edit => {
             input::let_go(world);
             action::reset(world);
+            interface::reset(world);
             mind::end(world);
             cells::show(world, &run.before, run.cells);
             saves::forget(world);
@@ -290,6 +316,7 @@ pub fn go_on_from(world: &mut World, records: &Records, cells: Store, tick: u64)
     world.insert_resource(Time::<Physics>::default());
     world.insert_resource(Time::new_with(Substeps));
     action::reset(world);
+    interface::reset(world);
     if let Game::Playing(run) | Game::Paused(run) = &mut *world.resource_mut::<Game>() {
         run.tick = tick;
     }

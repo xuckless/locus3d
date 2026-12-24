@@ -29,7 +29,7 @@ use crate::ids::Ids;
 use crate::instance::Inner;
 use crate::look::{self, Selection};
 use crate::mode::Game;
-use crate::{execute, shots};
+use crate::{execute, interface, shots};
 
 /// A press that moves further than this, in pixels, is a drag.
 const CLICK_SLOP: f32 = 4.0;
@@ -191,9 +191,12 @@ fn take(world: &mut World, mut hand: Local<Hand>) {
 }
 
 fn click(world: &mut World, at: Vec2) {
-    let hit = look::pick(world, at).ok().flatten();
-    let hit = hit.and_then(|picked| picked.id);
-    let hit = hit.map(|id| meant(world, id));
+    // The interface lies over the world.
+    let hit = interface::pick(world, at).or_else(|| {
+        let hit = look::pick(world, at).ok().flatten();
+        let hit = hit.and_then(|picked| picked.id);
+        hit.map(|id| meant(world, id))
+    });
     look::select(world, hit.into_iter().collect()).expect("what was hit is there");
 }
 

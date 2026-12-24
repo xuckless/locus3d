@@ -30,6 +30,7 @@ use crate::shape::Shape;
 use crate::{Screen, feet, jiggle, levels, script};
 
 use cut::Cut;
+pub use draw::places;
 
 /// Has what the entity shows move as cloth while the game runs: a cape, a skirt or a flag. It is on the node of a `Model`
 /// that is the cloth, or on a `Shape`, of which a Plane makes a flag. It keeps off the body of the figure that it is on, off
@@ -123,7 +124,7 @@ struct Form {
 
 /// On a part whose mesh is a cloth now.
 #[derive(Component)]
-struct Worn {
+pub struct Worn {
     cloth: Cloth,
     /// The mesh that it was made from.
     from: Handle<Mesh>,
@@ -155,6 +156,10 @@ struct Last {
     /// The ticks since the ground was measured.
     old: u32,
 }
+
+/// The mesh that shows a cloth, below the part that it takes the place of.
+#[derive(Component)]
+pub struct Shown;
 
 /// On a part that is shown as cloth, in place of itself.
 #[derive(Component)]
@@ -429,7 +434,13 @@ fn begin(
         }
     };
     let mesh = world.resource_mut::<Assets<Mesh>>().add(mesh);
-    let shown = (Mesh3d(mesh), NoAutoAabb, Aabb::default(), ChildOf(part));
+    let shown = (
+        Shown,
+        Mesh3d(mesh),
+        NoAutoAabb,
+        Aabb::default(),
+        ChildOf(part),
+    );
     let shown = world.spawn((shown, RenderLayers::none())).id();
     Some(Worn {
         cloth,
@@ -587,12 +598,22 @@ impl Worn {
 
         let from = from.as_ref().unwrap_or(&goals);
         let both = from.iter().zip(&goals).zip(&self.cut.rooms);
+        // One that hangs quite even would do so for ever, as nothing tells it to which side to fall.
+        let uneven = |point: usize| match start {
+            Start::Anew => (vec3(3.1, 5.3, 7.7) * (point + 1) as f32).map(f32::sin) * 0.001,
+            _ => Vec3::ZERO,
+        };
         let went = Went {
             slot: self.slot,
             goals: both
-                .map(|((from, to), room)| Goal {
+                .enumerate()
+                .map(|(point, ((from, to), room))| Goal {
                     from: *from,
-                    to: *to,
+                    to: if *room == Goal::NONE.room {
+                        *to + uneven(point)
+                    } else {
+                        *to
+                    },
                     room: *room,
                     ..default()
                 })
@@ -646,6 +667,7 @@ fn measure(world: &World, space: &SpatialQuery, top: Vec3, wide: f32) -> Ground 
 
 /// Of each frame: which cloths are to be seen, and whether as cloth.
 fn show(
+    screen: Res<Screen>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     mut worn: Query<(Entity, &mut Worn, &GlobalTransform, Has<Draped>)>,
     looks: Query<Ref<MeshMaterial3d<StandardMaterial>>>,
@@ -653,7 +675,11 @@ fn show(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
 ) {
-    let active = cameras.iter().filter(|(camera, _)| camera.is_active);
+    // Without an audience nothing sleeps: whoever takes a picture wants to see what the ticks before it led to.
+    let watched = *screen != Screen::Headless;
+    let active = cameras
+        .iter()
+        .filter(|(camera, _)| watched && camera.is_active);
     let eyes: Vec<Vec3> = active.map(|(_, place)| place.translation()).collect();
     for (part, mut worn, place, is_draped) in &mut worn {
         let Ok((is_seen, mut around)) = shown.get_mut(worn.shown) else {

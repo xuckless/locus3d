@@ -15,9 +15,15 @@ import bevy_pbr::prepass::io::{Vertex, VertexOutput};
 @else
 import bevy_pbr::render::{
     forward_io::{Vertex, VertexOutput, FragmentOutput},
-    pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
+
+// Drawn with `rays`, it only says what it is, and the light comes later.
+@if(PREPASS_PIPELINE && DEFERRED_PREPASS)
+import bevy_pbr::{deferred::functions::deferred_output, prepass::io::FragmentOutput};
+
+@if(!PREPASS_PIPELINE || DEFERRED_PREPASS)
+import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 
 struct Ground {
     // Colour, and what the roughness is multiplied by.
@@ -113,7 +119,7 @@ fn vertex(in: Vertex) -> VertexOutput {
     return out;
 }
 
-@if(!PREPASS_PIPELINE)
+@if(!PREPASS_PIPELINE || DEFERRED_PREPASS)
 struct Look {
     color: vec3<f32>,
     roughness: f32,
@@ -123,7 +129,7 @@ struct Look {
 }
 
 // A surface's pictures laid on from one side. `up` and `right` are where theirs point.
-@if(!PREPASS_PIPELINE)
+@if(!PREPASS_PIPELINE || DEFERRED_PREPASS)
 fn side(
     layer: u32, at: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, far: f32,
     right: vec3<f32>, up: vec3<f32>, normal: vec3<f32>, start: vec2<f32>, wide_start: vec2<f32>,
@@ -144,7 +150,7 @@ fn side(
     return look;
 }
 
-@if(!PREPASS_PIPELINE)
+@if(!PREPASS_PIPELINE || DEFERRED_PREPASS)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     let texel = (in.uv * f32(ground.cells) + 0.5) / f32(ground.cells + 1u);
@@ -222,7 +228,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr.world_normal = mesh_functions::mesh_normal_local_to_world(normal, in.instance_index);
     pbr.N = mesh_functions::mesh_normal_local_to_world(normalize(bent / all), in.instance_index);
 
-    var out: FragmentOutput;
-    out.color = main_pass_post_lighting_processing(pbr, apply_pbr_lighting(pbr));
-    return out;
+    @if(PREPASS_PIPELINE) {
+        return deferred_output(in, pbr);
+    } @else {
+        var out: FragmentOutput;
+        out.color = main_pass_post_lighting_processing(pbr, apply_pbr_lighting(pbr));
+        return out;
+    }
 }

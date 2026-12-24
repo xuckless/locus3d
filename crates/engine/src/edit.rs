@@ -18,6 +18,7 @@ use crate::cells::{self, Cell};
 use crate::effect;
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Placed, Source, Templates};
+use crate::interface;
 use crate::look::Selection;
 use crate::material::{self, Texts};
 use crate::mode::Game;
@@ -400,7 +401,12 @@ impl Draft<'_> {
             material::check(self.registry, self.templates, project, &record.components)
                 .map_err(CommandError::BadValue)?;
         }
-        for (component, check) in [("Effect", effect::check as Check), ("Sound", sound::check)] {
+        for (component, check) in [
+            ("Effect", effect::check as Check),
+            ("Sound", sound::check),
+            ("Panel", interface::check),
+            ("Label", interface::check),
+        ] {
             let own = |record: &Record| record.components.get(component).cloned();
             if was.as_ref().map(own) != Some(own(&record)) {
                 let Project(project) = self.world.resource();

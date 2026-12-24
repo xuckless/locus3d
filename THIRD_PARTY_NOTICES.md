@@ -24,9 +24,17 @@ The WIT files in `spikes/scripting/wasvy-probe/guest/wit/deps`, from https://cra
 
 `crates/editor/code-editor` from `plugins/code-editor` of https://github.com/xuckless/parallax, which ports GPUI Kit (https://github.com/longbridge/gpui-kit). Apache-2.0. Copyright 2026 Syed Ali (xuckless); copyright 2024 - 2026 Longbridge. The editor only; not in shipped games.
 
+### bevy_pbr 0.20.1
+
+How the light is put on in `crates/engine/src/rays/light.wesl` is after `deferred_lighting.wesl` and `environment_map.wesl` of https://github.com/bevyengine/bevy. MIT or Apache-2.0, at your choice; taken under Apache-2.0. In every shipped game but those for Android.
+
 ### bevy_ahoy 0.3.0
 
 Steps, the hold to the ground, the ride on platforms and the pushing in `crates/engine/src/character.rs` are after `src/kcc.rs` and `src/dynamics.rs` of https://github.com/janhohenheim/bevy_ahoy, by Jan Hohenheim. MIT or Apache-2.0, at your choice; taken under Apache-2.0. In every shipped game.
+
+### Fira Sans
+
+`crates/engine/fonts`, regular and bold, as in `bevy_feathers` 0.20.1, from https://github.com/mozilla/Fira. SIL Open Font License 1.1, in [its directory](crates/engine/fonts/LICENSE). Copyright 2012-2015, The Mozilla Foundation and Telefonica S.A. In every shipped game.
 
 ## In every shipped game: the script hosts
 

@@ -83,6 +83,14 @@ declare module "locus" {
   export function emit(entity: Id, signal: string, data?: unknown): void;
 
   /**
+   * A message of the files in `locales/` in the player's language, or in the fallback, or else its key. A `Label` does this
+   * itself by its `key`.
+   */
+  export function translate(key: string, values?: Record<string, string | number>): string;
+  /** The player's language from now on and in every game after, by its file in `locales/`: "de". Without one, the system's. */
+  export function useLanguage(name?: string): void;
+
+  /**
    * Keeps the game under a name, with all that is otherwise than in its scene, after this tick. What a script holds in
    * variables is kept by two functions that it exports: `saving(self: Id)` gives anything that JSON can say, and
    * `loading(self: Id, data)` gets it back when the game is loaded. `about` is for a menu.
@@ -153,12 +161,13 @@ declare module "locus" {
     "Animation": Animation;
     "AnimationGraph": AnimationGraph;
     "AnimationState": AnimationState;
+    "Bar": Bar;
     "Behaviour": Behaviour;
+    "Button": Button;
     "Camera3d": Camera3d;
     "Cell": Cell;
     "Cells": Cells;
     "Character": Character;
-    "Cloth": Cloth;
     "Connections": Connections;
     "Dialogue": Dialogue;
     "DirectionalLight": DirectionalLight;
@@ -170,9 +179,11 @@ declare module "locus" {
     "Instance": string;
     "Jiggle": Jiggle;
     "Joint": Joint;
+    "Label": Label;
     "Lens": Lens;
     "Mass": number;
     "Material": Material;
+    "Menu": Menu;
     "Model": string;
     "Name": string;
     "NavArea": NavArea;
@@ -181,7 +192,9 @@ declare module "locus" {
     "Navmesh": Navmesh;
     "Noticed": Noticed;
     "Orbit": Orbit;
+    "Panel": Panel;
     "Persona": Persona;
+    "Pin": Pin;
     "PointLight": PointLight;
     "Presence": Presence;
     "Ragdoll": Ragdoll;
@@ -193,6 +206,7 @@ declare module "locus" {
     "Shape": Shape;
     "Shots": Shots;
     "Showing": Showing;
+    "Slider": Slider;
     "Socket": Socket;
     "Solid": Solid;
     "Sound": Sound;
@@ -207,21 +221,24 @@ declare module "locus" {
     "Visibility": Visibility;
   }
 
+  export type Align = "Start" | "Middle" | "End" | "Stretch";
   export type Alpha = "Opaque" | { CutOut: number } | "SeeThrough";
   export type Animation = { name: string; speed: number; looped: boolean; fade: number; root_motion: RootMotion };
   export type AnimationGraph = { file: string; parameters: { [name: string]: number } };
   export type AnimationState = { layers: Array<LayerState>; velocity: Vec3; turn: number };
   export type Answer = "Failed" | "Done" | "Running" | "Passed";
+  export type Arrange = "Column" | "Row" | { Grid: number } | "Over";
+  export type Bar = { value: Worth; full: number; color: Color; towards: Towards };
   export type Behaviour = { file: string; values: { [name: string]: number }; marks: { [name: string]: Array<number> } };
   export type Blow = { bone: string; impulse: Vec3; at: null | Vec3 };
   export type Bus = "Effects" | "Music" | "Voices";
+  export type Button = { enabled: boolean; on: null | boolean; focus_color: Color; on_color: Color };
   export type Camera3d = { depth_load_op: Camera3dDepthLoadOp; depth_texture_usages: number };
   export type Camera3dDepthLoadOp = { Clear: number } | "Load";
   export type Cell = { x: number; z: number };
   export type Cells = { size: number; reach: number };
   export type Chain = { bone: string; swings: number; damping: number; gravity: number; bend: number; radius: number };
   export type Character = { speed: number; crouch_speed: number; air_speed: number; acceleration: number; air_acceleration: number; jump_height: number; steepest_slope: number; step_height: number; ground_hold: number; crouch_height: number; push_force: number; turn_speed: number; coyote_time: number; jump_buffer: number };
-  export type Cloth = { held: Held; weight: number; stiff: number; loose: number; thick: number; folds: boolean; tears: number; fine: number };
   export type Color = { Srgba: Srgba } | { LinearRgba: LinearRgba } | { Hsla: Hsla } | { Hsva: Hsva } | { Hwba: Hwba } | { Laba: Laba } | { Lcha: Lcha } | { Oklaba: Oklaba } | { Oklcha: Oklcha } | { Xyza: Xyza } | { Okhsla: Okhsla } | { Okhsva: Okhsva } | { Okhwba: Okhwba };
   export type Connection = { signal: string; target: number; function: string };
   export type Connections = Array<Connection>;
@@ -238,28 +255,31 @@ declare module "locus" {
   export type EffectFrom = "Point" | { Sphere: { radius: number } } | { Box: { size: Vec3 } } | { Ring: { radius: number } };
   export type EffectLook = "Soft" | "Smoke" | "Spark" | "Trail" | { Picture: { file: string; frames: UVec2; turned: boolean } };
   export type EffectPart = { look: EffectLook; blend: EffectBlend; burst: number; rate: number; life: Vec2; from: EffectFrom; speed: Vec2; spread: number; gravity: number; drag: number; swirl: number; size: Array<number>; vary: number; color: Array<Vec4>; glow: number; lit: number; bounce: null | number; follows: boolean };
-  export type Environment = { exposure: number; sky: Sky; brightness: number; sight: number; wind: Vec3; bloom: number; shadows: number; tone: Tone; contrast: number; saturation: number; occlusion: boolean; edges: Edges };
+  export type Environment = { exposure: number; sky: Sky; brightness: number; sight: number; bloom: number; shadows: number; tone: Tone; contrast: number; saturation: number; occlusion: boolean; rays: boolean; edges: Edges };
+  export type Extent = "Fit" | "Fill" | { Pixels: number } | { Part: number };
   export type Feet = { legs: Array<Leg>; reach: number; steepest: number };
   export type Follow = { target: number; height: number; distance: number; turned_by: string; lowest: number; highest: number; room: number; lag: number };
   export type Foothold = { height: number; normal: Vec3; place: Vec2; held: Vec2 };
   export type Footing = { place: null | number; hips: number; feet: Array<Foothold> };
   export type Goal = "None" | { Place: Vec3 } | { Entity: number };
   export type Ground = { entity: number; point: Vec3; normal: Vec3 };
-  export type Held = "Mask" | "Edge" | "Corners";
   export type Hsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Hsva = { hue: number; saturation: number; value: number; alpha: number };
   export type Hwba = { hue: number; whiteness: number; blackness: number; alpha: number };
   export type Jiggle = { chains: Array<Chain> };
   export type Joint = { min: Vec3; max: Vec3 };
   export type Laba = { lightness: number; a: number; b: number; alpha: number };
+  export type Label = { text: string; key: string; with: { [name: string]: Worth }; size: number; color: Color; font: string; bold: boolean; lines: Lines; wraps: boolean };
   export type Layer = { material: string; color: string; normal: string; roughness: string; tint: Color; rough: number; tile: number };
   export type LayerState = { name: string; playing: Array<Playing> };
   export type Lcha = { lightness: number; chroma: number; hue: number; alpha: number };
   export type Leg = { thigh: string; shin: string; foot: string };
   export type Lens = { fov: number; near: number; far: number };
   export type LinearRgba = { red: number; green: number; blue: number; alpha: number };
+  export type Lines = "Left" | "Middle" | "Right";
   export type Material = { file: string; named: { [name: string]: string } };
   export type MaterialFile = { pictures: Pictures; base_color: Color; metallic: null | number; roughness: null | number; emissive: null | LinearRgba; bumps: number; directx: boolean; occlusion: number; depth: number; tile: Vec2; offset: Vec2; turn: number; alpha: Alpha; both_sides: boolean };
+  export type Menu = { stops: boolean };
   export type NavArea = { size: Vec3; cost: number; closed: boolean };
   export type NavLink = { to: Vec3; both_ways: boolean; by: Crossing; width: number; cost: number; open: boolean };
   export type Navigator = { goal: Goal; speed: number; distance: number };
@@ -273,8 +293,10 @@ declare module "locus" {
   export type Oklaba = { lightness: number; a: number; b: number; alpha: number };
   export type Oklcha = { lightness: number; chroma: number; hue: number; alpha: number };
   export type Orbit = { yaw: number; pitch: number; at: null | Vec3; reach: number };
+  export type Panel = { at: Spot; offset: Vec2; width: Extent; height: Extent; arrange: Arrange; align: Align; spread: Spread; gap: number; padding: Vec2; order: number; scrolls: boolean; color: Color; picture: string; frame: number; border: number; border_color: Color; corners: number };
   export type Persona = { about: string; remembers: number };
   export type Pictures = { color: string; normal: string; packed: string; occlusion: string; roughness: string; metallic: string; emission: string; height: string };
+  export type Pin = { place: Vec3; reach: number };
   export type Playing = { state: string; over: number; since: number; fade: number; in_step: boolean; speed: number; looped: boolean; root_motion: RootMotion };
   export type PointLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number };
   export type Presence = { side: string; visible: number };
@@ -294,10 +316,13 @@ declare module "locus" {
   export type Shots = { playing: boolean; looped: boolean; list: Array<ShotOf> };
   export type Showing = { shot: number; ticks: number };
   export type Sky = { Gradient: { top: Color; horizon: Color; ground: Color } } | { Picture: string } | "Atmosphere";
+  export type Slider = { value: number; from: number; to: number; step: number; color: Color; focus_color: Color };
   export type Socket = { kind: string };
   export type Solid = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };
   export type Sound = { file: string; on: boolean; looped: boolean; when: string; volume: number; pitch: number; chance: number; reach: number; muffles: boolean; bus: Bus };
+  export type Spot = "TopLeft" | "Top" | "TopRight" | "Left" | "Middle" | "Right" | "BottomLeft" | "Bottom" | "BottomRight";
   export type SpotLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number; outer_angle: number; inner_angle: number };
+  export type Spread = "Start" | "Middle" | "End" | "Apart";
   export type Srgba = { red: number; green: number; blue: number; alpha: number };
   export type Stance = { velocity: Vec3; ground: null | Ground; crouching: boolean; may_jump: number; wants_jump: number };
   export type Steer = { go: Vec2; heading: number; jump: boolean; crouch: boolean; drive: null | Drive };
@@ -306,6 +331,7 @@ declare module "locus" {
   export type Thought = { depth: number; what: string; answer: Answer; why: string; score: null | number };
   export type Thoughts = { home: null | Vec3; noticed: null | number; steps: Array<Thought> };
   export type Tone = "Natural" | "Film" | "Soft";
+  export type Towards = "Right" | "Left" | "Up" | "Down";
   export type Transform = { translation: Vec3; rotation: Quat; scale: Vec3 };
   export type Trigger = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };
   export type UVec2 = [number, number];
@@ -313,6 +339,7 @@ declare module "locus" {
   export type Vec3 = [number, number, number];
   export type Vec4 = [number, number, number, number];
   export type Visibility = "Inherited" | "Hidden" | "Visible";
+  export type Worth = { Number: number } | { Text: string } | { Of: { entity: number; component: string; path: string } };
   export type Xyza = { x: number; y: number; z: number; alpha: number };
 
   export type Key =

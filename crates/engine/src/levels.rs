@@ -55,6 +55,14 @@ impl Levels {
         &self.0.all[0].0
     }
 
+    /// The simplest that is not farther off than this.
+    #[cfg(not(target_os = "android"))]
+    pub fn within(&self, error: f32) -> &Handle<Mesh> {
+        let mut all = self.0.all.iter().rev();
+        let (mesh, _) = (all.find(|(_, own)| *own <= error)).expect("the first is itself");
+        mesh
+    }
+
     /// The same with other meshes, such as ones that are laid out for a material.
     pub fn with(&self, mut other: impl FnMut(&Handle<Mesh>) -> Handle<Mesh>) -> Self {
         let all = (self.0.all.iter())
