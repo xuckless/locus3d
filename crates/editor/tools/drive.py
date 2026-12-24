@@ -14,7 +14,7 @@ The environment may name: ENGINE (the binary the editor starts; default the stan
 scene file; the start screen without), DRIVE_SCREEN (WIDTHxHEIGHT), DRIVE_LOOK (dark, the default, or light), BUILD (the
 directory with the binaries).
 steps: key KEYS (such as ctrl-shift-z) | hold KEYS (they stay down) | free KEYS | type TEXT | click X Y | double X Y | menu X Y (right click)
-       move X Y | down | up | press BUTTON | release BUTTON (left, middle, right) | wheel N | drag X Y SECONDS
+       move X Y | turn X Y (by so much, also for a caught pointer) | down | up | press BUTTON | release BUTTON (left, middle, right) | wheel N | drag X Y SECONDS
        wait SECONDS | shot NAME | kill (SIGKILL to the engine) | stall (SIGSTOP) | wake (SIGCONT)
        tell JSON (a command to the engine from outside, without waiting for the answer) | sh COMMAND
 """
@@ -193,6 +193,7 @@ try:
         "double": (2, lambda x, y: click(x, y, times=2)),
         "menu": (2, lambda x, y: click(x, y, RIGHT)),
         "move": (2, move),
+        "turn": (2, lambda x, y: pointer("NotifyPointerMotionRelative", "(dd)", float(x), float(y))),
         "down": (0, lambda: pointer("NotifyPointerButton", "(ib)", LEFT, True)),
         "up": (0, lambda: pointer("NotifyPointerButton", "(ib)", LEFT, False)),
         "press": (1, lambda which: button(BUTTONS[which], True)),

@@ -89,3 +89,11 @@ Against Parallax at bf147518, after 0.10.1; each is still there. One entry, one 
 - **Reproduce:** `div().rounded(px(8.)).overflow_hidden()` around a child with a background.
 - **Fix:** corner radii in GPUI's `ContentMask`, and in the shaders' clip.
 - **Workaround:** `src/docks.rs` lays a ring in the frame's colour over the corners. It needs one colour behind all cards.
+
+## 12. The pointer cannot be caught
+
+- **Needed:** while the game plays in the view, a pointer that is hidden, stays where it is and tells only how far it was moved. Else a camera that turns by the mouse stops at the edge of the screen.
+- **Happens:** GPUI has places of the pointer and no motions, and nothing to lock it. `hide_cursor_until_mouse_moves` only hides it.
+- **Reproduce:** search `upstream/gpui/src/platform.rs` for a way to lock it.
+- **Fix:** `Window::lock_pointer` and `unlock_pointer`, and an event with the motion. On Wayland `zwp_pointer_constraints_v1` and `zwp_relative_pointer_v1` in `gpui_platform_linux`; the other platforms have the same as winit uses.
+- **Workaround:** none. The view goes by the places; the engine's own window catches the pointer.
