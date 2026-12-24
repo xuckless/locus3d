@@ -6,12 +6,12 @@ use bevy::camera::{RenderTarget, ShadowLodOrigin};
 use bevy::gizmos::transform_gizmo::TransformGizmoCamera;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use locus_protocol::Mode;
+use locus_protocol::{CommandError, Id, Mode};
 
-use crate::Screen;
-use crate::ids::SceneId;
+use crate::ids::{Ids, SceneId};
 use crate::mode::Game;
 use crate::shape::Lens;
+use crate::{Screen, shots};
 
 /// The editing person's camera. It is in no scene and no command sees it.
 #[derive(Component)]
@@ -63,8 +63,21 @@ fn aim(
     }
 }
 
-/// The scene's camera: the one with the lowest id that is not hidden.
+/// A camera of the scene by its id.
+pub fn of(world: &World, id: Id) -> Result<Entity, CommandError> {
+    let entity = world.resource::<Ids>().get(id);
+    let entity = entity.ok_or(CommandError::NoEntity(id))?;
+    match world.get::<Camera3d>(entity) {
+        Some(_) => Ok(entity),
+        None => Err(CommandError::NoComponent("Camera3d".into())),
+    }
+}
+
+/// The scene's camera: the one that its shots show, else the one with the lowest id that is not hidden.
 pub fn scene_camera(world: &mut World) -> Option<Entity> {
+    if let Some(shown) = shots::shown(world) {
+        return Some(shown);
+    }
     let mut cameras = world.query_filtered::<(Entity, &SceneId), With<Camera3d>>();
     (cameras.iter(world))
         .filter(|(entity, _)| is_visible(world, *entity))
@@ -144,6 +157,7 @@ pub fn view_size(world: &mut World) -> Vec2 {
 
 /// Puts the Eye where the scene's camera is, for a scene just opened.
 pub fn start_from_scene_camera(world: &mut World) {
+    shots::forget(world);
     let camera = scene_camera_place(world);
     let mut eyes = world.query_filtered::<&mut Transform, With<Eye>>();
     if let Ok(mut eye) = eyes.single_mut(world) {

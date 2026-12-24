@@ -168,6 +168,9 @@ declare module "locus" {
     "Script": Script;
     "Senses": Senses;
     "Shape": Shape;
+    "Shots": Shots;
+    "Showing": Showing;
+    "Socket": Socket;
     "Solid": Solid;
     "Sound": Sound;
     "SpotLight": SpotLight;
@@ -262,7 +265,11 @@ declare module "locus" {
   export type Sense = "Sight" | "Touch";
   export type Senses = { sight: number; cone: number; eyes: Vec3; reaction: number; memory: number; sides: Array<string> };
   export type Shape = { Cuboid: { size: Vec3 } } | { Sphere: { radius: number } } | { Capsule: { radius: number; length: number } } | { Cylinder: { radius: number; height: number } } | { Plane: { size: Vec2 } };
+  export type ShotOf = { camera: number; seconds: number };
+  export type Shots = { playing: boolean; looped: boolean; list: Array<ShotOf> };
+  export type Showing = { shot: number; ticks: number };
   export type Sky = { Gradient: { top: Color; horizon: Color; ground: Color } } | { Picture: string } | "Atmosphere";
+  export type Socket = { kind: string };
   export type Solid = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };
   export type Sound = { file: string; on: boolean; looped: boolean; when: string; volume: number; pitch: number; chance: number; reach: number; muffles: boolean; bus: Bus };
   export type SpotLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number; outer_angle: number; inner_angle: number };

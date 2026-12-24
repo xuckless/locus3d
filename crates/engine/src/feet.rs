@@ -407,7 +407,7 @@ pub fn turn(world: &mut World, bone: Entity, by: impl FnOnce(Quat) -> Quat) {
 
 /// Two-bone inverse kinematics: turns the thigh and the shin such that the foot comes to `goal`, or as near as the leg is
 /// long, with the knee on the side where it was.
-fn bend(
+pub fn bend(
     world: &mut World,
     [thigh, shin, foot]: [Entity; 3],
     goal: Vec3,

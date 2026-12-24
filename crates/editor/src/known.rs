@@ -50,7 +50,7 @@ pub struct Branch {
 }
 
 /// The first of these types an entity has tells what it is, with an icon and a colour. A type the engine lacks is skipped.
-pub const ICONS: [(&str, &str, Tone); 18] = [
+pub const ICONS: [(&str, &str, Tone); 21] = [
     ("Instance", "clapperboard", Tone::Scene),
     ("Camera3d", "video", Tone::Camera),
     ("DirectionalLight", "sun", Tone::Light),
@@ -65,6 +65,9 @@ pub const ICONS: [(&str, &str, Tone); 18] = [
     ("NavArea", "traffic-cone", Tone::Body),
     ("NavLink", "route", Tone::Body),
     ("Effect", "sparkles", Tone::Light),
+    ("Sound", "volume-2", Tone::Script),
+    ("Socket", "puzzle", Tone::Model),
+    ("Shots", "list-video", Tone::Camera),
     ("Trigger", "square-dashed", Tone::Body),
     ("RigidBody", "weight", Tone::Body),
     ("Shape", "shapes", Tone::Mesh),
@@ -72,7 +75,7 @@ pub const ICONS: [(&str, &str, Tone); 18] = [
 ];
 
 /// The other types that people meet often, for their sections in the inspector.
-const ASPECTS: [(&str, &str, Tone); 29] = [
+const ASPECTS: [(&str, &str, Tone); 30] = [
     ("Name", "tag", Tone::Quiet),
     ("Transform", "move-3d", Tone::Quiet),
     ("Visibility", "eye", Tone::Quiet),
@@ -82,6 +85,7 @@ const ASPECTS: [(&str, &str, Tone); 29] = [
     ("Lens", "aperture", Tone::Camera),
     ("Follow", "crosshair", Tone::Camera),
     ("Orbit", "orbit", Tone::Camera),
+    ("Showing", "monitor-play", Tone::Camera),
     ("Mass", "dumbbell", Tone::Body),
     ("Joint", "bone", Tone::Body),
     ("Ragdoll", "bandage", Tone::Body),
@@ -178,6 +182,22 @@ impl Known {
         let mut all = self.entities.iter().filter(of);
         let selected = (all.clone()).find(|entity| self.selected().contains(&entity.id));
         selected.or(all.next())
+    }
+
+    /// The model that is chosen, or that has the node that is.
+    pub fn posed(&self) -> Option<Id> {
+        let mut line = self.line(*self.selected().first()?);
+        Some(
+            line.find(|entity| entity.components.contains_key("Model"))?
+                .id,
+        )
+    }
+
+    /// The camera that is chosen.
+    pub fn camera(&self) -> Option<Id> {
+        let chosen = *self.selected().first()?;
+        let entity = self.entities.iter().find(|entity| entity.id == chosen)?;
+        (entity.components.contains_key("Camera3d")).then_some(chosen)
     }
 
     pub fn unsaved(&self) -> bool {
@@ -349,6 +369,8 @@ pub mod tests {
                 selected: selected.iter().copied().map(Id).collect(),
                 tool: Tool::Select,
                 brush: Default::default(),
+                steps: Default::default(),
+                through: None,
             }),
             entities: (entities.iter())
                 .map(|(id, parent)| Entity {

@@ -39,10 +39,17 @@ pub struct Sight {
 }
 
 impl Sight {
-    /// From a camera of the scene or, without one, from the viewpoint.
-    pub fn new(world: &mut World, from: Option<Viewpoint>) -> Result<Self, CommandError> {
+    /// From the viewpoint or, without one, through a camera of the scene: the one that is named, or that shows the game.
+    pub fn new(
+        world: &mut World,
+        from: Option<Viewpoint>,
+        camera: Option<Id>,
+    ) -> Result<Self, CommandError> {
         let size = cameras::view_size(world);
-        let camera = cameras::scene_camera(world);
+        let camera = match camera {
+            Some(id) => Some(cameras::of(world, id)?),
+            None => cameras::scene_camera(world),
+        };
         let pose = match (from, camera) {
             (Some(viewpoint), _) => pose(viewpoint)?,
             (None, Some(camera)) => world
@@ -82,6 +89,12 @@ impl Sight {
         let [near, beyond] =
             [1.0, 0.5].map(|depth| world_from_clip.project_point3(ndc.extend(depth)));
         Some(Ray3d::new(near, Dir3::new(beyond - near).ok()?))
+    }
+
+    /// Where a place is in the picture, if it is before the camera.
+    pub fn point(&self, at: Vec3) -> Option<Vec2> {
+        let clip = self.clip_from_world() * at.extend(1.0);
+        (clip.w > 0.0).then(|| (clip.xy() / clip.w * vec2(1.0, -1.0) + 1.0) / 2.0 * self.size)
     }
 
     /// The part of the picture that a box covers, given by its corners.
@@ -176,8 +189,12 @@ pub fn bounds(world: &World, ids: &[Id]) -> Result<(Vec3, Vec3), CommandError> {
     }
 }
 
-pub fn look(world: &mut World, from: Option<Viewpoint>) -> Result<Vec<Seen>, CommandError> {
-    let sight = Sight::new(world, from)?;
+pub fn look(
+    world: &mut World,
+    from: Option<Viewpoint>,
+    camera: Option<Id>,
+) -> Result<Vec<Seen>, CommandError> {
+    let sight = Sight::new(world, from, camera)?;
     type OfPart<'a> = (
         Entity,
         &'a Aabb,
@@ -238,7 +255,7 @@ pub fn view_ray(world: &mut World, point: Vec2) -> Result<Option<Ray3d>, Command
             let (pose, projection) = (*pose, projection.clone());
             Sight::of(pose, projection, cameras::view_size(world))
         }
-        None => Sight::new(world, None)?,
+        None => Sight::new(world, None, None)?,
     };
     Ok(sight.ray(point))
 }
@@ -275,23 +292,37 @@ pub fn cast(world: &mut World, from: Vec3, direction: Vec3) -> Result<Option<Hit
 
 /// Of the scene's visible entities, each with the parts that make it up.
 pub fn first_hit(world: &mut World, ray: Ray3d) -> Option<Hit> {
-    let hits = [first_mesh(world, ray), terrain::first_hit(world, ray)];
+    first_hit_beside(world, ray, &[])
+}
+
+/// The same, as if some and what is below them were not there.
+pub fn first_hit_beside(world: &mut World, ray: Ray3d, but: &[Entity]) -> Option<Hit> {
+    let hits = [first_mesh(world, ray, but), terrain::first_hit(world, ray)];
     (hits.into_iter().flatten()).min_by(|a, b| a.distance.total_cmp(&b.distance))
 }
 
-fn first_mesh(world: &mut World, ray: Ray3d) -> Option<Hit> {
+fn first_mesh(world: &mut World, ray: Ray3d, but: &[Entity]) -> Option<Hit> {
     let mut state = SystemState::<(
         MeshRayCast,
         Query<(Option<&ChildOf>, Has<SceneId>), (Without<Tile>, Without<Far>)>,
     )>::new(world);
     let (entity, hit) = {
         let (mut rays, parents) = state.get(world).ok()?;
-        let in_scene = |mut entity| loop {
-            match parents.get(entity) {
-                Ok((_, true)) => return true,
-                Ok((Some(child), _)) => entity = child.parent(),
-                _ => return false,
+        let in_scene = |mut entity| {
+            let mut found = false;
+            // All the way up only if there is something to leave out.
+            while !but.contains(&entity) {
+                match parents.get(entity) {
+                    Ok((_, true)) if but.is_empty() => return true,
+                    Ok((Some(child), is_scene)) => {
+                        found |= is_scene;
+                        entity = child.parent();
+                    }
+                    Ok((None, is_scene)) => return found || is_scene,
+                    Err(_) => return found,
+                }
             }
+            false
         };
         // Not only what the last frame's cameras had in view: there may be none.
         let settings = MeshRayCastSettings::default()

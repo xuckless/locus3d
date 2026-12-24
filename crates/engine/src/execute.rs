@@ -11,6 +11,7 @@ use locus_protocol::{
 };
 
 use crate::animation::pose::{self, Posed};
+use crate::animation::posing;
 use crate::author::Authored;
 use crate::behaviour::Tree;
 use crate::edit::{self, Gesture, History};
@@ -21,9 +22,10 @@ use crate::origin::Origin;
 use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
+use crate::shots::{self, Framing};
 use crate::terrain::Along;
 use crate::{
-    TICK_HZ, action, brush, cells, data_file, effect, environment, gizmo, input, instance,
+    TICK_HZ, action, brush, cells, data_file, effect, environment, gizmo, input, instance, kit,
     material, mind, model, nav, pointer, preview, script, signal, sound, terrain,
 };
 
@@ -280,7 +282,28 @@ fn observe(world: &mut World, command: Command) -> Progress {
                 ..picked
             }))
         }),
-        Command::Look { from } => look::look(world, from.map(viewpoint)).map(Reply::Seen),
+        Command::Look { from, camera } => {
+            look::look(world, from.map(viewpoint), camera).map(Reply::Seen)
+        }
+        Command::Frame {
+            id,
+            on,
+            shot,
+            around,
+            above,
+            over,
+        } => {
+            let framing = Framing {
+                on: &on,
+                shot,
+                around,
+                above,
+                over,
+            };
+            shots::frame(world, id, framing).map(Reply::Framed)
+        }
+        Command::PutDown { ids } => kit::put_down(world, &ids).map(|()| Reply::Done),
+        Command::Pack { ids, file } => kit::pack(world, &ids, &file),
         Command::Cast { from, direction } => {
             let hit = look::cast(world, to_here(from).into(), direction.into());
             hit.map(|hit| {
@@ -301,8 +324,8 @@ fn observe(world: &mut World, command: Command) -> Progress {
                 Reply::Path(path)
             })
         }
-        Command::Screenshot { path, from } => {
-            match Picture::start(world, path, from.map(viewpoint)) {
+        Command::Screenshot { path, from, camera } => {
+            match Picture::start(world, path, from.map(viewpoint), camera) {
                 Ok(picture) => return Progress::Later(Job::Picture(picture)),
                 Err(error) => Err(error),
             }
@@ -338,6 +361,17 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             animation,
             seconds,
         } => done(pose::show(world, id, animation, seconds)),
+        Command::Reach { id, to } => {
+            let to = Vec3::from(to) - world.resource::<Origin>().0;
+            posing::reach(world, id, to, gesture).map(Reply::Reached)
+        }
+        Command::UsePose {
+            id,
+            from,
+            mirrored,
+            amount,
+        } => done(posing::take(world, id, &from, mirrored, amount, gesture)),
+        Command::SavePose { id, file } => done(posing::save(world, id, &file)),
         Command::Live { model, nodes } => done(instance::show_live(world, &model, &nodes)),
         Command::Graphs {} => Ok(Reply::Graphs(data_file::list::<Graph>(world))),
         Command::Behaviours {} => Ok(Reply::Behaviours(data_file::list::<Tree>(world))),
@@ -435,6 +469,9 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             world.insert_resource(Using(tool));
             Ok(Reply::Done)
         }
+        Command::UseSteps { steps } => done(kit::take_steps(world, steps)),
+        Command::UseCamera { id, ratio } => done(shots::sit(world, id, ratio)),
+        Command::Join { id, to } => done(kit::join(world, id, to, gesture)),
         Command::UseBrush {
             brush,
             radius,
@@ -450,6 +487,9 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         Command::Focus { .. }
         | Command::Pick { .. }
         | Command::Look { .. }
+        | Command::Frame { .. }
+        | Command::PutDown { .. }
+        | Command::Pack { .. }
         | Command::Cast { .. }
         | Command::Navmeshes {}
         | Command::Path { .. }
@@ -473,6 +513,7 @@ fn only_looks(command: &Command) -> bool {
             | Command::Connections {}
             | Command::Animations { .. }
             | Command::Pose { .. }
+            | Command::SavePose { .. }
             | Command::Live { .. }
             | Command::Graphs {}
             | Command::Behaviours {}
@@ -541,6 +582,8 @@ pub fn status(world: &World) -> Status {
         selected: world.resource::<Selection>().0.clone(),
         tool: world.resource::<Using>().0,
         brush: world.resource::<brush::Held>().0,
+        steps: world.resource::<kit::Stepping>().0,
+        through: shots::through(world),
     }
 }
 

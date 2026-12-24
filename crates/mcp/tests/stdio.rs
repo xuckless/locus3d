@@ -210,6 +210,7 @@ fn arguments_become_commands_and_replies_come_back() {
             "look",
             json!({"from": {"eye": [0, 1, 2], "at": [0, 0, 0]}}),
             Command::Look {
+                camera: None,
                 from: Some(Viewpoint {
                     eye: [0.0, 1.0, 2.0],
                     at: [0.0, 0.0, 0.0],

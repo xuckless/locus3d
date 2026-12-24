@@ -120,6 +120,21 @@ fn every_command_in_every_mode() {
             json!({"do": "set_material", "file": "a.material.json", "value": {}}),
             EDIT,
         ),
+        (json!({"do": "reach", "id": 0, "to": [0, 0, 0]}), EDIT),
+        (json!({"do": "use_pose", "id": 0, "from": "rest"}), EDIT),
+        (
+            json!({"do": "save_pose", "id": 0, "file": "a.pose.json"}),
+            EDIT,
+        ),
+        (json!({"do": "use_steps", "steps": {"metres": 0.5}}), ALWAYS),
+        (json!({"do": "use_camera"}), EDIT),
+        (json!({"do": "frame", "id": 5, "on": [2]}), EDIT),
+        (json!({"do": "join", "id": 1, "to": 2}), EDIT),
+        (json!({"do": "put_down", "ids": [2]}), EDIT),
+        (
+            json!({"do": "pack", "ids": [2], "file": "scenes/box.bsn"}),
+            EDIT,
+        ),
         (json!({"do": "undo"}), EDIT),
         (json!({"do": "redo"}), EDIT),
         (json!({"do": "play"}), ALWAYS),
@@ -177,8 +192,16 @@ fn every_command_in_every_mode() {
         (json!({"do": "preview", "file": "scenes/none.bsn"}), ALWAYS),
         (json!({"do": "quit"}), ALWAYS),
     ];
-    // These are refused in every mode, for reasons of their own.
-    const REFUSED: [&str; 5] = ["screenshot", "focus", "revert", "preview", "path"];
+    // These are refused wherever they would work, for reasons of their own.
+    const REFUSED: [&str; 7] = [
+        "screenshot",
+        "focus",
+        "revert",
+        "preview",
+        "path",
+        "reach",
+        "join",
+    ];
     let schema = schema_for!(Command).to_value();
     let all: BTreeSet<&str> = (schema["oneOf"].as_array().unwrap().iter())
         .map(|of| of["properties"]["do"]["const"].as_str().unwrap())
@@ -222,7 +245,7 @@ fn every_command_in_every_mode() {
             let answer = engine.ask(command(row.clone()));
             let refused = REFUSED.contains(&row["do"].as_str().unwrap());
             match (refused, works) {
-                (true, _) => assert!(
+                (true, true) => assert!(
                     matches!(
                         answer,
                         Err(CommandError::NoView(_)
@@ -231,7 +254,7 @@ fn every_command_in_every_mode() {
                     ),
                     "{row} in {mode:?}: {answer:?}"
                 ),
-                (_, true) => assert!(answer.is_ok(), "{row} in {mode:?}: {answer:?}"),
+                (false, true) => assert!(answer.is_ok(), "{row} in {mode:?}: {answer:?}"),
                 (_, false) => assert_eq!(answer, Err(CommandError::WrongMode(mode)), "{row}"),
             }
         }
@@ -848,6 +871,9 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Script",
         "Senses",
         "Shape",
+        "Shots",
+        "Showing",
+        "Socket",
         "Solid",
         "Sound",
         "SpotLight",

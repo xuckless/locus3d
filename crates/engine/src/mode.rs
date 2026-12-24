@@ -78,6 +78,14 @@ pub fn edit_only(command: &Command) -> bool {
             | Command::NewScene {}
             | Command::Open { .. }
             | Command::Pose { .. }
+            | Command::Reach { .. }
+            | Command::UsePose { .. }
+            | Command::SavePose { .. }
+            | Command::UseCamera { .. }
+            | Command::Frame { .. }
+            | Command::Join { .. }
+            | Command::PutDown { .. }
+            | Command::Pack { .. }
             | Command::Sculpt { .. }
             | Command::SplitTerrain { .. }
             | Command::SetMaterial { .. }

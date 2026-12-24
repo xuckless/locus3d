@@ -424,7 +424,10 @@ impl Assets {
                 assets.throw_away(&file.path, cx);
             }),
         ];
-        let is_text = matches!(file.kind, Kind::Script | Kind::Material | Kind::Text);
+        let is_text = matches!(
+            file.kind,
+            Kind::Script | Kind::Material | Kind::Pose | Kind::Text
+        );
         (rows.into_iter())
             .filter(|(title, ..)| is_text || *title != EXTERNAL)
             .map(|(title, image, does)| {

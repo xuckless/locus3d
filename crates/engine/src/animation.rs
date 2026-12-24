@@ -3,6 +3,7 @@
 //! in every run. That is why this is not Bevy's animation player, whose state is spread over its own graph and the frames.
 
 pub mod pose;
+pub mod posing;
 mod rig;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};

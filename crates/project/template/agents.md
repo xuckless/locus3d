@@ -210,6 +210,15 @@ Give `at` the speed that each action was made for, or the feet slide. An action 
 
 A `Character` above it does not walk while it lies, goes along with it, and walks again from where it stands. While it gets up its `Steer` is cleared.
 
+## Staging
+
+Poses, pieces and cameras, by commands while the scene is being edited. Each is one undo step.
+
+- Poses. `{"do": "reach", "id": 21, "to": [0.4, 1.3, -0.5]}` bends an arm so that the hand, entity 21, comes to that place in the world, and answers with how far it is from there still; a foot in the same way. Every other bone turns by its `Transform`. Find bones by `{"do": "query", "with": ["Name"]}`. `{"do": "use_pose", "id": 7, "from": {"animation": {"name": "Walk", "seconds": 0.3}}}` has a model stand as in a moment of an animation, a good beginning; `{"file": "poses/wave.pose.json"}` as in a file that `save_pose` wrote; `"rest"` as in its own file. With the id of a bone only what is from there down, with `"mirrored": true` the sides are changed, with `"amount": 0.5` it goes half of the way. An animation that plays in the game goes over a pose.
+- Pieces of a kit. A `Socket` (`{"Socket": {"kind": "wall"}}`) on an entity below the piece says where another may stand: its Z axis points out, its Y axis up. In Blender it is an empty whose front (-Y) points out. `{"do": "join", "id": 12, "to": 9}` puts piece 12 to piece 9 where two free sockets of a kind are nearest; name the sockets themselves to choose. `{"do": "put_down", "ids": [12]}` has a thing stand on what is below it. `{"do": "pack", "ids": [9, 12], "file": "scenes/house.bsn"}` makes a scene file of them, with an `Instance` in their place.
+- Cameras. `{"do": "frame", "id": 3, "on": [7], "shot": "medium", "around": 30}` puts camera 3 where it has entity 7 in its picture: `wide`, `full`, `medium` or `close_up`, from 30 degrees to its right; `"over": 8` looks past the shoulder of 8. The answer says what stands between. `{"do": "look", "camera": 3}` and `screenshot` with `camera` see through it.
+- `Shots` on any entity shows the game through one camera after the other: `{"Shots": {"playing": true, "list": [{"camera": 3, "seconds": 2}, {"camera": 4, "seconds": 1.5}]}}`. It emits "cut" with the number of the shot and "ended"; a script begins it with `playing`. What the actors do in each shot can hang on "cut".
+
 ## Behaviour
 
 `{"Behaviour": {"file": "behaviours/guard.behaviour.json", "marks": {"round": [12, 13]}}, "Navigator": {}, "Senses": {"sides": ["player"]}}` on a `Character` has it act by itself while the game runs. Write the file:
