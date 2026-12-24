@@ -31,7 +31,7 @@ The earlier Odin Three.js replacement is on branch `archive/threejs-odin`, tag `
 - **Tests check correctness only,** never the machine's speed: fixed work, no elapsed-time or frame-rate assertions. Measurements are run by hand.
 - **Compile rarely.** Check edits with `skink code` where it is installed (`edit`, `rename` and `diagnostics` answer with new problems), else rust-analyzer. Build to run something, and then one target and the tests you touched; clippy and all tests once, at the end. Those decide: rust-analyzer reports some errors here that are none.
 - **Build with `--workspace` and one target,** never with `-p`: `cargo nextest run --workspace --test commands`, `cargo build --workspace --bin locus-engine`. With `-p` cargo gives the libraries other features, and compiles Bevy again.
-- **Several agents at once:** first run `tools/agent-limits.sh` in their terminal, and again after a new worktree. It caps their memory and the compilers that run over all checkouts. After a round, `cargo sweep --time 1` in each checkout.
+- **Several agents at once:** first run `tools/agent-limits.sh` in their terminal, and again after a new worktree. It caps their memory and the compilers that run over all checkouts. When a round ends or the disk fills up, `tools/clean-builds.sh`: a full build of the tests leaves 35 GB each time, and `cargo sweep` does not see them.
 - Nothing is pushed or published without the owner.
 
 ## Layout
