@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::{
     engine::{Engine, News},
     files::{Kind, Listing, write_whole},
-    known::{Branch, ICONS, Known, MATERIAL, Material, label},
+    known::{Branch, ICONS, JIGGLE, Known, MATERIAL, Material, label},
     life::{Happening, Life},
     presets::{Preset, SCATTER},
     project,
@@ -349,8 +349,9 @@ impl Model {
         self.reading = Reading::Busy;
         self.read_files(cx);
         let run = self.run;
-        let fetch = (ICONS.iter().map(|(name, ..)| name.to_string()))
+        let fetch = (ICONS.iter().map(|(name, ..)| *name).chain([JIGGLE]))
             .filter(|name| self.known.has_type(name))
+            .map(Into::into)
             .collect();
         let entities = self.ask(
             Command::Query {

@@ -3,15 +3,17 @@
 use std::collections::{HashMap, HashSet};
 
 use locus_protocol::{
-    Animation, Components, DataFile, Entity, Id, Materials, Mode, Script, ScriptError, ScriptState,
-    Status, Stroke, Type,
+    Animation, Command, Components, DataFile, Entity, Id, Materials, Mode, Script, ScriptError,
+    ScriptState, Status, Stroke, Type,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{look::Tone, project::ASSETS, schema::Place};
 
 /// What the fields of a material file are under, where those of an entity have their component's name.
 pub const MATERIAL: &str = "MaterialFile";
+/// Which bones of a model swing.
+pub const JIGGLE: &str = "Jiggle";
 
 /// The material file whose fields the inspector shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,7 +28,7 @@ pub struct Material {
 #[derive(Clone, Debug, Default)]
 pub struct Known {
     pub status: Option<Status>,
-    /// Every entity, with the values of `ICONS`' types only.
+    /// Every entity, with the values of `ICONS`' types and of `JIGGLE` only.
     pub entities: Vec<Entity>,
     pub types: Vec<Type>,
     /// The first selected entity with all its values: what the inspector shows.
@@ -201,6 +203,34 @@ impl Known {
             line.find(|entity| entity.components.contains_key("Model"))?
                 .id,
         )
+    }
+
+    /// For the bone of a model that is chosen: whether it and those below it swing by themselves, and what turns that over.
+    pub fn swings(&self) -> Option<(bool, Command)> {
+        let chosen = self.line(*self.selected().first()?).next()?;
+        let id = self.posed().filter(|id| *id != chosen.id)?;
+        let jiggle = self.line(id).next()?.components.get(JIGGLE);
+        let chains = jiggle.and_then(|jiggle| jiggle["chains"].as_array());
+        let mut chains = chains.cloned().unwrap_or_default();
+        let count = chains.len();
+        chains.retain(|chain| chain["bone"].as_str() != chosen.name.as_deref());
+        let swings = chains.len() < count;
+        if !swings {
+            chains.push(json!({"bone": chosen.name.as_ref()?}));
+        }
+        let command = match chains.is_empty() {
+            true => Command::Remove {
+                id,
+                components: vec![JIGGLE.into()],
+            },
+            false => Command::Insert {
+                id,
+                components: [(JIGGLE.into(), json!({"chains": chains}))]
+                    .into_iter()
+                    .collect(),
+            },
+        };
+        Some((swings, command))
     }
 
     /// The camera that is chosen.
@@ -394,6 +424,42 @@ pub mod tests {
                 .collect(),
             ..Known::default()
         }
+    }
+
+    #[test]
+    fn a_bone_begins_to_swing_and_stops() {
+        let mut known = known(&[(1, None), (2, Some(1))], &[2]);
+        known.entities[0]
+            .components
+            .insert("Model".into(), json!("cat.glb"));
+        known.entities[1].name = Some("Tail".into());
+        let chains = |bones: &[&str]| {
+            let chains: Vec<Value> = bones.iter().map(|bone| json!({"bone": bone})).collect();
+            json!({"chains": chains})
+        };
+        let rows = [
+            (None, false, Some(chains(&["Tail"]))),
+            (
+                Some(chains(&["Ear"])),
+                false,
+                Some(chains(&["Ear", "Tail"])),
+            ),
+            (Some(chains(&["Tail", "Ear"])), true, Some(chains(&["Ear"]))),
+            (Some(chains(&["Tail"])), true, None),
+        ];
+        for (before, swings, after) in rows {
+            let components = &mut known.entities[0].components;
+            components.remove(JIGGLE);
+            components.extend(before.map(|before| (JIGGLE.to_string(), before)));
+            let (is_on, command) = known.swings().unwrap();
+            let made = match command {
+                Command::Insert { components, .. } => components.get(JIGGLE).cloned(),
+                _ => None,
+            };
+            assert_eq!((is_on, made), (swings, after));
+        }
+        known.status.as_mut().unwrap().selected = vec![Id(1)];
+        assert_eq!(known.swings(), None, "the model itself is no bone");
     }
 
     #[test]
