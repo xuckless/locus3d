@@ -58,7 +58,52 @@ A `Shape` is seen. With `Solid` it is also touched and hit by rays; a `Solid` ca
 
 An `Instance` shows another scene file below its entity: `{"Instance": "scenes/coin.bsn"}`. A change of that file shows wherever it stands. `query` gives the ids of what is in it; changes you make there are kept in the scene around it.
 
-A `Model` does the same with a glTF file in `assets/`: `{"Model": "models/tree.glb"}`. Each save from Blender shows at once, also while the game runs. A mesh is `Solid` with `AsSeen`, and `animations` lists what the model can play. An `Animation` beside the `Model` plays one while the game runs: `{"Animation": {"name": "Walk"}}`, with `speed` and `looped` if they are not 1 and true. A new name starts from the beginning, in one step without blending, and a script can set it. Bones and objects of the model move as entities: scripts read their `Transform`, and a `Solid` on one goes along. The engine has each model cooked in the background, in `.locus/`, so that it loads faster and takes less memory; nothing but that depends on it. `locus cook` does it for all models at once.
+A `Model` does the same with a glTF file in `assets/`: `{"Model": "models/tree.glb"}`. Each save from Blender shows at once, also while the game runs. A mesh is `Solid` with `AsSeen`, and `animations` lists what the model can play. Bones and objects of the model move as entities: scripts read their `Transform`, and a `Solid` on one goes along. The engine has each model cooked in the background, in `.locus/`, so that it loads faster and takes less memory; nothing but that depends on it. `locus cook` does it for all models at once.
+
+## Animation
+
+An `Animation` beside the `Model` plays an action while the game runs: `{"Animation": {"name": "Walk"}}`, with `speed` and `looped` if they are not 1 and true. A script can set another name, which comes in over `fade` seconds.
+
+For a character, use an `AnimationGraph` in its place, `{"AnimationGraph": {"file": "animations/player.json"}}`, and write that file:
+
+```json
+{
+  "parameters": {"speed": 0, "strike": 0},
+  "once": ["strike"],
+  "layers": [
+    {
+      "name": "body",
+      "states": [
+        {"name": "Move", "along": ["speed"], "actions": [
+          {"action": "Idle", "at": [0]}, {"action": "Walk", "at": [1.5]}, {"action": "Run", "at": [4]}
+        ]},
+        {"name": "Sprint", "actions": [{"action": "Run"}], "speed": 1.5}
+      ],
+      "transitions": [
+        {"from": "Move", "to": "Sprint", "when": {"speed": {"above": 5}}, "fade": 0.3, "in_step": true},
+        {"from": "Sprint", "to": "Move", "when": {"speed": {"below": 4.5}}, "fade": 0.3, "in_step": true}
+      ]
+    },
+    {
+      "name": "arms",
+      "bones": ["Chest"],
+      "states": [{"name": "Free"}, {"name": "Strike", "actions": [{"action": "Strike"}], "looped": false}],
+      "transitions": [
+        {"to": "Strike", "when": {"strike": {"above": 0}}, "fade": 0.1},
+        {"from": "Strike", "to": "Free", "after": 0.8, "fade": 0.2}
+      ]
+    }
+  ]
+}
+```
+
+- `parameters` are numbers with their first values. Scripts set them with `animate`, as does the command `{"do": "animate", "id": 7, "parameters": {"speed": 2}}`. One in `once` goes back after a tick.
+- A state plays one action, or mixes several by where the one or two parameters in `along` are between them. Mixed actions are stretched to one length: begin each with the same foot.
+- The first transition that fits is taken; without `from` it leads there from every other state. `when` takes `above` and `below`; all of it has to be so. `after` waits until that part of an action that is not `looped` is over. `in_step` goes on at the same part of the way.
+- A layer covers those before it, on its `bones` and all below them. A state without actions lets them through.
+- Where it is: `AnimationState`, whose `layers[0].playing[0].state` is the state of the first layer.
+
+An action that walks away from its place has root motion: with `"root_motion": "Entity"`, on an `Animation` or a state of the first layer, the entity goes that way instead of the mesh, and with `"Told"` only `velocity` and `turn` in `AnimationState` say it, for a script to use. The root is the topmost bone that the action moves.
 
 ## Scripts
 

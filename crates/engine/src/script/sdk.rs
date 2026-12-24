@@ -12,7 +12,7 @@ pub mod bindings {
     });
 }
 
-use bindings::locus::script::{entities, input, physics, signals};
+use bindings::locus::script::{animation, entities, input, physics, signals};
 use serde::{Serialize, de::DeserializeOwned};
 
 pub use bindings::locus::script::logging::{Level, log};
@@ -77,6 +77,12 @@ pub use input::{pointer, rumble, use_context};
 pub fn value(action: &str) -> Result<(f32, f32)> {
     let amount = input::value(action)?;
     Ok((amount[0], amount.get(1).copied().unwrap_or_default()))
+}
+/// Sets parameters of the entity's AnimationGraph by name. The others stay as they are. What it plays is in its
+/// AnimationState: `layers[0].playing[0].state`.
+pub fn animate(entity: Id, parameters: &[(&str, f32)]) -> Result<()> {
+    let owned = |(name, value): &(&str, f32)| ((*name).to_owned(), *value);
+    animation::animate(entity, &parameters.iter().map(owned).collect::<Vec<_>>())
 }
 /// Calls the functions that the entity's Connections name for this signal, at the end of this tick.
 pub fn emit(entity: Id, signal: &str, data: impl Serialize) -> Result<()> {

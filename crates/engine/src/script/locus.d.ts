@@ -49,6 +49,12 @@ declare module "locus" {
   export function rumble(strong: number, weak: number, seconds: number): void;
 
   /**
+   * Sets parameters of the entity's AnimationGraph by name; true is 1 and false 0. The others stay as they are. What it
+   * plays is in its AnimationState: `get(entity, "AnimationState")?.layers[0].playing[0].state`.
+   */
+  export function animate(entity: Id, parameters: Record<string, number | boolean>): void;
+
+  /**
    * Calls the functions that the entity's Connections name for this signal, at the end of this tick: `export function
    * open(self: Id, data: unknown, from: Id)` of the target's script. `data` is anything that JSON can say. The engine
    * itself emits "touched" and "parted" with the other body's id, and "removed" with the components the entity had.

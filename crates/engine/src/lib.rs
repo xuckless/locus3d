@@ -8,6 +8,7 @@ mod cooked;
 pub mod edit;
 pub mod execute;
 mod gizmo;
+mod graph;
 mod ids;
 mod input;
 pub mod instance;
@@ -40,9 +41,10 @@ use bevy::render::settings::{Backends, RenderCreation, WgpuSettings};
 use bevy::window::{ExitCondition, WindowResolution};
 use bevy::winit::WinitPlugin;
 
-use animation::Animation;
+use animation::{Animation, AnimationState};
 use author::{Author, Authored};
 use execute::Inbox;
+use graph::AnimationGraph;
 use instance::Instance;
 use model::Model;
 use script::{Project, Script};
@@ -187,6 +189,8 @@ impl Plugin for EnginePlugin {
             .author::<Surface>()
             .author_checked::<Model>(model::check_model)
             .author_checked::<Animation>(animation::check_animation)
+            .author_checked::<AnimationGraph>(graph::check_component)
+            .author::<AnimationState>()
             .author_checked::<Script>(script::check_script)
             .author::<Connections>()
             .author_checked::<Instance>(instance::check_instance);

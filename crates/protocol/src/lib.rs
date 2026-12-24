@@ -99,6 +99,12 @@ pub enum Command {
         path: String,
         value: Value,
     },
+    /// Set parameters of an entity's AnimationGraph by name, such as {"speed": 2}. The others stay as they are. What it
+    /// plays then is in its AnimationState. Can be undone.
+    Animate {
+        id: Id,
+        parameters: BTreeMap<String, f32>,
+    },
     /// Move an entity under another, or to the top with no parent. Its local Transform stays. Can be undone. What an
     /// instance or a model brings stays where its own file has it while editing.
     Reparent {
@@ -107,7 +113,7 @@ pub enum Command {
         parent: Option<Id>,
     },
     /// Do several edits as one: all of them or, if one fails, none; one undo step. Takes spawn, despawn, insert, remove,
-    /// set and reparent.
+    /// set, animate and reparent.
     Batch { edits: Vec<Command> },
     /// Take back the last edit.
     Undo {},

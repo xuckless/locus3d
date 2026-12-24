@@ -158,34 +158,24 @@ pub struct Source<'a> {
 }
 
 impl Templates {
-    /// The animation of that name in a file.
-    pub fn clip(&self, file: &str, name: &str) -> Option<Arc<Clip>> {
-        let mut clips = self.read.get(file)?.clips.iter();
-        clips.find(|clip| clip.about.name == name).cloned()
+    /// The animations of a file, if it is in use.
+    pub fn clips(&self, file: &str) -> Option<&[Arc<Clip>]> {
+        Some(&self.read.get(file)?.clips)
     }
 
-    /// Refuses an entity that would play what its model does not have.
-    pub fn check_animation(&self, components: &Components) -> Result<(), String> {
-        let name = components
-            .get("Animation")
-            .and_then(|of| of["name"].as_str());
-        let Some(name) = name.filter(|name| !name.is_empty()) else {
-            return Ok(());
-        };
-        let path = components.get("Model").and_then(|path| path.as_str());
-        let file = path
-            .map(model::name_of)
-            .and_then(|file| self.read.get(&file));
-        let file = file.ok_or("an Animation plays what the Model of its own entity has: put it on the entity with the Model, and take it off first")?;
-        let names: Vec<&str> = (file.clips.iter())
-            .map(|clip| clip.about.name.as_str())
-            .collect();
-        match names.contains(&name) {
-            true => Ok(()),
-            false => Err(format!(
-                "the model has no animation {name:?}; it has {names:?}"
-            )),
-        }
+    pub fn has_node(&self, file: &str, key: Id) -> bool {
+        let template = self.read.get(file);
+        template.is_some_and(|template| template.records.contains_key(&key))
+    }
+
+    pub fn node_names(&self, file: &str) -> Vec<&str> {
+        let records = self
+            .read
+            .get(file)
+            .into_iter()
+            .flat_map(|of| of.records.values());
+        let names = records.filter_map(|(record, _)| record.components.get("Name")?.as_str());
+        names.collect()
     }
 
     /// The files that one of them is made of, itself among them.

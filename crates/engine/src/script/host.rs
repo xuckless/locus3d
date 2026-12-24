@@ -11,7 +11,8 @@ use serde_json::Value;
 
 use crate::author::{Authored, component_of};
 use crate::ids::{Ids, owner};
-use crate::{action, edit, input, shape, signal};
+use crate::script::Project;
+use crate::{action, animation, edit, graph, input, shape, signal};
 
 wasmtime::component::bindgen!({
     path: "src/script/script.wit",
@@ -134,7 +135,13 @@ impl wit::entities::Host for Host {
                 .capture(&registry, world.entity(entity))
                 .ok_or_else(|| told(CommandError::NoComponent(kind.name.into())))?;
             let new = kind.over(&registry, &now, given);
-            if kind.normalise(&registry, &new).map_err(told)? != now {
+            let normal = kind.normalise(&registry, &new).map_err(told)?;
+            if normal != now {
+                if kind.name.starts_with("Animation") {
+                    let mut all = kinds.capture(&registry, world.entity(entity));
+                    all.insert(kind.name.into(), normal);
+                    animation::check(world.resource(), &world.resource::<Project>().0, &all)?;
+                }
                 let value = kind.read(&registry, &new).map_err(told)?;
                 component_of(&registry, kind.type_id).insert(
                     &mut world.entity_mut(entity),
@@ -338,6 +345,14 @@ impl wit::physics::Host for Host {
                 distance: hit.distance,
             })
         }))
+    }
+}
+
+impl wit::animation::Host for Host {
+    fn animate(&mut self, id: u64, parameters: Vec<(String, f32)>) -> Outcome<()> {
+        let world = self.world()?;
+        let entity = entity(world, id)?;
+        graph::animate(world, entity, parameters.into_iter().collect())
     }
 }
 

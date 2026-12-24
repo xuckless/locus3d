@@ -214,7 +214,7 @@ struct Node<'a> {
 const ROOT: Id = key("");
 
 /// FNV-1a. Scene files hold what follows from it: this function must never change.
-const fn key(name: &str) -> Id {
+pub const fn key(name: &str) -> Id {
     let bytes = name.as_bytes();
     let (mut hash, mut index) = (0xcbf2_9ce4_8422_2325_u64, 0);
     while index < bytes.len() {

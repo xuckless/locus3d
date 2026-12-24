@@ -35,6 +35,9 @@ export const value = (action) => {
 export const useContext = (name, active) => host.use_context(name, active);
 export const rumble = (strong, weak, seconds) => host.rumble(strong, weak, seconds);
 
+export const animate = (entity, parameters) =>
+  host.animate(entity, Object.entries(parameters).map(([name, value]) => [name, typeof value === "boolean" ? +value : value]));
+
 export const emit = (entity, signal, data = null) => host.emit(entity, signal, json(data));
 
 export const velocity = (entity) => host.get_velocity(entity);

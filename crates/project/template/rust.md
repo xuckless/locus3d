@@ -27,6 +27,12 @@ fn tick(mine: &[Id], dt: f32) {
         push(ball, (0.0, 1.0, 0.0)).unwrap(); // an impulse
         despawn(ball).unwrap();
 
+        if get::<Value>(id, "AnimationGraph").unwrap().is_some() {
+            animate(id, &[("speed", 1.5), ("strike", 1.0)]).unwrap(); // its parameters
+            let state = get::<Value>(id, "AnimationState").unwrap().unwrap_or_default();
+            info!("{}", state["layers"][0]["playing"][0]["state"]);
+        }
+
         let now = velocity(id).unwrap(); // of a body, metres a second
         set_velocity(id, Velocity { linear: (0.0, now.linear.1, 0.0), ..now }).unwrap();
         // The first Solid hit within 2 metres, but for the entity itself.

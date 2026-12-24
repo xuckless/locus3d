@@ -83,6 +83,7 @@ fn every_command_in_every_mode() {
             json!({"do": "set", "id": 0, "component": "Transform", "path": "translation.x", "value": 1}),
             ALWAYS,
         ),
+        (json!({"do": "animate", "id": 0, "parameters": {}}), ALWAYS),
         (json!({"do": "reparent", "id": 1}), ALWAYS),
         (json!({"do": "batch", "edits": [{"do": "spawn"}]}), ALWAYS),
         (json!({"do": "undo"}), EDIT),
@@ -141,7 +142,8 @@ fn every_command_in_every_mode() {
     std::fs::write(dir.path().join("input.json"), input.to_string()).unwrap();
     engine.0.insert_resource(Project(dir.path().into()));
     // `animations` is asked of it.
-    engine.call(json!({"do": "insert", "id": 0, "components": {"Model": ""}}));
+    engine
+        .call(json!({"do": "insert", "id": 0, "components": {"Model": "", "AnimationGraph": {}}}));
     engine.call(json!({"do": "save", "path": file}));
     for (row, works) in rows {
         for (mode, works) in MODES.into_iter().zip(works) {
@@ -732,6 +734,8 @@ fn every_type_has_a_schema_that_its_default_fits() {
     let names: Vec<_> = types.iter().map(|of| of.name.as_str()).collect();
     let expected = [
         "Animation",
+        "AnimationGraph",
+        "AnimationState",
         "Camera3d",
         "Connections",
         "DirectionalLight",

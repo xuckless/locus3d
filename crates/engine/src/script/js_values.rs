@@ -50,6 +50,9 @@ imports! {
         push(entity, impulse)
         cast(from, direction, reach, ignore)
     }
+    animation {
+        animate(entity, parameters)
+    }
     signals {
         emit(entity, signal, data)
     }
@@ -165,6 +168,26 @@ impl FromJs for Vec<u64> {
 impl FromJs for Vec<String> {
     fn from_js<'s>(scope: &PinScope<'s, '_>, value: Local<'s, v8::Value>) -> Js<'s, Self> {
         list(scope, value, "a list of names")
+    }
+}
+impl FromJs for (String, f32) {
+    fn from_js<'s>(scope: &PinScope<'s, '_>, value: Local<'s, v8::Value>) -> Js<'s, Self> {
+        // Always a pair: `locus.js` makes them.
+        let part = |index| {
+            Local::<v8::Object>::try_from(value)
+                .ok()?
+                .get_index(scope, index)
+        };
+        let part = |index| part(index).ok_or_else(|| expected(scope, "a name and a number", value));
+        Ok((
+            FromJs::from_js(scope, part(0)?)?,
+            FromJs::from_js(scope, part(1)?)?,
+        ))
+    }
+}
+impl FromJs for Vec<(String, f32)> {
+    fn from_js<'s>(scope: &PinScope<'s, '_>, value: Local<'s, v8::Value>) -> Js<'s, Self> {
+        list(scope, value, "names with numbers")
     }
 }
 impl FromJs for Vec<f32> {

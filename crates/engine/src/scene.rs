@@ -20,6 +20,7 @@ use jackdaw_bsn::{
 use locus_protocol::{CommandError, Components, Id};
 use serde_json::{Value, json};
 
+use crate::animation;
 use crate::author::Authored;
 use crate::cameras;
 use crate::edit::{self, History, Record, Records, Saved, complete};
@@ -88,7 +89,7 @@ pub fn open(world: &mut World, path: &Path) -> Result<(), CommandError> {
         for (id, saved) in &records {
             // Renamed in Blender since; the rest of the scene is as good as ever.
             if let Some(Saved::Own(record)) = saved
-                && let Err(error) = templates.check_animation(&record.components)
+                && let Err(error) = animation::check(&templates, project, &record.components)
             {
                 warn!("entity {}: {error}", id.0);
             }
@@ -500,6 +501,17 @@ impl Reader<'_> {
             }
             (TypeInfo::Set(info), BsnValue::List(values)) => {
                 list(values, vec![info.value_ty().id(); values.len()])
+            }
+            (TypeInfo::Map(info), BsnValue::Map(entries)) => {
+                let entry = |(key, value): &(BsnValue, BsnValue)| match key {
+                    BsnValue::String(key) => {
+                        Ok((key.clone(), self.json(value, info.value_ty().id())?))
+                    }
+                    _ => Err(misfit()),
+                };
+                Ok(Value::Object(
+                    entries.iter().map(entry).collect::<Result<_, String>>()?,
+                ))
             }
             (TypeInfo::Opaque(_), BsnValue::Float(number)) => Ok(json!(number)),
             (TypeInfo::Opaque(_), BsnValue::Int(number)) => {

@@ -268,6 +268,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         | Command::Insert { .. }
         | Command::Remove { .. }
         | Command::Set { .. }
+        | Command::Animate { .. }
         | Command::Reparent { .. }
         | Command::Batch { .. } => edit::perform(world, &command, gesture),
         Command::Undo {} => edit::undo(world),

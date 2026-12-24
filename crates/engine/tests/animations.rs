@@ -4,13 +4,14 @@ mod common;
 #[path = "common/model.rs"]
 mod model;
 
+use std::f32::consts::FRAC_1_SQRT_2;
 use std::fs;
 
 use bevy::mesh::morph::MorphWeights;
 use common::Engine;
 use locus_engine::script::Project;
 use locus_protocol::{CommandError, Id, Reply};
-use model::{glb, put};
+use model::{glb, pack, put};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -39,6 +40,99 @@ fn puppet() -> Vec<u8> {
     )
 }
 
+/// A length in seconds, and of each track the node, the property and its values at the beginning and at the end.
+type Action = (&'static str, f32, &'static [Move]);
+type Move = (usize, &'static str, &'static [f32], &'static [f32]);
+
+/// Hips that go forward, which is +Z in a glTF file, and turn left; a chest on them whose x says how much of the way is
+/// over; and a hand on that.
+const WALKER: [Action; 6] = [
+    (
+        "Idle",
+        2.0,
+        &[(0, "translation", &[0.0, 1.0, 0.0], &[0.0, 1.0, 0.0])],
+    ),
+    (
+        "Walk",
+        1.0,
+        &[
+            (0, "translation", &[0.0, 1.0, 0.0], &[0.0, 1.0, 2.0]),
+            (1, "translation", &[0.0, 0.0, 0.0], &[1.0, 0.0, 0.0]),
+        ],
+    ),
+    (
+        "Run",
+        0.5,
+        &[
+            (0, "translation", &[0.0, 1.0, 0.0], &[0.0, 1.0, 3.0]),
+            (1, "translation", &[0.0, 0.0, 0.0], &[1.0, 0.0, 0.0]),
+        ],
+    ),
+    (
+        "Turn",
+        1.0,
+        &[(
+            0,
+            "rotation",
+            &[0.0, 0.0, 0.0, 1.0],
+            &[0.0, FRAC_1_SQRT_2, 0.0, FRAC_1_SQRT_2],
+        )],
+    ),
+    (
+        "Strike",
+        0.5,
+        &[
+            (0, "translation", &[9.0, 1.0, 0.0], &[9.0, 1.0, 0.0]),
+            (2, "translation", &[0.0, 0.0, 0.0], &[0.0, 4.0, 0.0]),
+        ],
+    ),
+    (
+        "Fall",
+        1.0,
+        &[(0, "translation", &[0.0, 1.0, 0.0], &[0.0, 0.0, 0.0])],
+    ),
+];
+
+fn walker() -> Vec<u8> {
+    let (mut bin, mut accessors, mut views) = (Vec::new(), Vec::new(), Vec::new());
+    let mut accessor = |values: &[f32], wide: usize| {
+        let form = ["", "SCALAR", "", "VEC3", "VEC4"][wide];
+        let size = values.len() * 4;
+        views.push(json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": size}));
+        accessors.push(json!({"bufferView": accessors.len(), "componentType": 5126, "count": values.len() / wide, "type": form, "min": &values[..wide], "max": &values[values.len() - wide..]}));
+        bin.extend(values.iter().flat_map(|value| value.to_le_bytes()));
+        accessors.len() - 1
+    };
+    let animations: Vec<Value> = WALKER
+        .iter()
+        .map(|(name, seconds, moves)| {
+            let input = accessor(&[0.0, *seconds], 1);
+            let samplers: Vec<Value> = (moves.iter())
+                .map(|(.., from, to)| json!({"input": input, "output": accessor(&[*from, *to].concat(), from.len())}))
+                .collect();
+            let channels: Vec<Value> = (moves.iter().enumerate())
+                .map(|(sampler, (node, path, ..))| json!({"sampler": sampler, "target": {"node": node, "path": path}}))
+                .collect();
+            let events = json!({"locus": {"events": [{"name": "footstep", "seconds": 0.25}]}});
+            json!({"name": name, "samplers": samplers, "channels": channels, "extras": events})
+        })
+        .collect();
+    let gltf = json!({
+        "asset": {"version": "2.0"},
+        "scenes": [{"nodes": [0]}],
+        "nodes": [
+            {"name": "Hips", "translation": [0, 1, 0], "children": [1]},
+            {"name": "Chest", "children": [2]},
+            {"name": "Hand"},
+        ],
+        "animations": animations,
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": bin.len()}],
+    });
+    pack(&gltf, &bin)
+}
+
 struct Stage {
     engine: Engine,
     dir: TempDir,
@@ -47,14 +141,29 @@ struct Stage {
 
 impl Stage {
     fn new(more: Value) -> Self {
+        Self::of(&puppet(), more)
+    }
+
+    /// With this graph in "graph.json".
+    fn graph(graph: &Value, parameters: Value) -> Self {
+        let mut stage = Self::of(&walker(), json!({}));
+        fs::write(stage.dir.path().join("graph.json"), graph.to_string()).unwrap();
+        let plays = json!({"AnimationGraph": {"file": "graph.json", "parameters": parameters}});
+        stage
+            .engine
+            .call(json!({"do": "insert", "id": stage.puppet, "components": plays}));
+        stage
+    }
+
+    fn of(model: &[u8], more: Value) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        put(dir.path(), "puppet.glb", &puppet());
+        put(dir.path(), "puppet.glb", model);
         fs::create_dir(dir.path().join("scripts")).unwrap();
         fs::write(
             dir.path().join("scripts/smile.ts"),
             "import { set, get, type Id } from \"locus\";
 export function tick([me]: Id[]): void {
-  if (get(me, \"Animation\")!.name === \"Slide\") set(me, \"Animation\", { name: \"Smile\", looped: false });
+  if (get(me, \"Animation\")!.name === \"Slide\") set(me, \"Animation\", { name: \"Smile\", looped: false, fade: 0 });
 }
 ",
         )
@@ -96,6 +205,45 @@ export function tick([me]: Id[]): void {
     fn set(&mut self, path: &str, value: Value) {
         self.engine.call(json!({"do": "set", "id": self.puppet, "component": "Animation", "path": path, "value": value}));
     }
+}
+
+impl Stage {
+    fn animate(&mut self, parameters: Value) {
+        self.engine
+            .call(json!({"do": "animate", "id": self.puppet, "parameters": parameters}));
+    }
+
+    fn component(&mut self, id: Id, name: &str) -> Value {
+        self.engine.get(id).components[name].clone()
+    }
+
+    /// Of a node of the walker, in thousandths.
+    fn place(&mut self, node: &str) -> [i32; 3] {
+        let id = self.id(node);
+        numbers(&self.component(id, "Transform")["translation"])
+    }
+
+    /// The states of a layer, the newest first, with the thousandths of the way that are over.
+    fn playing(&mut self, layer: usize) -> Vec<(String, i32)> {
+        let state = self.component(self.puppet, "AnimationState");
+        let playing = state["layers"][layer]["playing"].as_array().unwrap().iter();
+        let row = |of: &Value| {
+            (
+                of["state"].as_str().unwrap().to_owned(),
+                thousandths(&of["over"]),
+            )
+        };
+        playing.map(row).collect()
+    }
+}
+
+fn thousandths(number: &Value) -> i32 {
+    (number.as_f64().unwrap() * 1000.0).round() as i32
+}
+
+fn numbers<const N: usize>(list: &Value) -> [i32; N] {
+    let list: Vec<i32> = list.as_array().unwrap().iter().map(thousandths).collect();
+    list.try_into().unwrap()
 }
 
 const REST: [f32; 3] = [5.0, 0.0, 0.25];
@@ -155,13 +303,13 @@ fn the_pose_follows_from_the_tick() {
 
 #[test]
 fn another_animation_starts_from_how_the_model_was() {
-    let mut stage = Stage::new(json!({"Animation": {"name": "Slide"}}));
+    let mut stage = Stage::new(json!({"Animation": {"name": "Slide", "fade": 0}}));
     stage.engine.call(json!({"do": "pause"}));
     stage.step(46);
     stage.set("speed", json!(3));
     stage.step(2);
-    // On from where it was: one tick at the old speed is still under way.
-    assert_eq!(stage.pose(), [0.089, 0.0, 0.25]);
+    // On from where it was.
+    assert_eq!(stage.pose(), [0.133, 0.0, 0.25]);
     stage.set("name", json!("Smile"));
     stage.step(1);
     assert_eq!(stage.pose(), [5.0, -1.0, 0.0]);
@@ -203,7 +351,7 @@ fn what_can_not_be_played_is_refused_and_what_can_is_history() {
     let rows = [
         (
             play(puppet, json!({"name": "Run"})),
-            r#"it has ["Slide", "Smile"]"#,
+            r#"there are ["Slide", "Smile"]"#,
         ),
         (
             play(puppet, json!({"name": "Slide", "speed": -1})),
@@ -257,4 +405,412 @@ fn what_can_not_be_played_is_refused_and_what_can_is_history() {
     );
     stage.engine.call(json!({"do": "pause"}));
     stage.step(3);
+}
+
+#[test]
+fn a_new_name_comes_in_over_the_old_one() {
+    let mut stage = Stage::new(json!({"Animation": {"name": "Slide", "speed": 0, "fade": 0.5}}));
+    stage.engine.call(json!({"do": "pause"}));
+    stage.step(1);
+    assert_eq!(
+        stage.pose()[0],
+        -1.0,
+        "the first has nothing to come in over"
+    );
+    // Back to how it was made, at 5. A fade that is cut short goes on from where it is.
+    stage.set("name", json!(""));
+    let rows = [
+        (1, -1.0),
+        (1, -0.98),
+        (14, 2.0),
+        (14, 4.98),
+        (1, 5.0),
+        (5, 5.0),
+    ];
+    for (ticks, arm) in rows {
+        stage.step(ticks);
+        assert_eq!(stage.pose()[0], arm);
+    }
+    stage.set("name", json!("Slide"));
+    stage.step(16);
+    assert_eq!(stage.pose()[0], 2.0);
+    stage.set("name", json!("Smile"));
+    stage.step(1);
+    assert_eq!(stage.pose()[0], 1.7, "one more tick of the fade");
+}
+
+fn moves() -> Value {
+    json!({
+        "parameters": {"speed": 0, "strike": 0},
+        "once": ["strike"],
+        "layers": [
+            {
+                "name": "body",
+                "states": [
+                    {"name": "Stand", "actions": [{"action": "Idle"}]},
+                    {"name": "Move", "along": ["speed"], "actions": [
+                        {"action": "Idle", "at": [0]}, {"action": "Walk", "at": [2]}, {"action": "Run", "at": [6]},
+                    ]},
+                    {"name": "Sprint", "actions": [{"action": "Run"}]},
+                ],
+                "transitions": [
+                    {"from": "Stand", "to": "Move", "when": {"speed": {"above": 0.5}}, "fade": 0.5},
+                    {"from": "Move", "to": "Sprint", "when": {"speed": {"above": 7}}, "fade": 0.5, "in_step": true},
+                    {"to": "Stand", "when": {"speed": {"below": 0.5}}, "fade": 0},
+                ],
+            },
+            {
+                "name": "arms",
+                "bones": ["Chest"],
+                "states": [
+                    {"name": "None"},
+                    {"name": "Strike", "actions": [{"action": "Strike"}], "looped": false},
+                ],
+                "transitions": [
+                    {"to": "Strike", "when": {"strike": {"above": 0}}, "fade": 0},
+                    {"from": "Strike", "to": "None", "after": 1, "fade": 0},
+                ],
+            },
+        ],
+    })
+}
+
+#[test]
+fn actions_are_mixed_by_where_the_parameters_are() {
+    // The speed, the ticks, how much of the way is over then, and the x of the chest.
+    let rows = [
+        (2, 31, 500, 500),
+        // Half of each: three quarters of a second long.
+        (4, 31, 667, 667),
+        // The idle one has no track for the chest, and is two seconds long.
+        (1, 46, 500, 250),
+        (9, 16, 500, 500),
+    ];
+    for (speed, ticks, over, chest) in rows {
+        let mut graph = moves();
+        graph["layers"][0]["states"]
+            .as_array_mut()
+            .unwrap()
+            .swap(0, 1);
+        graph["layers"][0]["transitions"] = json!([]);
+        let mut stage = Stage::graph(&graph, json!({"speed": speed}));
+        stage.engine.call(json!({"do": "pause"}));
+        stage.step(ticks);
+        assert_eq!(stage.playing(0), [("Move".into(), over)], "{speed}");
+        assert_eq!(stage.place("Chest")[0], chest, "{speed}");
+    }
+    // Along two numbers: in the middle of four there is as much of each.
+    let mut graph = moves();
+    let corner = |action: &str, at: [i32; 2]| json!({"action": action, "at": at});
+    graph["layers"] = json!([{"states": [{"name": "Any", "along": ["speed", "strike"], "actions": [
+        corner("Walk", [-1, -1]), corner("Fall", [1, -1]), corner("Idle", [-1, 1]), corner("Strike", [1, 1]),
+    ]}]}]);
+    let mut stage = Stage::graph(&graph, json!({}));
+    stage.engine.call(json!({"do": "pause"}));
+    stage.step(1);
+    assert_eq!(stage.place("Hips"), [2250, 1000, 0]);
+}
+
+#[test]
+fn a_graph_goes_from_state_to_state() {
+    let mut stage = Stage::graph(&moves(), json!({}));
+    stage.engine.call(json!({"do": "pause"}));
+    let row = |state: &str, over: i32| (state.to_owned(), over);
+    stage.step(31);
+    assert_eq!(stage.playing(0), [row("Stand", 250)]);
+    stage.animate(json!({"speed": 2}));
+    stage.step(16);
+    assert_eq!(stage.playing(0), [row("Move", 250), row("Stand", 383)]);
+    assert_eq!(stage.place("Chest")[0], 125, "half of it has come in");
+    stage.step(15);
+    assert_eq!(stage.playing(0), [row("Move", 500)]);
+
+    // In step both are at the same part, at a pace that goes over from one to the other.
+    stage.animate(json!({"speed": 8}));
+    stage.step(1);
+    let begun = stage.playing(0);
+    assert_eq!(begun[0].1, begun[1].1);
+    stage.step(15);
+    let half = stage.playing(0);
+    assert_eq!(half[0].1, half[1].1);
+    stage.step(15);
+    assert_eq!(stage.playing(0).len(), 1);
+
+    // The arms strike once and then leave the bones to the body; the hips are not theirs.
+    stage.animate(json!({"speed": 0, "strike": 1}));
+    stage.step(16);
+    assert_eq!(stage.playing(1), [row("Strike", 500)]);
+    assert_eq!(stage.place("Hand"), [0, 2000, 0]);
+    assert_eq!(stage.place("Hips"), [0, 1000, 0]);
+    let given = stage.component(stage.puppet, "AnimationGraph")["parameters"].clone();
+    assert_eq!(given, json!({"speed": 0.0}), "a strike is for one tick");
+    stage.step(16);
+    assert_eq!(stage.playing(1), [row("None", 17)]);
+    assert_eq!(stage.place("Hand"), [0, 0, 0]);
+
+    // All that it goes by is in the scene: the same from the beginning gives the same.
+    let puppet = stage.puppet;
+    let mut run = || {
+        stage.engine.call(json!({"do": "stop"}));
+        stage.engine.call(json!({"do": "pause"}));
+        stage.animate(json!({"speed": 3, "strike": 1}));
+        stage.step(77);
+        (stage.engine.scene(), stage.engine.get(puppet))
+    };
+    assert_eq!(run(), run());
+}
+
+#[test]
+fn the_graph_of_the_guide_plays() {
+    let guide = include_str!("../../project/template/agents.md");
+    let graph = guide.split("```json\n").nth(1).unwrap();
+    let graph = graph.split("```").next().unwrap();
+    let mut stage = Stage::graph(&serde_json::from_str(graph).unwrap(), json!({}));
+    stage.engine.call(json!({"do": "pause"}));
+    stage.animate(json!({"speed": 6, "strike": 1}));
+    stage.step(1);
+    let begun = [0, 1].map(|layer| stage.playing(layer)[0].0.clone());
+    assert_eq!(begun, ["Move", "Free"]);
+    stage.animate(json!({"strike": 1}));
+    stage.step(1);
+    let next = [0, 1].map(|layer| stage.playing(layer)[0].0.clone());
+    assert_eq!(next, ["Sprint", "Strike"]);
+}
+
+#[test]
+fn a_graph_that_makes_no_sense_is_refused() {
+    let state = |state: Value| {
+        let mut graph = moves();
+        graph["layers"][0]["states"][1] = state;
+        graph
+    };
+    let transition = |transition: Value| {
+        let mut graph = moves();
+        graph["layers"][0]["transitions"][0] = transition;
+        graph
+    };
+    let mut boneless = moves();
+    boneless["layers"][1]["bones"] = json!(["Tail"]);
+    let rows = [
+        (
+            state(json!({"name": "Move", "actions": [{"action": "Hop"}]})),
+            r#"no animation "Hop"; there are ["Idle""#,
+        ),
+        (
+            state(json!({"name": "Move", "along": ["pace"]})),
+            r#"no parameter "pace"; there are ["speed", "strike"]"#,
+        ),
+        (
+            state(json!({"name": "Move", "along": ["speed"], "actions": [{"action": "Walk"}]})),
+            "a number for each parameter",
+        ),
+        (
+            state(json!({"name": "Move", "actions": [{"action": "Walk"}, {"action": "Run"}]})),
+            "at the same place",
+        ),
+        (state(json!({"name": "Stand"})), "a name of its own"),
+        (
+            state(json!({"name": "Move", "loop": true})),
+            "unknown field",
+        ),
+        (
+            transition(json!({"to": "Jump"})),
+            r#"no state "Jump"; there are ["Stand""#,
+        ),
+        (
+            transition(json!({"to": "Move", "when": {"pace": {}}})),
+            "no parameter",
+        ),
+        (
+            transition(json!({"from": "Stand", "to": "Move", "after": 1})),
+            "\"looped\": false",
+        ),
+        (boneless, r#"no bone "Tail"; it has ["Chest", "Hand""#),
+        (json!({}), "no layers"),
+    ];
+    let mut stage = Stage::of(&walker(), json!({}));
+    let puppet = stage.puppet;
+    let plays = json!({"do": "insert", "id": puppet, "components": {"AnimationGraph": {"file": "graph.json"}}});
+    let file = stage.dir.path().join("graph.json");
+    for (graph, reason) in rows {
+        fs::write(&file, graph.to_string()).unwrap();
+        let error = stage.engine.refused(plays.clone()).to_string();
+        assert!(error.contains(reason), "{reason}: {error}");
+    }
+    fs::write(&file, moves().to_string()).unwrap();
+    stage.engine.call(plays);
+    let animate =
+        |parameters: Value| json!({"do": "animate", "id": puppet, "parameters": parameters});
+    let error = stage
+        .engine
+        .refused(animate(json!({"sped": 1})))
+        .to_string();
+    assert!(
+        error.contains(r#"there are ["speed", "strike"]"#),
+        "{error}"
+    );
+    let before = stage.engine.scene();
+    stage.engine.call(animate(json!({"speed": 1})));
+    let (animated, path) = (stage.engine.scene(), stage.dir.path().join("main.bsn"));
+    stage.engine.call(json!({"do": "save", "path": path}));
+    stage.engine.call(json!({"do": "undo"}));
+    assert_eq!(stage.engine.scene(), before);
+    stage.engine.call(json!({"do": "open", "path": path}));
+    assert_eq!(stage.engine.scene(), animated);
+    let both = json!({"do": "insert", "id": puppet, "components": {"Animation": {"name": "Walk"}}});
+    assert!(stage.engine.refused(both).to_string().contains("not both"));
+
+    // A version that is broken in the middle of a game does nothing to it.
+    stage.engine.call(json!({"do": "pause"}));
+    fs::write(&file, "{").unwrap();
+    stage.step(3);
+    assert_eq!(stage.playing(0)[0].0, "Move");
+}
+
+#[test]
+fn root_motion_moves_the_entity() {
+    let half = f64::from(FRAC_1_SQRT_2);
+    let body = json!({"RigidBody": "Kinematic", "Solid": {"Of": {"Cuboid": {"size": [1, 1, 1]}}}});
+    let to_the_left = json!({"rotation": [0, half, 0, half]});
+    // The action, what else there is, the ticks; then where the entity is, how it is turned, and where the hips are in it.
+    let rows = [
+        ("Walk", "Mesh", json!({}), 31, [0, 0, 0], 0, [0, 1000, 1000]),
+        (
+            "Walk",
+            "Entity",
+            json!({}),
+            31,
+            [0, 0, -1000],
+            0,
+            [0, 1000, 0],
+        ),
+        // Round and round.
+        (
+            "Walk",
+            "Entity",
+            json!({}),
+            151,
+            [0, 0, -5000],
+            0,
+            [0, 1000, 0],
+        ),
+        ("Walk", "Entity", body, 151, [0, 0, -5000], 0, [0, 1000, 0]),
+        (
+            "Walk",
+            "Entity",
+            json!({"Transform": to_the_left}),
+            31,
+            [-1000, 0, 0],
+            90,
+            [0, 1000, 0],
+        ),
+        ("Walk", "Told", json!({}), 31, [0, 0, 0], 0, [0, 1000, 0]),
+        (
+            "Turn",
+            "Entity",
+            json!({}),
+            121,
+            [0, 0, 0],
+            180,
+            [0, 1000, 0],
+        ),
+        // Up and down is not over the ground.
+        ("Fall", "Entity", json!({}), 31, [0, 0, 0], 0, [0, 500, 0]),
+    ];
+    for (action, root_motion, more, ticks, place, turned, hips) in rows {
+        let mut components =
+            json!({"Animation": {"name": action, "root_motion": root_motion, "fade": 0.5}});
+        components
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let what = format!("{components} after {ticks}");
+        let mut stage = Stage::of(&walker(), components);
+        stage.engine.call(json!({"do": "pause"}));
+        stage.step(ticks);
+        let near = |a: [i32; 3], b: [i32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 2);
+        let now = stage.component(stage.puppet, "Transform");
+        assert!(near(numbers(&now["translation"]), place), "{what}: {now}");
+        let rotation = &now["rotation"];
+        let angle = 2.0
+            * rotation[1]
+                .as_f64()
+                .unwrap()
+                .atan2(rotation[3].as_f64().unwrap());
+        let off = (angle.to_degrees() - f64::from(turned)).rem_euclid(360.0);
+        assert!(off.min(360.0 - off) < 0.1, "{what}: {now}");
+        let there = stage.place("Hips");
+        assert!(near(there, hips), "{what}: {there:?}");
+
+        let state = stage.component(stage.puppet, "AnimationState");
+        let speed = numbers::<3>(&state["velocity"]).map(|part| i64::from(part).pow(2));
+        let speed = (speed.iter().sum::<i64>() as f64).sqrt();
+        let expected = f64::from(u8::from(action == "Walk" && root_motion != "Mesh")) * 2000.0;
+        assert!((speed - expected).abs() < 2.0, "{what}: {state}");
+        // It comes to rest with the fade.
+        stage.set("name", json!("Idle"));
+        stage.step(31);
+        let rests = stage.component(stage.puppet, "Transform");
+        stage.step(10);
+        assert_eq!(stage.component(stage.puppet, "Transform"), rests, "{what}");
+    }
+}
+
+#[test]
+fn what_happens_in_an_action_is_a_signal() {
+    let mut stage = Stage::of(&walker(), json!({}));
+    let hears = "import { get, set, type Id } from \"locus\";
+export function tick(): void {}
+export function step(self: Id, data: { action: string }): void {
+  const [x, y, z] = get(self, \"Transform\")!.translation;
+  set(self, \"Transform\", { translation: [x + 1, y, z] });
+  set(self, \"Name\", data.action);
+}
+";
+    fs::write(stage.dir.path().join("scripts/step.ts"), hears).unwrap();
+    let ear = stage
+        .engine
+        .spawn(json!({"Name": "Ear", "Script": {"file": "scripts/step.ts"}}));
+    let connections = json!([{"signal": "footstep", "target": ear, "function": "step"}]);
+    let plays = json!({"Animation": {"name": "Walk"}, "Connections": connections});
+    stage
+        .engine
+        .call(json!({"do": "insert", "id": stage.puppet, "components": plays}));
+    stage.engine.call(json!({"do": "pause"}));
+    // A quarter of the way, once a second.
+    for (ticks, steps) in [(15, 0), (2, 1), (58, 1), (2, 2), (120, 4)] {
+        stage.step(ticks);
+        assert_eq!(
+            numbers::<3>(&stage.component(ear, "Transform")["translation"])[0],
+            steps * 1000
+        );
+    }
+    assert_eq!(stage.component(ear, "Name"), "Walk");
+}
+
+#[test]
+fn a_script_sets_parameters_and_reads_the_state() {
+    let mut stage = Stage::graph(&moves(), json!({}));
+    let source = "import { animate, get, set, type Id } from \"locus\";
+export function tick([me]: Id[]): void {
+  const state = get(me, \"AnimationState\")?.layers[0].playing[0].state;
+  animate(me, { speed: 2, strike: true });
+  let error = \"\";
+  try { animate(me, { sped: 1 }); } catch (thrown) { error = String(thrown); }
+  try { set(me, \"Animation\", { name: \"Hop\" }); } catch (thrown) { error += String(thrown); }
+  set(me, \"Name\", `${state} ${error}`);
+}
+";
+    fs::write(stage.dir.path().join("scripts/run.ts"), source).unwrap();
+    let script = json!({"Script": {"file": "scripts/run.ts"}});
+    stage
+        .engine
+        .call(json!({"do": "insert", "id": stage.puppet, "components": script}));
+    stage.engine.call(json!({"do": "pause"}));
+    stage.step(2);
+    let name = stage.component(stage.puppet, "Name");
+    let name = name.as_str().unwrap();
+    assert!(name.starts_with("Move Error"), "{name}");
+    assert!(name.contains(r#"there are ["speed", "strike"]"#), "{name}");
+    assert_eq!(stage.playing(1)[0].0, "Strike");
 }

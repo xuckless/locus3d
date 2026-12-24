@@ -8,6 +8,7 @@ use bevy::reflect::TypeRegistry;
 use locus_protocol::{Command, CommandError, Components, Entity as Shown, Id, Mode, Reply};
 use serde_json::{Value, json};
 
+use crate::animation;
 use crate::author::{Authored, component_of};
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Placed, Source, Templates};
@@ -226,10 +227,13 @@ impl Draft<'_> {
             }
         }
         let plays = |record: &Record| {
-            ["Animation", "Model"].map(|name| record.components.get(name).cloned())
+            ["Animation", "AnimationGraph", "Model"]
+                .map(|name| record.components.get(name).cloned())
         };
         if was.as_ref().map(plays) != Some(plays(&record)) {
-            (self.templates.check_animation(&record.components)).map_err(CommandError::BadValue)?;
+            let Project(project) = self.world.resource();
+            animation::check(self.templates, project, &record.components)
+                .map_err(CommandError::BadValue)?;
         }
         self.changed.insert(id, Some(record));
         Ok(())
@@ -316,6 +320,18 @@ impl Draft<'_> {
                 let now = (record.components.get_mut(kind.name))
                     .ok_or_else(|| CommandError::NoComponent(kind.name.into()))?;
                 *now = kind.set(self.registry, now, path, value)?;
+                self.put(*id, record)?;
+            }
+            Command::Animate { id, parameters } => {
+                let mut record = self.record(*id)?;
+                let graph = (record.components.get_mut("AnimationGraph"))
+                    .ok_or_else(|| CommandError::NoComponent("AnimationGraph".into()))?;
+                let given = graph["parameters"].as_object_mut().expect("normalised");
+                given.extend(
+                    parameters
+                        .iter()
+                        .map(|(name, value)| (name.clone(), json!(value))),
+                );
                 self.put(*id, record)?;
             }
             Command::Reparent { id, parent } => {

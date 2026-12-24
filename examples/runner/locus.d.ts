@@ -49,6 +49,12 @@ declare module "locus" {
   export function rumble(strong: number, weak: number, seconds: number): void;
 
   /**
+   * Sets parameters of the entity's AnimationGraph by name; true is 1 and false 0. The others stay as they are. What it
+   * plays is in its AnimationState: `get(entity, "AnimationState")?.layers[0].playing[0].state`.
+   */
+  export function animate(entity: Id, parameters: Record<string, number | boolean>): void;
+
+  /**
    * Calls the functions that the entity's Connections name for this signal, at the end of this tick: `export function
    * open(self: Id, data: unknown, from: Id)` of the target's script. `data` is anything that JSON can say. The engine
    * itself emits "touched" and "parted" with the other body's id, and "removed" with the components the entity had.
@@ -88,6 +94,8 @@ declare module "locus" {
   /** The components scripts and commands know, by name. */
   export interface Components {
     "Animation": Animation;
+    "AnimationGraph": AnimationGraph;
+    "AnimationState": AnimationState;
     "Camera3d": Camera3d;
     "Connections": Connections;
     "DirectionalLight": DirectionalLight;
@@ -108,7 +116,9 @@ declare module "locus" {
     "Visibility": Visibility;
   }
 
-  export type Animation = { name: string; speed: number; looped: boolean };
+  export type Animation = { name: string; speed: number; looped: boolean; fade: number; root_motion: RootMotion };
+  export type AnimationGraph = { file: string; parameters: { [name: string]: number } };
+  export type AnimationState = { layers: Array<LayerState>; velocity: Vec3; turn: number };
   export type Camera3d = { depth_load_op: Camera3dDepthLoadOp; depth_texture_usages: number };
   export type Camera3dDepthLoadOp = { Clear: number } | "Load";
   export type Color = { Srgba: Srgba } | { LinearRgba: LinearRgba } | { Hsla: Hsla } | { Hsva: Hsva } | { Hwba: Hwba } | { Laba: Laba } | { Lcha: Lcha } | { Oklaba: Oklaba } | { Oklcha: Oklcha } | { Xyza: Xyza } | { Okhsla: Okhsla } | { Okhsva: Okhsva } | { Okhwba: Okhwba };
@@ -120,6 +130,7 @@ declare module "locus" {
   export type Hwba = { hue: number; whiteness: number; blackness: number; alpha: number };
   export type Joint = { min: Vec3; max: Vec3 };
   export type Laba = { lightness: number; a: number; b: number; alpha: number };
+  export type LayerState = { name: string; playing: Array<Playing> };
   export type Lcha = { lightness: number; chroma: number; hue: number; alpha: number };
   export type Lens = { fov: number; near: number; far: number };
   export type LinearRgba = { red: number; green: number; blue: number; alpha: number };
@@ -128,9 +139,11 @@ declare module "locus" {
   export type Okhwba = { hue: number; whiteness: number; blackness: number; alpha: number };
   export type Oklaba = { lightness: number; a: number; b: number; alpha: number };
   export type Oklcha = { lightness: number; chroma: number; hue: number; alpha: number };
+  export type Playing = { state: string; over: number; since: number; fade: number; in_step: boolean; speed: number; looped: boolean; root_motion: RootMotion };
   export type PointLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number };
   export type Quat = [number, number, number, number];
   export type RigidBody = "Dynamic" | "Static" | "Kinematic";
+  export type RootMotion = "Mesh" | "Entity" | "Told";
   export type Script = { file: string };
   export type Shape = { Cuboid: { size: Vec3 } } | { Sphere: { radius: number } } | { Capsule: { radius: number; length: number } } | { Cylinder: { radius: number; height: number } } | { Plane: { size: Vec2 } };
   export type Solid = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };

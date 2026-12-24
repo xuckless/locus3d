@@ -57,6 +57,11 @@ pub fn glb(nodes: Value, more: Value) -> Vec<u8> {
     });
     let more = more.as_object().unwrap().clone();
     gltf.as_object_mut().unwrap().extend(more);
+    pack(&gltf, &bin)
+}
+
+/// The two parts of a .glb as one.
+pub fn pack(gltf: &Value, bin: &[u8]) -> Vec<u8> {
     let mut text = gltf.to_string().into_bytes();
     text.resize(text.len().next_multiple_of(4), b' ');
     let number = |number: usize| (number as u32).to_le_bytes();
@@ -69,7 +74,7 @@ pub fn glb(nodes: Value, more: Value) -> Vec<u8> {
         &text,
         &number(bin.len()),
         b"BIN\0",
-        &bin,
+        bin,
     ];
     parts.concat()
 }

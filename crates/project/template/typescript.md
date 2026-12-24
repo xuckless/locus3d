@@ -2,7 +2,7 @@ A script is one `.ts` file that imports only from `"locus"`; `locus.d.ts` descri
 
 ```ts
 import {
-  add, cast, despawn, down, emit, get, pointer, pressed, push, query, queryWithout, readTransforms, released, remove,
+  add, animate, cast, despawn, down, emit, get, pointer, pressed, push, query, queryWithout, readTransforms, released, remove,
   rumble, set, setVelocity, spawn, useContext, value, velocity, writeTransforms, type Id,
 } from "locus";
 
@@ -23,10 +23,13 @@ export function tick(mine: Id[], dt: number): void {
     push(ball, [0, 1, 0]); // an impulse
     despawn(ball);
 
+    if (get(id, "AnimationGraph")) animate(id, { speed: 1.5, strike: pressed("jump") }); // its parameters
+    const plays = get(id, "AnimationState")?.layers[0].playing[0].state; // undefined for one without
+
     const { linear } = velocity(id); // of a body, metres a second
     setVelocity(id, { linear: [0, linear[1], 0] }); // angular stays
     const below = cast([x, y, z], [0, -1, 0], { reach: 2, ignore: [id] }); // the first Solid hit, or undefined
-    if (below) console.log("on", get(below.entity, "Name"), below.point, below.normal, below.distance);
+    if (below) console.log(plays, "on", get(below.entity, "Name"), below.point, below.normal, below.distance);
   }
 
   const [right, forward] = value("move"); // of an action of input.json; one number if it has one axis

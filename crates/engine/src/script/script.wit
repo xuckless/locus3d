@@ -78,6 +78,13 @@ interface physics {
     cast: func(start: vec3, direction: vec3, reach: f32, ignore: list<entity>) -> result<option<hit>, string>;
 }
 
+interface animation {
+    use entities.{entity};
+
+    /// Sets parameters of the entity's AnimationGraph by name. The others stay as they are.
+    animate: func(entity: entity, parameters: list<tuple<string, f32>>) -> result<_, string>;
+}
+
 interface signals {
     use entities.{entity};
 
@@ -99,6 +106,7 @@ world script {
     import entities;
     import input;
     import physics;
+    import animation;
     import signals;
     import logging;
 
