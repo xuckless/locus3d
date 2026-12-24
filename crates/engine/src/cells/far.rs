@@ -19,6 +19,7 @@ use locus_protocol::{Components, Id};
 
 use super::{Cell, Known, Reader, Source, Spot, State, Streamed, grids, lookers};
 use crate::Screen;
+use crate::edit::{History, Records};
 use crate::ids::Ids;
 use crate::instance::{Placed, Stamp, stamp};
 use crate::material::{self, Material, MaterialFile};
@@ -30,6 +31,8 @@ use crate::terrain::{Afar, Drafts, Files, Ground, Terrain};
 
 /// How far off something may be, for each metre that it is away: 0.7 pixels of a picture 1080 high.
 const BLUR: f32 = 0.000_55;
+/// So far the eye goes, in metres, before anybody looks again which cells have to be finer.
+const NEAR: f32 = 4.0;
 
 /// A mesh in the making. With uvs it shows a picture, and without them its colours.
 #[derive(Default)]
@@ -80,7 +83,7 @@ struct Shared {
 #[derive(Clone)]
 enum Of {
     File(Arc<()>),
-    Memory(Arc<crate::edit::Records>),
+    Memory(Arc<Records>),
 }
 
 impl Of {
@@ -124,6 +127,9 @@ struct Seen {
     entity: Entity,
 }
 
+/// What decides which cells are seen, and how: what is there, the grids, and where the eye is, to a few metres.
+type Moment = (u64, Vec<(Id, Mat4)>, IVec3);
+
 #[derive(Resource, Default)]
 pub struct Distance {
     shared: Arc<Shared>,
@@ -131,6 +137,8 @@ pub struct Distance {
     coming: BTreeMap<Spot, (Of, u32, Task<Made>)>,
     /// Whose files are looked at next.
     next: Option<Spot>,
+    /// For what all has been made and shown.
+    done: Option<Moment>,
     /// What colours are shown with.
     plain: Option<Handle<StandardMaterial>>,
     /// Of the models that are shown as pictures.
@@ -179,10 +187,16 @@ pub fn settle(world: &mut World) -> bool {
         return true;
     }
     let eye = lookers(world)[0];
+    let places = grids.iter().map(|(id, _, at)| (*id, at.to_matrix()));
+    let revision = world.resource::<History>().revision;
+    let moment = (revision, places.collect(), (eye / NEAR).as_ivec3());
     world.resource_scope(|world, mut distance: Mut<Distance>| {
         let distance = &mut *distance;
         take(world, distance);
         look_after(world, distance);
+        if distance.done.as_ref() == Some(&moment) {
+            return true;
+        }
         let streamed = world.resource::<Streamed>();
         let opened = &streamed.store.opened;
         let (mut wanted, mut places) = (Vec::new(), BTreeMap::new());
@@ -219,11 +233,14 @@ pub fn settle(world: &mut World) -> bool {
             }
             stays
         });
+        let mut is_still = wanted.is_empty() && distance.coming.is_empty();
         for (spot, seen) in &distance.seen {
             let (is_away, place) = places[spot];
             let is_shown = is_away || !is_whole(world, *spot);
             put(world, seen.entity, place, is_shown);
+            is_still &= is_shown == is_away;
         }
+        distance.done = is_still.then_some(moment);
         wanted.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).expect("numbers"));
         let is_all = !wanted.iter().any(|(is_here, ..)| !is_here);
         for (_, _, spot, of, ring, reach) in wanted {
@@ -329,7 +346,10 @@ fn look_after(world: &mut World, distance: &mut Distance) {
                 .and_then(|file| files.strokes(file));
             *print == (stamp(project, name), sculpted)
         };
-        seen.is_old |= !seen.files.iter().all(is_same);
+        if !seen.is_old && !seen.files.iter().all(is_same) {
+            seen.is_old = true;
+            distance.done = None;
+        }
         last = Some(*spot);
     }
     distance.next = last;

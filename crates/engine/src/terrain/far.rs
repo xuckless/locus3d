@@ -10,9 +10,9 @@ use image::imageops::{FilterType, resize};
 
 use super::files::Drafts;
 use super::scatter::{self, Scatter};
-use super::{BESIDE, Field, Plot, Terrain, dig, tiles};
+use super::{BESIDE, Field, Plot, Terrain, dig, looks, tiles};
 use crate::cells::far::Mold;
-use crate::material::{self, MaterialFile};
+use crate::material::MaterialFile;
 
 /// Squares to a side that it has at most, and where it is seen from the nearest at least.
 const MOST: u32 = 128;
@@ -45,11 +45,8 @@ impl Afar {
 
     /// What its surfaces are, plain where a file is wrong.
     pub fn looks(terrain: &Terrain, registry: &TypeRegistry, project: &Path) -> Vec<MaterialFile> {
-        let look = |layer: &super::Layer| match &*layer.material {
-            "" => layer.look(),
-            file => material::read(registry, project, file).unwrap_or_default(),
-        };
-        terrain.surfaces.iter().map(look).collect()
+        let looks = looks(terrain, project, registry);
+        looks.map(Result::unwrap_or_default).collect()
     }
 
     /// Where the copies of a `Scatter` stand.

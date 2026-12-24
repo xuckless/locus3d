@@ -138,7 +138,20 @@ impl Heap {
         }
         let reader = primitive.reader(|buffer| Some(buffers.get(buffer.index())?.as_ref()));
         let first = self.corners.len();
-        let mut corners: Vec<Corner> = (reader.read_positions()?.zip(reader.read_normals()?))
+        let places: Vec<[f32; 3]> = reader.read_positions()?.collect();
+        let all: Vec<u32> = match reader.read_indices() {
+            Some(indices) => indices.into_u32().collect(),
+            None => (0..places.len() as u32).collect(),
+        };
+        if all.iter().any(|corner| *corner as usize >= places.len()) {
+            return None;
+        }
+        let mut triangles = all.as_chunks::<3>().0.to_vec();
+        let normals = match reader.read_normals() {
+            Some(normals) => normals.collect(),
+            None => upright(&places, &triangles),
+        };
+        let mut corners: Vec<Corner> = (places.into_iter().zip(normals))
             .map(|(place, normal)| {
                 let [place, normal] = moved(place, normal);
                 Corner {
@@ -155,14 +168,6 @@ impl Heap {
             for (corner, (bones, weights)) in corners.iter_mut().zip(bones) {
                 (corner.bones, corner.weights) = (bones, weights);
             }
-        }
-        let all: Vec<u32> = match reader.read_indices() {
-            Some(indices) => indices.into_u32().collect(),
-            None => (0..corners.len() as u32).collect(),
-        };
-        let mut triangles = all.as_chunks::<3>().0.to_vec();
-        if (triangles.as_flattened().iter()).any(|corner| *corner as usize >= corners.len()) {
-            return None;
         }
         let mut picture = |pictures: &mut Pictures, index: usize| {
             (pictures.entry(index)).or_insert_with(|| {
@@ -633,6 +638,21 @@ fn blend(corners: &[Corner], parts: &[Seen], left: &[u32]) -> Vec<(u32, [f32; 3]
         .zip(sums)
         .filter(|(_, (_, area))| *area > 0.0);
     sums.map(|(corner, (sum, area))| (corner, sum.map(|part| part / area)))
+        .collect()
+}
+
+/// The normals of corners that come without: the mean of the triangles around each, by their areas.
+fn upright(places: &[[f32; 3]], triangles: &[[u32; 3]]) -> Vec<[f32; 3]> {
+    let mut normals = vec![Vec3::ZERO; places.len()];
+    for three in triangles {
+        let [a, b, c] = three.map(|corner| Vec3::from(places[corner as usize]));
+        for corner in three {
+            normals[*corner as usize] += (b - a).cross(c - a);
+        }
+    }
+    let normals = normals.into_iter();
+    normals
+        .map(|normal| normal.normalize_or(Vec3::Y).to_array())
         .collect()
 }
 
