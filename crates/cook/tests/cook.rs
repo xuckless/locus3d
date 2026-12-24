@@ -411,6 +411,8 @@ fn the_strength_of_bumps_and_occlusion_is_worked_in() {
     let text = fs::read_to_string(project.path(FILE)).unwrap();
     let mut json: Value = serde_json::from_str(&text).unwrap();
     json["materials"][0]["normalTexture"]["scale"] = 0.25.into();
+    // The other one has it in full.
+    json["materials"][1]["normalTexture"] = json!({"index": 2});
     json["materials"][0]["occlusionTexture"] = json!({"index": 1, "strength": 0.5});
     fs::write(project.path(FILE), json.to_string()).unwrap();
     for (file, texel) in [
@@ -444,6 +446,11 @@ fn the_strength_of_bumps_and_occlusion_is_worked_in() {
     // The colour that is the same file stays; of the numbers only red is occlusion.
     near(first(0), [55, 90, 200]);
     near(first(1), [155, 90, 200]);
+    let bumps = |material: usize| {
+        let material = gltf.materials().nth(material).unwrap();
+        first(material.normal_texture().unwrap().texture().index())
+    };
     // It leans a quarter as far.
-    near(first(2), [152, 95, 248]);
+    near(bumps(0), [152, 95, 248]);
+    near(bumps(1), [189, 46, 204]);
 }

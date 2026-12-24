@@ -41,11 +41,11 @@ const SHAPES: [(&str, usize); 7] = [
 
 const TOO_SHORT: &str = "the file ends too early";
 
-fn number(value: &Value) -> usize {
+pub fn number(value: &Value) -> usize {
     value.as_u64().unwrap_or(0) as usize
 }
 
-fn list(value: &Value) -> &[Value] {
+pub fn list(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
 
@@ -340,6 +340,8 @@ pub fn cook(source: &Source, format: Format) -> Result<Made, String> {
         kept_views: BTreeMap::new(),
     };
 
+    texture::split(&mut json);
+    let materials = json["materials"].clone();
     // One image may be a colour in one texture and numbers in another.
     let mut wanted: Vec<(usize, Role)> = Vec::new();
     for (index, texture) in json["textures"]
@@ -348,10 +350,7 @@ pub fn cook(source: &Source, format: Format) -> Result<Made, String> {
         .flatten()
         .enumerate()
     {
-        let want = (
-            number(&texture["source"]),
-            texture::role(&source.json["materials"], index),
-        );
+        let want = (number(&texture["source"]), texture::role(&materials, index));
         let at = wanted.iter().position(|other| *other == want);
         texture["source"] = at.unwrap_or(wanted.len()).into();
         if at.is_none() {

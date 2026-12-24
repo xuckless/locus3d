@@ -10,6 +10,8 @@ use ctt::{
 use image::RgbaImage;
 use serde_json::Value;
 
+use crate::glb::{list, number};
+
 /// How textures are compressed. All GPUs of a kind have one of these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -98,6 +100,60 @@ const ROLES: [(&str, Role); 8] = [
     ),
 ];
 
+impl Role {
+    /// The same as strong as a material has it.
+    fn with(self, used: &Value) -> Self {
+        let number = |name: &str, usual: f32| (used[name].as_f64()).map_or(usual, |it| it as f32);
+        match self {
+            Self::Normal { scale } => Self::Normal {
+                scale: number("scale", scale),
+            },
+            Self::Occlusion { strength } => Self::Occlusion {
+                strength: number("strength", strength),
+            },
+            role => role,
+        }
+    }
+}
+
+/// Gives materials that use one texture for the same, but not as strongly, a texture each.
+pub fn split(json: &mut Value) {
+    let mut all = list(&json["textures"]).to_vec();
+    let mut uses: Vec<(usize, Role, usize)> = Vec::new();
+    for material in (json.get_mut("materials"))
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        for (place, role) in ROLES {
+            let Some(used) = material.pointer_mut(place) else {
+                continue;
+            };
+            let role = role.with(used);
+            let index = number(&used["index"]);
+            let same =
+                |other: Role| std::mem::discriminant(&other) == std::mem::discriminant(&role);
+            let mut others = uses
+                .iter()
+                .filter(|(of, other, _)| *of == index && same(*other));
+            let known = others.clone().find(|(_, other, _)| *other == role);
+            let own = match (known, others.next()) {
+                (Some((.., own)), _) => *own,
+                (None, None) => index,
+                (None, Some(_)) => {
+                    all.push(all[index].clone());
+                    all.len() - 1
+                }
+            };
+            uses.push((index, role, own));
+            used["index"] = own.into();
+        }
+    }
+    if !all.is_empty() {
+        json["textures"] = all.into();
+    }
+}
+
 /// What the materials use a texture for.
 pub fn role(materials: &Value, texture: usize) -> Role {
     let materials = || materials.as_array().into_iter().flatten();
@@ -108,16 +164,7 @@ pub fn role(materials: &Value, texture: usize) -> Role {
         let mut rows = ROLES.iter();
         let (place, role) = rows.find(|(place, _)| is_at(material, place))?;
         let used = &material.pointer(place)?;
-        let number = |name: &str, usual: f32| (used[name].as_f64()).map_or(usual, |it| it as f32);
-        Some(match *role {
-            Role::Normal { scale } => Role::Normal {
-                scale: number("scale", scale),
-            },
-            Role::Occlusion { strength } => Role::Occlusion {
-                strength: number("strength", strength),
-            },
-            role => role,
-        })
+        Some(role.with(used))
     });
     if let Some(role) = roles.next() {
         return role;

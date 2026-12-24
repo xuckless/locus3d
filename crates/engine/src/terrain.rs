@@ -11,12 +11,13 @@ pub mod scatter;
 mod upload;
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use avian3d::prelude::Collider;
 use bevy::asset::embedded_asset;
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::{NoAutoAabb, VisibilityRange};
+use bevy::image::{CompressedImageFormatSupport, CompressedImageFormats};
 use bevy::mesh::{Indices, MeshTag, PrimitiveTopology};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
@@ -33,6 +34,7 @@ use crate::cameras::place;
 use crate::graph::told;
 use crate::ids::SceneId;
 use crate::material::{self, MaterialFile, Pictures};
+use crate::model::ASSETS;
 use crate::script::{Project, inside};
 use crate::{execute, model, server, shape};
 pub use brush::{Along, sculpt, waits};
@@ -419,9 +421,13 @@ fn begin(mut entity: EntityWorldMut) {
     }
     let files = entity.world().resource::<Files>();
     let drafts = [&terrain.heights, &terrain.weights].map(|file| files.draft(file).cloned());
-    let assets = entity.world().resource::<Project>().0.join("assets");
+    let project = entity.world().resource::<Project>().0.clone();
+    let support = entity
+        .world()
+        .get_resource::<CompressedImageFormatSupport>();
+    let support = support.map_or(CompressedImageFormats::NONE, |support| support.0);
     let looks = version.1.clone();
-    let work = async move { read(&terrain, &looks, drafts, assets) };
+    let work = async move { read(&terrain, &looks, drafts, &project, support) };
     let task = AsyncComputeTaskPool::get().spawn(work);
     entity.insert(Coming(version, task));
 }
@@ -444,8 +450,10 @@ fn read(
     terrain: &Terrain,
     looks: &[MaterialFile],
     [heights, weights]: [Option<Raster>; 2],
-    assets: PathBuf,
+    project: &Path,
+    support: CompressedImageFormats,
 ) -> Result<Read, String> {
+    let assets = project.join(ASSETS);
     let heights = match (heights, &*terrain.heights) {
         (Some(draft), _) => Some(draft.values),
         (None, "") => None,
@@ -470,7 +478,7 @@ fn read(
         (None, "") => RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 0])),
         (None, file) => pictures::read_weights(file, &assets)?,
     };
-    let [colors, normals] = pictures::of_layers(looks, &assets)?;
+    let [colors, normals] = pictures::of_layers(looks, project, support)?;
     let across = field.cells / field.tile;
     Ok(Read {
         heights: pictures::of_heights(&field),
