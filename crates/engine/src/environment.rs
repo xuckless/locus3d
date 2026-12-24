@@ -190,6 +190,35 @@ pub fn plugin(app: &mut App) {
         );
 }
 
+/// The light that a place gets from the sky, in candela a square metre: the mean of all sides, or near enough.
+pub fn from_all_sides(world: &mut World) -> Vec3 {
+    let mut suns = world.query::<(&DirectionalLight, &GlobalTransform)>();
+    let air = suns.iter(world).map(|(sun, place)| {
+        let lux = sun.color.to_linear().to_vec3() * sun.illuminance;
+        haze(lux, place.back().y)
+    });
+    let air: Vec3 = air.sum();
+    let shown = world.resource::<Shown>();
+    let Some(around) = &shown.around else {
+        return Vec3::ZERO;
+    };
+    match &around.sky {
+        Sky::Gradient {
+            top,
+            horizon,
+            ground,
+        } => {
+            let sum: Vec3 = [top, horizon, ground]
+                .map(|color| color.to_linear().to_vec3())
+                .into_iter()
+                .sum();
+            sum / 3.0 * around.brightness
+        }
+        Sky::Picture(_) => shown.horizon.to_vec3() * around.brightness,
+        Sky::Atmosphere => air,
+    }
+}
+
 /// Whether the sky is the one that the scene asks for.
 pub fn is_there(shown: &Shown) -> bool {
     shown.coming.is_none()

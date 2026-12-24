@@ -8,7 +8,7 @@ mod field;
 mod files;
 mod pictures;
 pub mod scatter;
-mod upload;
+pub(crate) mod upload;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

@@ -81,6 +81,22 @@ On a `Model` a `Material` takes the place of what its file says; `"named": {"Bar
 
 An `Environment`, on one entity, is what is around the scene, and how the cameras take it in: `exposure` (11 for the default sun, 7 for a room; one more is half as bright), `tone`, `contrast`, `saturation`, `occlusion`, `edges`, `bloom`, `shadows` (how far the sun's reach) and `sight`, how far one sees through the haze. Its `sky` also gives light: `{"Gradient": {"top": …, "horizon": …, "ground": …}}` as bright as `brightness`; `{"Picture": "sky.hdr"}`, a picture of all directions in `assets/`, HDR or EXR; or `"Atmosphere"`, where the height of the DirectionalLight makes noon, evening (set `exposure` to 9 or so) and night. A picture that is burnt out or too dark needs another `exposure`, not other lights. A scene without one has the default.
 
+An `Effect` plays an effect file where the entity is: sparks, dust, smoke, fire. It goes along the entity's own Y, for as long as it is `on`. For what is over soon, as at a hit, a script calls `burst(file, at, direction)`, or you `{"do": "burst", "file": "effects/sparks.effect.json", "at": [0, 1, 0]}`. Write the file in `assets/`, its name ending in `.effect.json`; a change shows at once:
+
+```json
+{
+  "parts": [{
+    "look": "Spark", "blend": "Add", "burst": 60, "life": [0.3, 0.9], "speed": [2, 8], "spread": 60, "gravity": 1, "bounce": 0.4,
+    "size": [0.012, 0.004], "color": [[1, 0.9, 0.6, 1], [1, 0.4, 0.1, 1], [0.9, 0.2, 0, 0]], "glow": 14
+  }]
+}
+```
+
+- All `parts` play at once: a fire has flames (`"look": "Smoke"` with `"blend": "Add"`), smoke and sparks. `burst` come at once, `rate` in a second. What is left out has a default; `{"do": "effects"}` has them with the schema, what is wrong with each file, and what plays now.
+- `size` and `color` go from the first to the last over the life; end with an alpha of 0. Smoke and dust: `"lit": 1`, `"drag": 2`, some `"swirl"`, a `gravity` of 0 or a little less, a size that grows.
+- `"look": "Trail"` is a band behind a weapon, on an entity that lies along the blade with its Y, in its middle; `size` is the blade's length. It shows only while that moves.
+- Nothing in a game can depend on particles, and without a GPU there are none. `preview` draws an effect at its height; or `burst`, `step` some ticks and take a `screenshot`.
+
 A `Terrain` is ground with hills, its middle at the entity: `heights` is a square grey picture in `assets/` (PNG of 16 bits, or .raw/.r16; white is `height` metres above black, and black `depth` metres below the entity, the upper edge is at the back), `size` its metres along X and Z. Best are 1025, 2049 or 4097 pixels to a side. Up to four `surfaces` (`{"color": "land/grass.png", "normal": …, "roughness": …, "tile": 3}`, `tile` being the metres one picture covers) are mixed by `weights`, a picture whose red, green, blue and alpha are how much there is of the first to the fourth. `"Solid": "AsSeen"` with `"RigidBody": "Static"` makes it ground to walk on. To put something on it, ask for the height and the slope with `cast` from above. A change of its files shows at once. For a wide view give the `Environment` large `shadows`, 3000 say.
 
 `sculpt` shapes a `Terrain` and paints it: `{"do": "sculpt", "id": 7, "brush": "raise", "along": [[0, 0, 0], [40, 0, -10]], "radius": 12, "strength": 5}` makes a ridge 5 metres high along that line. The other brushes are `"lower"`, `"smooth"`, `{"flatten": {"height": 12}}` and `{"paint": {"surface": 1}}`; for these three `strength` goes up to 1. The ground stays between `depth` below the `Terrain` and `height - depth` above it. A flat `Terrain` without pictures gets them this way, and a `depth` of a quarter of its `height` if it has none, so that it can be dug into. Each call is one step to `undo`, and `save` writes the pictures.

@@ -9,6 +9,7 @@ mod catch;
 pub mod character;
 mod cooked;
 pub mod edit;
+pub mod effect;
 pub mod environment;
 pub mod execute;
 pub mod feet;
@@ -54,6 +55,7 @@ use bevy::winit::WinitPlugin;
 use animation::{Animation, AnimationState};
 use author::{Author, Authored};
 use character::{Character, Stance, Steer};
+use effect::Effect;
 use environment::Environment;
 use execute::Inbox;
 use feet::{Feet, Footing};
@@ -199,6 +201,7 @@ impl Plugin for EnginePlugin {
                     feet::plugin,
                     preview::plugin,
                     ragdoll::plugin,
+                    effect::plugin,
                 ),
                 server::plugin,
             ));
@@ -221,6 +224,7 @@ impl Plugin for EnginePlugin {
             .author_checked::<Terrain>(terrain::check_terrain)
             .author_checked::<Scatter>(scatter::check_scatter)
             .author_checked::<Material>(material::check_component)
+            .author_checked::<Effect>(effect::check_component)
             .author_checked::<Model>(model::check_model)
             .author_checked::<Animation>(animation::check_animation)
             .author_checked::<AnimationGraph>(graph::check_component)

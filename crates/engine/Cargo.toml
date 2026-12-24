@@ -10,6 +10,7 @@ ash.workspace = true
 avian3d.workspace = true
 bevy = { workspace = true, features = ["jpeg", "raw_vulkan_init"] }
 bevy_enhanced_input.workspace = true
+bevy_hanabi.workspace = true
 bevy_transform_interpolation.workspace = true
 blake3.workspace = true
 bytemuck.workspace = true

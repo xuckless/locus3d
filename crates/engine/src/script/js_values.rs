@@ -53,6 +53,9 @@ imports! {
     animation {
         animate(entity, parameters)
     }
+    effects {
+        burst(file, at, direction)
+    }
     signals {
         emit(entity, signal, data)
     }

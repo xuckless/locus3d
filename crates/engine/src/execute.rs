@@ -18,8 +18,8 @@ use crate::scene::{self, SceneFile};
 use crate::schema::schema;
 use crate::terrain::Along;
 use crate::{
-    TICK_HZ, action, brush, environment, gizmo, graph, input, instance, material, model, pointer,
-    preview, script, signal, terrain,
+    TICK_HZ, action, brush, effect, environment, gizmo, graph, input, instance, material, model,
+    pointer, preview, script, signal, terrain,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -81,6 +81,11 @@ impl Inbox {
         let mut line = self.line();
         line.new = false;
         line.asked.len()
+    }
+
+    /// Has the next frame begin at once.
+    pub fn hurry(&self) {
+        self.line().new = true;
     }
 
     /// Returns when a new command waits, or at `until`.
@@ -206,9 +211,19 @@ fn step(world: &mut World, ticks: u32) -> Progress {
     /// The longest stretch of ticks in one frame. A long Step must not look like a hang to an editor that waits for
     /// frames. How the ticks are cut up makes no difference to them.
     const STRETCH: Duration = Duration::from_millis(50);
+    // Particles that are ready only some frames later would be others than in the last run.
+    if !effect::is_ready(world) {
+        world.resource::<Inbox>().hurry();
+        return Progress::Later(Job::Stepping { left: ticks });
+    }
     let start = Instant::now();
     for done in 0..ticks {
-        if start.elapsed() > STRETCH {
+        // Particles go on by frames, so each tick gets one.
+        let is_shown = done > 0 && effect::is_drawn(world);
+        if is_shown {
+            world.resource::<Inbox>().hurry();
+        }
+        if is_shown || start.elapsed() > STRETCH {
             mode::finish_easing(world);
             return Progress::Later(Job::Stepping { left: ticks - done });
         }
@@ -274,6 +289,12 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         Command::Live { model, nodes } => done(instance::show_live(world, &model, &nodes)),
         Command::Graphs {} => Ok(Reply::Graphs(graph::list(world))),
         Command::Materials { id } => material::list(world, id).map(Reply::Materials),
+        Command::Effects {} => Ok(Reply::Effects(effect::list(world))),
+        Command::Burst {
+            file,
+            at,
+            direction,
+        } => done(effect::burst(world, &file, at.into(), direction.into())),
         Command::Preview { file } => preview::take(world, &file).map(Reply::Picture),
         Command::Emit { .. } if mode == Mode::Edit => Err(CommandError::WrongMode(mode)),
         Command::Emit { id, signal, data } => done(signal::emit(world, id, &signal, |_| data)),
@@ -378,6 +399,8 @@ fn only_looks(command: &Command) -> bool {
             | Command::Live { .. }
             | Command::Graphs {}
             | Command::Materials { .. }
+            | Command::Effects {}
+            | Command::Burst { .. }
             | Command::Preview { .. }
             | Command::Emit { .. }
             | Command::Actions {}

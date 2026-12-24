@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::animation;
 use crate::author::{Authored, component_of};
+use crate::effect;
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Placed, Source, Templates};
 use crate::look::Selection;
@@ -253,6 +254,12 @@ impl Draft<'_> {
         if was.as_ref().map(looks) != Some(looks(&record)) {
             let Project(project) = self.world.resource();
             material::check(self.registry, self.templates, project, &record.components)
+                .map_err(CommandError::BadValue)?;
+        }
+        let effect = |record: &Record| record.components.get("Effect").cloned();
+        if was.as_ref().map(effect) != Some(effect(&record)) {
+            let Project(project) = self.world.resource();
+            effect::check(self.registry, project, &record.components)
                 .map_err(CommandError::BadValue)?;
         }
         self.changed.insert(id, Some(record));
