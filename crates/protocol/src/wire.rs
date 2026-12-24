@@ -7,10 +7,16 @@ use std::{env, fs};
 
 use serde::{Serialize, de::DeserializeOwned};
 
-/// Where engines put their sockets. Only the user can enter `XDG_RUNTIME_DIR`.
+/// Names the directory where engines put their sockets, which only the user can enter.
+const RUNTIME: &str = if cfg!(windows) {
+    "LOCALAPPDATA"
+} else {
+    "XDG_RUNTIME_DIR"
+};
+
 fn socket_dir() -> io::Result<PathBuf> {
-    let runtime = env::var_os("XDG_RUNTIME_DIR")
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "XDG_RUNTIME_DIR is not set"))?;
+    let runtime = env::var_os(RUNTIME)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("{RUNTIME} is not set")))?;
     Ok(PathBuf::from(runtime).join("locus3d"))
 }
 

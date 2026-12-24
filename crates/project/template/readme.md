@@ -11,6 +11,7 @@ A game made with locus3d. `locus` and `locus-engine` come from `cargo build -p l
 | `scripts/` | What entities do. Saved changes take over while the game runs |
 | `input.json` | What the player can do, and with which keys and buttons |
 | `assets/` | Models and textures |
+| `game.json` | Not there at first: its name, scene and version for `locus package`, which makes a game to give away (`AGENTS.md`) |
 | `playtest.jsonl` | Input, and what must come of it |
 | `locus.d.ts` | The engine's types for TypeScript. `locus types` writes it again after an engine update or a change of `input.json` |
 | `AGENTS.md` | How to work on the game, for AI agents and people alike |

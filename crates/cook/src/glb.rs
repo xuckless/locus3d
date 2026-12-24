@@ -9,10 +9,11 @@ use image::RgbaImage;
 use rayon::prelude::*;
 use serde_json::{Map, Value, json};
 
-use crate::far::{self, Still};
+use crate::far;
 use crate::mesh::{self, Level, Stream};
 use crate::source::Source;
-use crate::texture::{self, Format, Role};
+use crate::still::Still;
+use crate::{Format, Role, texture};
 
 pub struct Made {
     pub bytes: Vec<u8>,

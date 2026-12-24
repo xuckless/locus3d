@@ -6,13 +6,27 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+default = ["tools"]
+# Compilers and cookers, for work on a project. A finished game has what they made.
+tools = ["dep:ash", "dep:locus-view", "dep:swc_common", "dep:swc_ts_fast_strip", "dep:wit-component", "locus-cook/cook", "wasmtime/all-arch", "wasmtime/cranelift", "wasmtime/parallel-compilation"]
+# Only so that the program of a finished game is not built with everything else.
+player = []
 # NVIDIA's DLSS as a choice of the Environment. Off, as its SDK is not free software: crates/engine/DLSS.md.
 dlss = ["bevy/dlss", "dep:dlss_wgpu"]
 # Beside it, as Bevy has it: builds as if it were not there, where the SDK is not, such as for `--all-features`.
 force_disable_dlss = ["bevy/force_disable_dlss"]
 
+[[bin]]
+name = "locus-engine"
+path = "src/main.rs"
+required-features = ["tools"]
+
+[[bin]]
+name = "locus-player"
+required-features = ["player"]
+
 [dependencies]
-ash.workspace = true
+ash = { workspace = true, optional = true }
 audioadapter-buffers.workspace = true
 avian3d.workspace = true
 bevy = { workspace = true, features = ["jpeg", "raw_vulkan_init"] }
@@ -37,19 +51,19 @@ locus-cook.workspace = true
 locus-project.workspace = true
 locus-protocol.workspace = true
 locus-soft.workspace = true
-locus-view.workspace = true
+locus-view = { workspace = true, optional = true }
 navmesh-rs.workspace = true
 rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 strsim.workspace = true
-swc_common.workspace = true
-swc_ts_fast_strip.workspace = true
+swc_common = { workspace = true, optional = true }
+swc_ts_fast_strip = { workspace = true, optional = true }
 sys-locale.workspace = true
 unic-langid.workspace = true
 ureq.workspace = true
 wasmtime.workspace = true
-wit-component.workspace = true
+wit-component = { workspace = true, optional = true }
 wgpu.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

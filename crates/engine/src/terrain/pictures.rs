@@ -146,7 +146,7 @@ impl Look {
         let files = || sources.iter().flat_map(|(_, files)| files);
         for file in files().filter(|file| !file.is_empty()) {
             let bytes = fs::read(assets.join(file)).map_err(|error| format!("{file}: {error}"))?;
-            hash.update(blake3::hash(&bytes).as_bytes());
+            hash.update(locus_cook::content(&bytes).as_bytes());
         }
         // Beside what is cooked of its first picture, so that it goes with that.
         let first = files().find(|file| !file.is_empty());

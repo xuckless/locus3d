@@ -217,6 +217,135 @@ fn a_project_is_made_whole_or_not_at_all() {
     assert_eq!(fs::read_dir(desk.game()).unwrap().count(), 1);
 }
 
+/// The program is one that does nothing: the engine plays the files in its place, as it would play a project.
+#[test]
+fn a_package_has_all_that_its_game_needs() {
+    let players = tempfile::tempdir().unwrap();
+    let player = players.path().join("x86_64-unknown-linux-gnu");
+    fs::create_dir_all(player.join("notices")).unwrap();
+    fs::write(player.join("locus-player"), "a program").unwrap();
+    fs::write(player.join("notices/crates.txt"), "all licences").unwrap();
+    for (extension, args) in LANGUAGES {
+        let desk = Desk::new();
+        let game = desk.game();
+        desk.succeeds("locus", args, desk.0.path());
+        let package = |args: &[&str]| {
+            let mut command = desk.command("locus", &[&["package"], args].concat(), &game);
+            command.env("LOCUS_PLAYERS", players.path());
+            command.output().unwrap()
+        };
+        desk.succeeds("locus", &["trust", "--not"], &game);
+        for (args, why) in [
+            (
+                &["--target", "windows"][..],
+                "there is no program that plays games on windows",
+            ),
+            (
+                &["--target", "amiga"],
+                "there is no target \"amiga\", only linux",
+            ),
+        ] {
+            let output = package(args);
+            assert!(
+                !output.status.success() && text(&output).contains(why),
+                "{}",
+                text(&output)
+            );
+        }
+        assert!(text(&package(&[])).contains("`locus trust`"));
+        desk.succeeds("locus", &["trust"], &game);
+        fs::write(game.join("game.json"), r#"{"name": "Coin Run"}"#).unwrap();
+        // Twice, as the second takes the place of the first.
+        for _ in 0..2 {
+            let output = package(&["--out", "../out"]);
+            assert!(output.status.success(), "{}", text(&output));
+        }
+        let out: Vec<_> = fs::read_dir(desk.0.path().join("out")).unwrap().collect();
+        assert_eq!(out.len(), 1, "nothing half done is left");
+        let made = desk.0.path().join("out/Coin Run-linux");
+        let read = |file: &str| fs::read_to_string(made.join(file)).unwrap();
+        assert_eq!(read("Coin Run"), "a program");
+        assert_eq!(read("notices/crates.txt"), "all licences");
+        assert!(read("data/packed.json").contains("scenes/main.bsn"));
+        for left in ["AGENTS.md", "playtest.jsonl", "locus.d.ts", ".gitignore"] {
+            assert!(!made.join("data").join(left).exists(), "{left}");
+        }
+        let script = fs::read(made.join(format!("data/scripts/player.{extension}"))).unwrap();
+        let source = fs::read(game.join(format!("scripts/player.{extension}"))).unwrap();
+        assert_ne!(script, source, "it is compiled");
+
+        // Its scripts are programs already, so it is no more trusted than a project.
+        desk.succeeds(
+            "locus",
+            &["trust", "out/Coin Run-linux/data"],
+            desk.0.path(),
+        );
+        // Away from the project, as nothing of it may be needed.
+        let playtest = desk.0.path().join("playtest.jsonl");
+        fs::rename(game.join("playtest.jsonl"), &playtest).unwrap();
+        fs::remove_dir_all(&game).unwrap();
+        let playtest = playtest.to_str().unwrap();
+        desk.succeeds("locus", &["run", playtest], &made.join("data"));
+    }
+}
+
+/// With empty files in the place of NVIDIA's libraries.
+#[test]
+fn a_game_with_dlss_is_packed_only_with_what_that_asks_for() {
+    const LIBRARY: &str = "libnvidia-ngx-dlss.so.1";
+    let desk = Desk::new();
+    let game = desk.game();
+    desk.succeeds("locus", &["new", "game"], desk.0.path());
+    let player = desk.0.path().join("players/x86_64-unknown-linux-gnu");
+    fs::create_dir_all(player.join("notices")).unwrap();
+    fs::write(player.join("locus-player"), "a program").unwrap();
+    fs::write(game.join("assets").join(LIBRARY), "").unwrap();
+    fs::write(game.join("nvngx_dlss.dll"), "").unwrap();
+    let package = || {
+        let mut command = desk.command("locus", &["package", "--out", "../out"], &game);
+        command.env("LOCUS_PLAYERS", desk.0.path().join("players"));
+        let output = command.output().unwrap();
+        (output.status.success(), text(&output))
+    };
+    let made = desk.0.path().join("out/game-linux");
+    let (done, said) = package();
+    assert!(done, "{said}");
+    let is_there = |file: &str| made.join(file).exists();
+    assert!(!is_there("data/nvngx_dlss.dll") && !is_there(&format!("data/assets/{LIBRARY}")));
+
+    fs::remove_dir_all(&made).unwrap();
+    fs::write(player.join("features.txt"), "player dlss").unwrap();
+    let refused = |missing: &[&str]| {
+        let (done, said) = package();
+        assert!(!done && !made.exists());
+        for part in ["libraries", "dlss-notice.txt", "dlss.json"] {
+            assert_eq!(
+                said.contains(part),
+                missing.contains(&part),
+                "{part}: {said}"
+            );
+        }
+    };
+    refused(&["libraries", "dlss-notice.txt", "dlss.json"]);
+    fs::write(player.join(LIBRARY), "").unwrap();
+    // The library alone tells too.
+    fs::remove_file(player.join("features.txt")).unwrap();
+    refused(&["dlss-notice.txt", "dlss.json"]);
+    let notice = game.join("dlss-notice.txt");
+    let known_by = |id: &str| {
+        fs::write(game.join("dlss.json"), format!(r#"{{"project": "{id}"}}"#)).unwrap();
+    };
+    fs::write(&notice, " \n").unwrap();
+    known_by("369AE124-3b44-4508-a5d2-572fdc6e7e43");
+    refused(&["dlss-notice.txt", "dlss.json"]);
+    known_by("00000000-0000-4000-8000-000000000001");
+    refused(&["dlss-notice.txt"]);
+    fs::write(&notice, "notices").unwrap();
+    let (done, said) = package();
+    assert!(done, "{said}");
+    assert!(is_there(LIBRARY) && is_there("dlss-notice.txt"));
+}
+
 #[test]
 fn a_project_from_elsewhere_runs_nothing_until_it_is_allowed() {
     let desk = Desk::new();
@@ -244,7 +373,15 @@ fn a_project_from_elsewhere_runs_nothing_until_it_is_allowed() {
     tell(r#"{"do": "quit"}"#);
 
     desk.succeeds("locus", &["trust", "--not", "theirs"], at);
-    let output = desk.command("locus", &["cook", "--target", "android"], &theirs);
+    let game = r#"{"name": "a", "scene": "scenes/main.bsn", "commands": false}"#;
+    let pack = [
+        "--pack",
+        "linux",
+        "x86_64-unknown-linux-gnu",
+        "../out",
+        game,
+    ];
+    let output = desk.command("locus-engine", &pack, &theirs);
     let output = { output }.output().unwrap();
     assert!(!output.status.success(), "it compiles the scripts");
     assert!(text(&output).contains("locus trust"), "{}", text(&output));

@@ -3,13 +3,13 @@
 use std::collections::HashMap;
 use std::io::{self, BufReader};
 use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use crate::socket::UnixStream;
 use crate::{
     Command, CommandError, Event, FromEngine, Reply, Request, read_message, write_message,
 };

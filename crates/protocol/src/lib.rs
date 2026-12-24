@@ -11,6 +11,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Unix sockets. Windows has them too, and Rust's own library none for it.
+pub mod socket {
+    #[cfg(unix)]
+    pub use std::os::unix::net::{UnixListener, UnixStream};
+    #[cfg(windows)]
+    pub use uds_windows::{UnixListener, UnixStream};
+}
+
 pub use client::{Client, ClientError};
 pub use wire::{engine_socket, find_engines, read_message, write_message};
 

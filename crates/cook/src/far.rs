@@ -3,7 +3,7 @@
 //! hundreds of bones costs as much to draw at the horizon as up close otherwise, and in every shadow map again. A model that
 //! stands still becomes such a mesh too, for the engine to put into one with all that is around it.
 
-pub mod views;
+mod views;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,7 +17,7 @@ use rayon::prelude::*;
 
 use crate::hidden::Form;
 use crate::mesh::{self, Stream};
-pub use views::Views;
+use crate::still::{Simple, Still, Views};
 
 /// Triangles that it may have.
 const TRIANGLES: usize = 3000;
@@ -460,27 +460,6 @@ pub fn figure(
         double_sided: heap.paints.iter().any(|paint| paint.double_sided),
         error,
     })
-}
-
-/// A model that stands still, as its first scene or another has it: some meshes, the finest first, each with how far it is
-/// from the model.
-pub struct Still {
-    pub levels: Vec<Simple>,
-    pub low: [f32; 3],
-    pub high: [f32; 3],
-    /// From four sides, for one of many leaves or many triangles.
-    pub views: Option<Views>,
-    /// Most of it is leaves, which only the views show well.
-    pub is_leafy: bool,
-}
-
-pub struct Simple {
-    pub places: Vec<[f32; 3]>,
-    pub normals: Vec<[f32; 3]>,
-    /// As light is counted.
-    pub colors: Vec<[f32; 3]>,
-    pub indices: Vec<u32>,
-    pub error: f32,
 }
 
 /// The nodes of a scene that have a mesh and no bones, and where each is.

@@ -8,7 +8,7 @@ use std::{env, fs};
 use locus_mcp::command;
 use locus_mcp::engine::{Engines, Life, program};
 use locus_project::trust::Trusted;
-use locus_project::{Language, RUST, TYPESCRIPT};
+use locus_project::{Language, RUST, TARGETS, TYPESCRIPT, Wish};
 use locus_protocol::Command;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -17,6 +17,9 @@ const USAGE: &str = "usage:
   locus new <directory> [--rust]       make a project, with its first script in TypeScript or in Rust
   locus types                          write the project's locus.d.ts again, after an engine update
   locus cook [--target <system>]       make the changed models quick to load, for this system or linux, windows or android
+  locus package [--target <system>] [--out <directory>] [--trial] [--key <keystore>]
+                                       make a finished game for linux, windows, android or android-x86_64; as a trial it
+                                       takes commands, and a keystore signs an APK that is given away
   locus tools [command]                the commands; of one, the schema of its arguments
   locus do [--engine <socket>] <json>  send one command, for example '{\"do\": \"status\"}'
   locus start [scene]                  start a headless engine that stays until quit
@@ -120,15 +123,51 @@ fn new(directory: &str, language: &Language) -> Result<(), String> {
 }
 
 fn cook(target: Option<&str>) -> Result<(), String> {
-    // For Android it compiles the scripts.
-    if target == Some("android") {
-        ask_for_trust()?;
-    }
     let done = locus_project::cook(&program()?, ".".as_ref(), target);
     match done.map_err(|error| error.to_string())? {
         true => Ok(()),
         false => Err("not all was cooked".into()),
     }
+}
+
+fn package(mut args: &[&str]) -> Result<(), String> {
+    let mut wish = Wish {
+        target: &TARGETS[0],
+        out: None,
+        trial: false,
+        key: None,
+    };
+    loop {
+        args = match args {
+            [] => break,
+            ["--trial", rest @ ..] => {
+                wish.trial = true;
+                rest
+            }
+            ["--target", name, rest @ ..] => {
+                let known = TARGETS.iter().find(|target| target.name == *name);
+                wish.target = known.ok_or_else(|| {
+                    let names = TARGETS.each_ref().map(|target| target.name).join(", ");
+                    format!("there is no target {name:?}, only {names}")
+                })?;
+                rest
+            }
+            ["--out", place, rest @ ..] => {
+                wish.out = Some(place.as_ref());
+                rest
+            }
+            ["--key", file, rest @ ..] => {
+                wish.key = Some(file.as_ref());
+                rest
+            }
+            _ => return Err(USAGE.into()),
+        };
+    }
+    // It compiles the scripts.
+    ask_for_trust()?;
+    let made = locus_project::package(&program()?, ".".as_ref(), &wish);
+    println!("{}", made.map_err(|error| error.to_string())?.display());
+    Ok(())
 }
 
 /// Before an engine is started: asks who sits there whether a project that is not from here may run its code. Without
@@ -193,6 +232,7 @@ fn run(engines: &Engines, args: &[&str]) -> Result<(), String> {
             .map_err(|error| error.to_string())?,
         ["cook"] => cook(None)?,
         ["cook", "--target", target] => cook(Some(target))?,
+        ["package", args @ ..] => package(args)?,
         ["tools"] => tools(),
         ["tools", name] => {
             let described = command::all()

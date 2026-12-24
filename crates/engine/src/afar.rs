@@ -13,12 +13,13 @@ use bevy::mesh::{AttributeQuantization, Indices, MeshAttributeCompressionFlags};
 use bevy::mesh::{MeshCompressionArgs, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use locus_cook::far::views::{Views, frame, side};
-use locus_cook::far::{Simple, Still};
+use locus_cook::still::{self, Simple, Still, Views, frame, side};
 
 use crate::instance::{Stamp, stamp};
 use crate::material::{self, MaterialFile};
 use crate::model::{self, ASSETS, Part};
+#[cfg(feature = "tools")]
+use crate::player::is_packed;
 use crate::script::Project;
 use crate::terrain::{Drafts, Files};
 
@@ -299,12 +300,8 @@ impl Studio {
             let Ok(picture) = image::open(path) else {
                 return Vec3::ONE;
             };
-            let picture = picture.thumbnail(64, 64).into_rgb8();
-            let texels = picture.pixels().map(|texel| {
-                let [r, g, b] = texel.0;
-                Color::srgb_u8(r, g, b).to_linear().to_vec3()
-            });
-            texels.sum::<Vec3>() / (picture.width() * picture.height()) as f32
+            let [r, g, b] = locus_cook::mean(&picture);
+            Color::srgb_u8(r, g, b).to_linear().to_vec3()
         })
     }
 
@@ -323,7 +320,14 @@ impl Studio {
         let name = model::name_of(path);
         let stamp = self.note(&name);
         let read = || {
-            let still = locus_cook::still(&self.project, &model::name_of(file), scene);
+            let file = model::name_of(file);
+            #[cfg(feature = "tools")]
+            let still = match is_packed(&self.project) {
+                true => still::unpack(&self.project, &file, scene),
+                false => locus_cook::still(&self.project, &file, scene),
+            };
+            #[cfg(not(feature = "tools"))]
+            let still = still::unpack(&self.project, &file, scene);
             Some(Arc::new(still.ok()??))
         };
         let still = self.shared.models.get(&name, stamp, read)?;

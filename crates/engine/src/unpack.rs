@@ -7,20 +7,19 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
 
-/// Among the assets, and kept beside the project: the scene to start with, then a line for each file with its hash and its
-/// path, as `sha256sum` writes them.
+/// Among the assets, and kept beside the project: a line for each file with its hash and its path.
 pub const LIST: &str = "files";
 
 /// Of each file its hash, by its path.
 fn hashes(list: &str) -> BTreeMap<&str, &str> {
-    (list.lines().skip(1))
+    (list.lines())
         .filter_map(|line| line.split_once("  "))
         .map(|(hash, path)| (path, hash))
         .collect()
 }
 
-/// Brings `project` to what the APK holds, and gives the scene to start with. Files that the game or the player made stay.
-pub fn unpack<R: Read>(project: &Path, open: impl Fn(&str) -> io::Result<R>) -> io::Result<String> {
+/// Brings `project` to what the APK holds. Files that the game or the player made stay.
+pub fn unpack<R: Read>(project: &Path, open: impl Fn(&str) -> io::Result<R>) -> io::Result<()> {
     let mut list = String::new();
     open(LIST)?.read_to_string(&mut list)?;
     let kept = project.with_extension(LIST);
@@ -48,7 +47,7 @@ pub fn unpack<R: Read>(project: &Path, open: impl Fn(&str) -> io::Result<R>) -> 
         }
         fs::write(kept, &list)?;
     }
-    Ok(list.lines().next().unwrap_or_default().into())
+    Ok(())
 }
 
 #[cfg(test)]
@@ -75,25 +74,25 @@ mod tests {
         let first = [
             (
                 LIST,
-                "a.bsn\n1  a.bsn\n1  assets/gone.png\n1  .locus/my rock.glb\n",
+                "1  a.bsn\n1  assets/gone.png\n1  .locus/my rock.glb\n",
             ),
             ("project/a.bsn", "scene"),
             ("project/assets/gone.png", "picture"),
             ("project/.locus/my rock.glb", "rock"),
         ];
-        assert_eq!(unpack(&first).unwrap(), "a.bsn");
+        unpack(&first).unwrap();
         assert_eq!(read(".locus/my rock.glb").as_deref(), Some("rock"));
         fs::write(project.join("input.user.json"), "{}").unwrap();
-        assert_eq!(unpack(&first).unwrap(), "a.bsn");
+        unpack(&first).unwrap();
         assert_eq!(*opened.borrow(), [LIST], "all is there already");
 
         let second = [
-            (LIST, "b.bsn\n2  a.bsn\n1  .locus/my rock.glb\n1  b.bsn\n"),
+            (LIST, "2  a.bsn\n1  .locus/my rock.glb\n1  b.bsn\n"),
             ("project/a.bsn", "other"),
         ];
         assert!(unpack(&second).is_err(), "b.bsn is missing");
         let whole = [second[0], second[1], ("project/b.bsn", "new"), first[3]];
-        assert_eq!(unpack(&whole).unwrap(), "b.bsn");
+        unpack(&whole).unwrap();
         assert_eq!(read("a.bsn").as_deref(), Some("other"));
         assert_eq!(read("b.bsn").as_deref(), Some("new"));
         assert_eq!(read("assets/gone.png"), None);

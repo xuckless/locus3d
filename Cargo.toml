@@ -10,7 +10,7 @@ license = "Apache-2.0"
 repository = "https://github.com/xuckless/locus3d"
 
 [workspace.dependencies]
-locus-cook = { path = "crates/cook" }
+locus-cook = { path = "crates/cook", default-features = false }
 locus-project = { path = "crates/project" }
 locus-protocol = { path = "crates/protocol" }
 locus-soft = { path = "crates/soft" }
@@ -66,7 +66,7 @@ unic-langid = "0.9"
 bevy_enhanced_input = { version = "0.27", default-features = false }
 # The two script hosts. V8's build downloads its prebuilt library, about 42 MB.
 v8 = "=158.1.0"
-wasmtime = { version = "=52.0.1", default-features = false, features = ["addr2line", "backtrace", "component-model", "cranelift", "demangle", "parallel-compilation", "runtime", "std"] }
+wasmtime = { version = "=52.0.1", default-features = false, features = ["addr2line", "backtrace", "component-model", "demangle", "runtime", "std"] }
 wit-component = "=0.264.0"
 wit-parser = "=0.264.0"
 swc_common = "=28.0.0"
@@ -92,6 +92,14 @@ ash = "0.38"
 wgpu = { version = "30", default-features = false, features = ["vulkan"] }
 
 # Bevy is unplayable unoptimised: dependencies are optimised, our code stays quick to compile.
+# Of the program that plays finished games: small, as phones download it. It unwinds, as Bevy catches the panics of what
+# loads a broken file.
+[profile.player]
+inherits = "release"
+codegen-units = 1
+lto = "thin"
+strip = true
+
 [profile.dev]
 opt-level = 1
 [profile.dev.package."*"]

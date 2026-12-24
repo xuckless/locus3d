@@ -216,6 +216,7 @@ fn looks<'a>(
 
 /// Cooks the pictures of the surfaces of all terrains in the project's scenes and their cells, as a phone would take minutes
 /// for it. Tells of each scene for which that fails.
+#[cfg(feature = "tools")]
 pub fn cook_all(
     world: &World,
     project: &Path,

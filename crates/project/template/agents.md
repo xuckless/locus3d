@@ -350,6 +350,14 @@ locus do '{"do": "replay", "path": "jump.replay.jsonl"}'   # {"ticks": 60, "same
 locus do '{"do": "quit"}'
 ```
 
+## A finished game
+
+`locus package` makes one for somebody who has nothing of the engine: in `.locus/packages`, or where `--out` says, a directory with a program and its files for `--target linux` or `windows`, and an APK for `android` (`android-x86_64` for an emulator). Everything is cooked and compiled beforehand; Markdown, playtests, `saves` and what begins with a dot are left out, and so is every picture that is only in cooked ones. Fonts, sounds and pictures of others bring licences of their own: put those texts beside them, and they go along. With `--trial` it takes commands as an engine does, so that you can look into it; never give that one away. The APK is signed with a key that proves nothing, unless `--key` names a keystore; `apksigner` asks for its password itself.
+
+`game.json` beside this file says the rest, and may leave anything out: `{"name": "Coin Run", "id": "com.example.coinrun", "scene": "scenes/main.bsn", "version": 1}`. Android knows a game by its `id` for ever, and takes a new APK only with a `version` at least as high and the same key. Saved games are in the player's own directory, in Linux `~/.local/share/<name>`.
+
+It needs a program that plays games there (`LOCUS_PLAYERS` names their directory, else `players` beside `locus`). `tools/player.sh` in the engine's repository builds one for each system. TypeScript does not run on Android yet; Rust scripts do.
+
 ## Mistakes agents make
 
 - Editing while the game plays or is paused: `stop` takes it all back. Stop first, then edit and save.

@@ -1,5 +1,8 @@
 //! The engine: Bevy and Avian set up the way every locus3d process runs them, and the commands that drive it.
 
+// What only the tools need is left standing, rather than marked piece by piece.
+#![cfg_attr(not(feature = "tools"), allow(dead_code, unused_imports))]
+
 pub mod action;
 mod afar;
 #[cfg(target_os = "android")]
@@ -37,7 +40,10 @@ mod mode;
 pub mod model;
 pub mod nav;
 pub mod origin;
+#[cfg(feature = "tools")]
+pub mod pack;
 mod picture;
+pub mod player;
 mod pointer;
 pub mod preview;
 pub mod ragdoll;
@@ -63,6 +69,7 @@ pub mod trust;
 #[cfg(any(test, target_os = "android"))]
 mod unpack;
 mod upscale;
+#[cfg(feature = "tools")]
 pub mod view;
 mod words;
 
@@ -193,6 +200,7 @@ impl Plugin for EnginePlugin {
             // Nobody plays here, and a gamepad that lies about must not disturb a playtest.
             Screen::Headless | Screen::NoGpu => plugins.disable::<GilrsPlugin>(),
         };
+        #[cfg(feature = "tools")]
         if self.screen == Screen::Editor {
             app.insert_resource(view::vulkan_settings());
         }

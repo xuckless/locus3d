@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use glam::Vec3;
 use gltf::Semantic;
 use image::{ImageFormat, RgbaImage};
-use locus_cook::far::Views;
+use locus_cook::still::Views;
 use locus_cook::{Did, Format, Report, cook, cook_all};
 use serde_json::{Value, json};
 use tempfile::TempDir;

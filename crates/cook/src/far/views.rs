@@ -6,25 +6,12 @@ use glam::{Vec2, Vec3, vec2};
 use rayon::prelude::*;
 
 use super::{Heap, srgb};
+use crate::still::{SIDE, Views, frame, side};
 
-/// Texels of one side, which has a quarter of the picture.
-const SIDE: usize = 128;
 /// Along a texel, when it is drawn.
 const FINER: usize = 4;
 /// The smallest version has so many texels of one side: in smaller ones the four would run into each other.
 const LEAST: usize = 8;
-/// What is left free around it, as a part of its size.
-const MARGIN: f32 = 0.02;
-
-/// Pictures of four sides in one: from the front (+Z) and from the right (+X), and in the lower half from behind and from
-/// the left.
-pub struct Views {
-    /// The largest first, each half as wide as the one before; four bytes a texel. The colours are in sRGB, with what is
-    /// there in alpha: from a half on, as much of it as there is of the model.
-    pub colors: Vec<Vec<u8>>,
-    /// Which way it faces, for a square seen from its front: to its right, up, and towards who looks.
-    pub normals: Vec<Vec<u8>>,
-}
 
 /// What of the model is at a texel: how much, and the colour and direction times that.
 #[derive(Clone, Copy, Default)]
@@ -52,24 +39,7 @@ impl Texel {
     }
 }
 
-/// Where a side looks from, and what is to its right.
-pub fn side(index: usize) -> [Vec3; 2] {
-    let towards = [Vec3::Z, Vec3::X, Vec3::NEG_Z, Vec3::NEG_X][index];
-    [towards, Vec3::Y.cross(towards)]
-}
-
-/// The square on which a side is shown: its middle, and half of its width and height.
-pub fn frame(index: usize, low: Vec3, high: Vec3) -> (Vec3, Vec2) {
-    let half = (high - low) / 2.0;
-    let [_, right] = side(index);
-    let size = vec2(half.dot(right.abs()), half.y) * (1.0 + 2.0 * MARGIN);
-    (low.midpoint(high), size.max(Vec2::splat(1e-4)))
-}
-
 impl Views {
-    /// The width of the whole.
-    pub const WIDTH: usize = SIDE * 2;
-
     pub(super) fn draw(heap: &Heap, low: Vec3, high: Vec3) -> Self {
         let sides: Vec<Vec<Texel>> = (0..4)
             .into_par_iter()
