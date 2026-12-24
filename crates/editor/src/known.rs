@@ -50,7 +50,7 @@ pub struct Branch {
 }
 
 /// The first of these types an entity has tells what it is, with an icon and a colour. A type the engine lacks is skipped.
-pub const ICONS: [(&str, &str, Tone); 28] = [
+pub const ICONS: [(&str, &str, Tone); 29] = [
     ("Instance", "clapperboard", Tone::Scene),
     ("Camera3d", "video", Tone::Camera),
     ("DirectionalLight", "sun", Tone::Light),
@@ -75,6 +75,7 @@ pub const ICONS: [(&str, &str, Tone); 28] = [
     ("Panel", "app-window", Tone::Scene),
     ("Socket", "puzzle", Tone::Model),
     ("Shots", "list-video", Tone::Camera),
+    ("Timeline", "chart-gantt", Tone::Camera),
     ("Trigger", "square-dashed", Tone::Body),
     ("RigidBody", "weight", Tone::Body),
     ("Shape", "shapes", Tone::Mesh),
@@ -82,7 +83,7 @@ pub const ICONS: [(&str, &str, Tone); 28] = [
 ];
 
 /// The other types that people meet often, for their sections in the inspector.
-const ASPECTS: [(&str, &str, Tone); 31] = [
+const ASPECTS: [(&str, &str, Tone); 32] = [
     ("Name", "tag", Tone::Quiet),
     ("Transform", "move-3d", Tone::Quiet),
     ("Visibility", "eye", Tone::Quiet),
@@ -93,6 +94,7 @@ const ASPECTS: [(&str, &str, Tone); 31] = [
     ("Follow", "crosshair", Tone::Camera),
     ("Orbit", "orbit", Tone::Camera),
     ("Showing", "monitor-play", Tone::Camera),
+    ("Passed", "timer", Tone::Camera),
     ("Mass", "dumbbell", Tone::Body),
     ("Joint", "bone", Tone::Body),
     ("Ragdoll", "bandage", Tone::Body),

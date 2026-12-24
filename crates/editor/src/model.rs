@@ -618,6 +618,12 @@ impl Model {
             },
             _ => return,
         };
+        self.stream(gesture, command, cx);
+        cx.notify();
+    }
+
+    /// Asks for the next edit of a gesture, as soon as the engine keeps up.
+    pub fn stream(&mut self, gesture: u64, command: Command, cx: &mut Context<Self>) {
         match std::mem::replace(&mut self.stream, Stream::Idle) {
             Stream::Waiting(asked) | Stream::Behind(asked, _) if asked == gesture => {
                 self.stream = Stream::Behind(gesture, command);
@@ -628,7 +634,6 @@ impl Model {
             }
             Stream::Waiting(_) | Stream::Idle => self.send(gesture, command, cx),
         }
-        cx.notify();
     }
 
     fn send(&mut self, gesture: u64, command: Command, cx: &mut Context<Self>) {
@@ -928,13 +933,15 @@ impl Model {
         .detach();
     }
 
-    /// Whether the project came from elsewhere and nobody has allowed it to run its code.
-    pub fn is_foreign(&self) -> bool {
-        (self.known.status.as_ref()).is_some_and(|status| !status.trusted)
+    /// The project's real place, if it came from elsewhere and nobody has allowed it to run its code.
+    pub fn foreign(&self) -> Option<PathBuf> {
+        let status = self.known.status.as_ref()?;
+        (!status.trusted).then_some(())?;
+        self.project.canonicalize().ok()
     }
 
     /// Lets it, from now on. The engine sees that by itself.
-    pub fn allow(&self) -> io::Result<()> {
+    pub fn allow(&self) -> io::Result<PathBuf> {
         Trusted::own().allow(&self.project)
     }
 

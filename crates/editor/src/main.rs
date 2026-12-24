@@ -10,6 +10,7 @@ mod docks;
 mod editor;
 mod engine;
 mod files;
+mod film;
 mod inspector;
 mod kept;
 mod keys;
