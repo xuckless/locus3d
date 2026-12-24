@@ -9,6 +9,7 @@ use locus_protocol::{CommandError, Hit, Id, Picked, Seen, Viewpoint};
 
 use crate::cameras;
 use crate::ids::{Ids, SceneId, owner};
+use crate::levels::Far;
 use crate::terrain::{self, Tile};
 
 /// The chosen entities, in the order they were chosen.
@@ -152,6 +153,9 @@ pub fn bounds(world: &World, ids: &[Id]) -> Result<(Vec3, Vec3), CommandError> {
         let count = points.len();
         let mut parts = vec![entity];
         while let Some(part) = parts.pop() {
+            if world.get::<Far>(part).is_some() {
+                continue;
+            }
             parts.extend(world.get::<Children>(part).into_iter().flatten());
             if let (Some(aabb), Some(place)) = (world.get(part), world.get(part)) {
                 points.extend(corners(aabb, place));
@@ -174,7 +178,13 @@ pub fn bounds(world: &World, ids: &[Id]) -> Result<(Vec3, Vec3), CommandError> {
 
 pub fn look(world: &mut World, from: Option<Viewpoint>) -> Result<Vec<Seen>, CommandError> {
     let sight = Sight::new(world, from)?;
-    let mut parts = world.query::<(Entity, &Aabb, &GlobalTransform, &InheritedVisibility)>();
+    type OfPart<'a> = (
+        Entity,
+        &'a Aabb,
+        &'a GlobalTransform,
+        &'a InheritedVisibility,
+    );
+    let mut parts = world.query_filtered::<OfPart, Without<Far>>();
     /// Of all parts of one entity.
     struct Extent {
         rect: Rect,
@@ -272,7 +282,7 @@ pub fn first_hit(world: &mut World, ray: Ray3d) -> Option<Hit> {
 fn first_mesh(world: &mut World, ray: Ray3d) -> Option<Hit> {
     let mut state = SystemState::<(
         MeshRayCast,
-        Query<(Option<&ChildOf>, Has<SceneId>), Without<Tile>>,
+        Query<(Option<&ChildOf>, Has<SceneId>), (Without<Tile>, Without<Far>)>,
     )>::new(world);
     let (entity, hit) = {
         let (mut rays, parents) = state.get(world).ok()?;

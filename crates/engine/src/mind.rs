@@ -361,6 +361,10 @@ fn begin_answer(
         });
     }
     let project = &world.resource::<Project>().0;
+    // The program there is none that could be started again.
+    if cfg!(target_os = "android") {
+        return Err("there are no models on Android yet, only recorded answers".into());
+    }
     let model = ModelFile::read(project)?;
     let model =
         model.ok_or_else(|| format!("the project has no model: there is no {}", worker::FILE))?;

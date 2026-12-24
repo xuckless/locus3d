@@ -11,8 +11,10 @@ use std::path::Path;
 use bevy::prelude::*;
 use bevy::render::render_resource::{TextureFormat, TextureViewDimension};
 use common::{Engine, command};
+use locus_cook::Format;
 use locus_engine::edit::Gesture;
 use locus_engine::script::Project;
+use locus_engine::terrain::cook_all;
 use locus_protocol::{Hit, Id, Mode, Reply};
 use serde_json::{Value, json};
 
@@ -752,4 +754,40 @@ fn a_split_is_taken_back_at_once() {
     engine.call(json!({"do": "redo"}));
     engine.refused(json!({"do": "get", "id": ground}));
     near(height(&mut engine, 0.0, 0.0), 16.0, "again");
+}
+
+#[test]
+fn the_ground_of_a_scene_is_cooked_for_a_target() {
+    let (mut engine, dir) = engine();
+    let project = dir.path();
+    for name in ["color", "rough"] {
+        let picture = image::RgbImage::from_pixel(8, 8, image::Rgb([9, 99, 200]));
+        picture
+            .save(project.join(format!("assets/{name}.png")))
+            .unwrap();
+    }
+    let material = json!({"pictures": {"color": "color.png", "roughness": "rough.png"}});
+    fs::write(
+        project.join("assets/moss.material.json"),
+        material.to_string(),
+    )
+    .unwrap();
+    let mut ground = terrain("slope.png", 32.0);
+    ground["Terrain"]["surfaces"] = json!([{"material": "moss.material.json"}, {"tile": 2}]);
+    engine.spawn(ground);
+    engine.call(json!({"do": "save", "path": project.join("hill.bsn")}));
+    let cook = || {
+        let mut told = Vec::new();
+        cook_all(engine.0.world(), project, Format::Astc, |report| {
+            told.push(report)
+        })
+        .unwrap();
+        let kitchen = locus_cook::kitchen(project, Format::Astc);
+        let made = locus_cook::files(&kitchen, &["ktx2"]).unwrap();
+        (told.len(), made.len())
+    };
+    // The colours with the roughness, and the normals with the occlusion, which come from the same picture.
+    assert_eq!(cook(), (0, 2));
+    fs::remove_file(project.join("assets/rough.png")).unwrap();
+    assert_eq!(cook().0, 1, "it is told what is missing");
 }

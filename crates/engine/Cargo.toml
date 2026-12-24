@@ -28,14 +28,21 @@ serde_json.workspace = true
 strsim.workspace = true
 swc_common.workspace = true
 swc_ts_fast_strip.workspace = true
-v8.workspace = true
-wasmtime.workspace = true
 ureq.workspace = true
+wasmtime.workspace = true
 wit-component.workspace = true
 wgpu.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 rustix = { version = "1", features = ["process"] }
+
+# V8 has no prebuilt library for Android (TODO.md, phase 4), and its build script would fetch an NDK to make one.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+v8.workspace = true
+
+# A NativeActivity needs no Java.
+[target.'cfg(target_os = "android")'.dependencies]
+bevy = { workspace = true, features = ["android-native-activity"] }
 
 [dev-dependencies]
 schemars.workspace = true

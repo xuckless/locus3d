@@ -14,6 +14,7 @@ use rayon::prelude::*;
 
 use super::tiles::Name;
 use super::{Ground, Land, Lands};
+use crate::levels::{Far, Levels};
 use crate::model::{self, Model, Part};
 use crate::shape::{self, Solid};
 
@@ -97,7 +98,7 @@ struct Piece {
 }
 
 enum What {
-    Seen(Mesh3d, MeshMaterial3d<StandardMaterial>),
+    Seen(Mesh3d, MeshMaterial3d<StandardMaterial>, Option<Levels>),
     Felt(Collider),
 }
 
@@ -176,9 +177,11 @@ fn show_model(world: &mut World, entity: Entity, visibility: Visibility) {
 fn pieces(world: &World, entity: Entity) -> Vec<Piece> {
     let mut pieces = Vec::new();
     for (part, at) in below(world, entity) {
-        let look = world.get::<Mesh3d>(part).zip(world.get(part));
-        if let Some((mesh, material)) = look.filter(|_| world.get::<Part>(part).is_some()) {
-            let what = What::Seen(mesh.clone(), MeshMaterial3d::clone(material));
+        let look = model::first_mesh(world, part).zip(world.get(part));
+        let is_part = world.get::<Part>(part).is_some() && world.get::<Far>(part).is_none();
+        if let Some((mesh, material)) = look.filter(|_| is_part) {
+            let (mesh, levels) = (Mesh3d(mesh.clone()), world.get(part).cloned());
+            let what = What::Seen(mesh, MeshMaterial3d::clone(material), levels);
             pieces.push(Piece { at, what });
         }
         if world.get::<Solid>(part).is_some()
@@ -283,8 +286,11 @@ fn spawn(
         // As a `Part` it does not count for what the scene is made of.
         let mut made = world.spawn((Copied, Part, ChildOf(entity), place, Visibility::Inherited));
         match &piece.what {
-            What::Seen(mesh, material) => {
+            What::Seen(mesh, material, levels) => {
                 made.insert((mesh.clone(), material.clone()));
+                if let Some(levels) = levels {
+                    made.insert(levels.clone());
+                }
                 if scatter.sight > 0.0 {
                     let fades = scatter.sight * 0.9..scatter.sight;
                     made.insert(VisibilityRange {
