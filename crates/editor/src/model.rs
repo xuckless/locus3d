@@ -333,7 +333,7 @@ impl Model {
         self.reading = Reading::Busy;
         self.read_scripts(cx);
         let run = self.run;
-        let fetch = (ICONS.iter().map(|(name, _)| name.to_string()))
+        let fetch = (ICONS.iter().map(|(name, ..)| name.to_string()))
             .filter(|name| self.known.has_type(name))
             .collect();
         let entities = self.ask(

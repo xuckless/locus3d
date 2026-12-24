@@ -6,6 +6,8 @@ use std::{
     time::SystemTime,
 };
 
+use crate::look::Tone;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Folder,
@@ -18,20 +20,33 @@ pub enum Kind {
     Other,
 }
 
-/// Each kind's icon and file extensions. A new kind of file is a new row.
-const KINDS: [(Kind, &str, &[&str]); 8] = [
-    (Kind::Folder, "folder", &[]),
-    (Kind::Scene, "clapperboard", &["bsn"]),
-    (Kind::Model, "package", &["glb", "gltf"]),
-    (Kind::Script, "file-code", &["ts", "js", "rs"]),
-    (Kind::Image, "image", &["png", "jpg", "jpeg", "webp"]),
-    (Kind::Sound, "music", &["ogg", "wav", "mp3", "flac"]),
+type Row = (Kind, &'static str, Tone, &'static [&'static str]);
+
+/// Each kind's icon, colour and file extensions. A new kind of file is a new row.
+const KINDS: [Row; 8] = [
+    (Kind::Folder, "folder", Tone::Quiet, &[]),
+    (Kind::Scene, "clapperboard", Tone::Scene, &["bsn"]),
+    (Kind::Model, "package", Tone::Model, &["glb", "gltf"]),
+    (Kind::Script, "file-code", Tone::Script, &["ts", "js", "rs"]),
+    (
+        Kind::Image,
+        "image",
+        Tone::Picture,
+        &["png", "jpg", "jpeg", "webp"],
+    ),
+    (
+        Kind::Sound,
+        "music",
+        Tone::Sound,
+        &["ogg", "wav", "mp3", "flac"],
+    ),
     (
         Kind::Text,
         "file-text",
+        Tone::Quiet,
         &["md", "txt", "json", "jsonl", "toml"],
     ),
-    (Kind::Other, "file", &[]),
+    (Kind::Other, "file", Tone::Quiet, &[]),
 ];
 
 /// What a scan leaves out, beside hidden files: made by tools, and large.
@@ -63,12 +78,13 @@ impl Kind {
                 .as_deref()
                 .is_some_and(|e| extensions.contains(&e))
         };
-        (KINDS.iter().find(|(_, _, extensions)| is(extensions))).map_or(Self::Other, |row| row.0)
+        (KINDS.iter().find(|(.., extensions)| is(extensions))).map_or(Self::Other, |row| row.0)
     }
 
-    pub fn icon(self) -> &'static str {
+    pub fn icon(self) -> (&'static str, Tone) {
         let row = KINDS.iter().find(|(kind, ..)| *kind == self);
-        row.expect("every kind has a row, which a test checks").1
+        let (_, image, tone, _) = row.expect("every kind has a row, which a test checks");
+        (image, *tone)
     }
 }
 
@@ -201,8 +217,8 @@ mod tests {
 
     #[test]
     fn kinds_have_rows_and_icons() {
-        for (kind, icon, extensions) in KINDS {
-            assert_eq!(kind.icon(), icon, "{kind:?} twice");
+        for (kind, icon, tone, extensions) in KINDS {
+            assert_eq!(kind.icon(), (icon, tone), "{kind:?} twice");
             assert!(parallax::icons::lookup(icon).is_some(), "no icon {icon}");
             for extension in extensions {
                 assert_eq!(Kind::of(Path::new(&format!("a.{extension}"))), kind);

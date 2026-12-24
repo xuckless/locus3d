@@ -23,8 +23,9 @@ use parallax::{
 use crate::{
     actions::{Act, Do},
     files::{self, File, Kind, Listing},
+    look::{BOX, FIELD, ICON, INNER, LARGE_ICON, PICTURE, SMALL_ICON, TILE, Tone, WORDS},
     model::{Model, Refused, ShowText},
-    panel::{BOX, carried, dock_panel, empty, small_field},
+    panel::{bar, carried, dock_panel, empty, small_field},
     project,
     source::Spot,
 };
@@ -33,7 +34,6 @@ use crate::{
 const LOOK: Duration = Duration::from_secs(1);
 /// The most pixels a thumbnail has on a side, for screens of twice the density.
 const THUMBNAIL: u32 = 112;
-const TILE: Pixels = px(92.);
 /// The row of a file's menu that only texts have.
 const EXTERNAL: &str = "Open in External Editor";
 
@@ -350,7 +350,7 @@ impl Assets {
             .map(|(title, image, does)| {
                 let (assets, file) = (cx.entity(), file.clone());
                 MenuItem::new(title)
-                    .leading(move |_, _| icon(image).size(px(14.)))
+                    .leading(move |_, _| icon(image).size(ICON))
                     .on_select(move |window, cx| {
                         assets.update(cx, |assets, cx| does(assets, &file, window, cx));
                     })
@@ -359,7 +359,6 @@ impl Assets {
     }
 
     fn tile(&self, file: &File, cx: &mut Context<Self>) -> AnyElement {
-        let colors = cx.theme().colors;
         let selected = self.selected.as_ref() == Some(&file.path);
         let name = SharedString::from(file.name());
         let id = SharedString::from(file.path.to_string_lossy().into_owned());
@@ -368,11 +367,14 @@ impl Assets {
             Some(image) => img(image)
                 .max_w_full()
                 .max_h_full()
-                .rounded(px(3.))
+                .rounded(INNER)
                 .into_any_element(),
-            None => (icon(file.kind.icon()).size(px(32.)))
-                .color(colors.muted_foreground)
-                .into_any_element(),
+            None => {
+                let (image, tone) = file.kind.icon();
+                (icon(image).size(LARGE_ICON))
+                    .color(tone.of(cx))
+                    .into_any_element()
+            }
         };
         let renaming = self
             .renaming
@@ -387,10 +389,10 @@ impl Assets {
             .items_center()
             .gap_1()
             .p_1()
-            .rounded(px(6.))
+            .rounded(FIELD)
             .map(|this| match selected {
-                true => this.bg(colors.selection),
-                false => this.hover(|style| style.bg(colors.accent.opacity(0.6))),
+                true => this.bg(Tone::Accent.faint(cx)),
+                false => this.hover(|style| style.bg(Tone::Raised.of(cx))),
             })
             .child(
                 div()
@@ -398,7 +400,11 @@ impl Assets {
                     .items_center()
                     .justify_center()
                     .w_full()
-                    .h(px(56.))
+                    .h(PICTURE)
+                    .rounded(INNER)
+                    .when(file.kind != Kind::Folder, |this| {
+                        this.bg(Tone::Ground.of(cx))
+                    })
                     .child(picture),
             )
             .child(match renaming {
@@ -462,7 +468,7 @@ impl Assets {
             let folder = step.to_path_buf();
             Button::new(("step", index))
                 .when(index > 0, |button| {
-                    button.icon(icon("chevron-right").size(px(12.)))
+                    button.icon(icon("chevron-right").size(SMALL_ICON))
                 })
                 .label(label)
                 .variant(ButtonVariant::Ghost)
@@ -498,19 +504,11 @@ fn thumbnail(path: &Path) -> Option<Arc<RenderImage>> {
 impl Render for Assets {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.draw(cx);
-        let border = cx.theme().colors.border;
         let words = self.search.read(cx).text().to_string();
         let shown: Vec<File> = (self.listing.shown(&self.folder, &words).into_iter())
             .cloned()
             .collect();
-        let bar = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .p_1()
-            .border_b_1()
-            .border_color(border)
+        let bar = bar()
             .child(
                 div()
                     .flex()
@@ -520,17 +518,16 @@ impl Render for Assets {
                     .children(self.way(cx)),
             )
             .when(self.listing.cut, |this| {
-                let muted = cx.theme().colors.muted_foreground;
                 this.child(
                     div()
                         .text_xs()
-                        .text_color(muted)
+                        .text_color(Tone::Quiet.of(cx))
                         .child("Too many files: not all are here"),
                 )
             })
             .child(
                 Button::new("new-folder")
-                    .icon(icon("folder-plus").size(px(16.)))
+                    .icon(icon("folder-plus").size(ICON))
                     .accessibility_label("New Folder")
                     .variant(ButtonVariant::Ghost)
                     .size(ControlSize::Small)
@@ -539,19 +536,22 @@ impl Render for Assets {
             .child(
                 // As high as the buttons beside it, not as a page's.
                 SearchBar::new("search", &self.search)
-                    .w(px(200.))
+                    .w(WORDS * 0.75)
                     .min_h(BOX)
                     .px_2()
                     .gap_1()
-                    .part(SearchBarPart::Leading, |style| style.size(px(14.)))
+                    .part(SearchBarPart::Leading, |style| style.size(ICON))
                     .part(SearchBarPart::Input, |style| style.h(BOX).py_0()),
             );
         let nothing = match words.trim().is_empty() {
-            true => "This folder is empty",
-            false => "No file here has that in its name",
+            true => (
+                "folder-open",
+                "This folder is empty. Copy models, pictures, sounds and scripts into it.",
+            ),
+            false => ("search", "No file here has that in its name"),
         };
         let content = match shown.is_empty() {
-            true => empty(nothing, cx).into_any_element(),
+            true => empty(nothing.0, nothing.1, cx).into_any_element(),
             false => ScrollView::new("files")
                 .size_full()
                 .child(

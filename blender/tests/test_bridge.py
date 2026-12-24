@@ -224,6 +224,36 @@ class Bridge(unittest.TestCase):
         _, report = self.job(blend)
         self.assertEqual(report["files"][0]["state"], "unchanged")
 
+    def test_a_character_of_a_studio(self):
+        code, report = self.job(self.make("studio"))
+        self.assertEqual(code, 0, report)
+        row = report["files"][0]
+        gltf, _ = read(self.project / "assets/models/studio.glb")
+        nodes = {node["name"]: node for node in gltf["nodes"]}
+        materials = {material["name"]: material for material in gltf["materials"]}
+        meshes = {mesh["name"]: mesh for mesh in gltf["meshes"]}
+        targets = [gltf["accessors"][target["POSITION"]] for target in meshes["Lashes"]["primitives"][0]["targets"]]
+        moved = {animation["name"]: {channel["target"]["path"] for channel in animation["channels"]} for animation in gltf["animations"]}
+        rows = [
+            ("both halves, with a shape key", bounds(gltf, "Lashes"), ([-2.5, -0.5, -0.5], [2.5, 0.5, 0.5])),
+            ("which moves both", [(target["min"], target["max"]) for target in targets], [([0, -1, 0], [0, -1, 0])]),
+            ("by its name", meshes["Lashes"]["extras"]["targetNames"], ["Blink"]),
+            ("and its action", moved.get("Wink"), {"weights"}),
+            ("a driver of a shape key", [round(weight, 4) for weight in meshes["Lid"]["weights"]], [0.5]),
+            ("an action with a lost bone", "translation" in moved.get("Sneer", ()), True),
+            ("nothing that is off", "Spare" in nodes, False),
+            ("glass is nearly clear", round(materials["Cornea"]["pbrMetallicRoughness"]["baseColorFactor"][3], 3), 0.1),
+            ("partly clear", materials["Veil"]["pbrMetallicRoughness"]["baseColorFactor"][3], 0.25),
+            ("both blend", {materials[name].get("alphaMode") for name in ("Cornea", "Veil")}, {"BLEND"}),
+            ("one of two outputs", materials["Hair"]["pbrMetallicRoughness"]["baseColorFactor"], [1, 0, 0, 1]),
+            ("no strands without a direction", "KHR_materials_anisotropy" in materials["Hair"].get("extensions", {}), False),
+            ("tiles become one picture", row["baked"], ["Skin on Skin: Base Color"]),
+            ("on the only map", {name for name in meshes["Skin"]["primitives"][0]["attributes"] if name[:3] == "TEX"}, {"TEXCOORD_0"}),
+        ]
+        for what, found, expected in rows:
+            with self.subTest(what):
+                self.assertEqual(found, expected)
+
     def test_which_files_come_of_a_blend(self):
         rows = [
             ("plain", {"plain": {"Thing"}}),
@@ -296,7 +326,7 @@ class Bridge(unittest.TestCase):
         for part in (
             "unit scale is 0.01",
             "lost.png is missing",
-            "can't be applied to shape keys",
+            "shape keys come out of them with different vertices",
             "no component 'RigidBdy'; close to it: RigidBody",
             "Lens.fov must be a number",
             "Solid must be one of AsSeen, Of",

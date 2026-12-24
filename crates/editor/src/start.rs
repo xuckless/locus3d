@@ -7,6 +7,7 @@ use std::{
 
 use locus_project::{Language, RUST, TYPESCRIPT};
 use parallax::{
+    gpui::{FontWeight, transparent_black},
     icons::icon,
     prelude::*,
     widgets::{
@@ -19,12 +20,35 @@ use parallax::{
 
 use crate::{
     editor::{choose_directory, frame, warn},
+    look::{CARD, FIELD, GAP, ICON, MARK, PAGE, SMALL_ICON, Tone, WORDS, glyph, mark},
     project::{self, Entry},
     shell::Shell,
 };
 
 /// What the first script of a new project can be written in.
 const LANGUAGES: [(&str, &Language); 2] = [("TypeScript", &TYPESCRIPT), ("Rust", &RUST)];
+
+/// For who has no project yet.
+const FIRST: [(&str, Tone, &str, &str); 3] = [
+    (
+        "folder-plus",
+        Tone::Model,
+        "Create a project",
+        "Give it a name on the right. It begins with a small scene and a player that runs and jumps.",
+    ),
+    (
+        "play",
+        Tone::Accent,
+        "Play it",
+        "F5 starts the game in the view, F8 stops it and puts everything back.",
+    ),
+    (
+        "file-code",
+        Tone::Script,
+        "Change it while it runs",
+        "Open a script from the assets. What you save is in the game at once.",
+    ),
+];
 
 pub struct Start {
     shell: Entity<Shell>,
@@ -111,7 +135,7 @@ impl Start {
     fn row(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> ListRow {
         let (open, forgotten) = (entry.project.clone(), entry.project.clone());
         let forget = Button::new(("forget", index))
-            .icon(icon("x").size(px(14.)))
+            .icon(icon("x").size(SMALL_ICON))
             .accessibility_label("Take off this list")
             .variant(ButtonVariant::Ghost)
             .size(ControlSize::Small)
@@ -126,9 +150,13 @@ impl Start {
                 }
             }));
         ListRow::new(("project", index))
-            .leading(icon("folder").size(px(18.)))
+            .leading(icon("folder").size(ICON * 1.25).color(Tone::Quiet.of(cx)))
             .title(project::name(&entry.project))
             .subtitle(entry.project.display().to_string())
+            .part(ListPart::Row, {
+                let raised = Tone::Raised.of(cx);
+                move |style| style.bg(raised).rounded(FIELD)
+            })
             .part(ListPart::Subtitle, |style| style.truncate())
             .trailing(forget)
             // It may be on a disk that is not there now.
@@ -142,40 +170,45 @@ impl Start {
 impl Render for Start {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entries = self.shell.read(cx).recent.entries.clone();
-        let colors = cx.theme().colors;
-        let head = |text: &'static str| {
+        let (quiet, panel) = (Tone::Quiet.of(cx), Tone::Panel.of(cx));
+        let head = |text: &'static str| div().text_sm().text_color(quiet).child(text);
+        let card = || {
             div()
-                .text_sm()
-                .text_color(colors.muted_foreground)
-                .child(text)
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_5()
+                .rounded(CARD)
+                .bg(panel)
         };
         let rows: Vec<_> = (entries.iter().enumerate())
             .map(|(index, entry)| self.row(index, entry, cx))
             .collect();
-        let recent = div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(head("Recent projects"))
-            .child(match rows.is_empty() {
-                true => div()
-                    .text_sm()
-                    .child("The projects you open are listed here.")
-                    .into_any_element(),
-                false => ScrollView::new("projects")
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        List::new("projects-list")
-                            .accessibility_label("Recent projects")
-                            .separators(Separators::None)
-                            .section(ListSection::new("recent").rows(rows)),
-                    )
-                    .into_any_element(),
-            });
+        let left = card().flex_1().min_w_0().map(|this| match rows.is_empty() {
+            true => this.child(head("What to do first")).children(FIRST.map(
+                |(image, tone, title, about)| {
+                    div()
+                        .flex()
+                        .gap_3()
+                        .py_1()
+                        .child(div().pt_0p5().child(glyph(image, tone, cx)))
+                        .child(
+                            (div().flex_1().min_w_0())
+                                .child(title)
+                                .child(div().text_sm().text_color(quiet).child(about)),
+                        )
+                },
+            )),
+            false => this.child(head("Recent projects")).child(
+                ScrollView::new("projects").flex_1().min_h_0().child(
+                    List::new("projects-list")
+                        .accessibility_label("Recent projects")
+                        .separators(Separators::None)
+                        .part(ListPart::Section, |style| style.bg(transparent_black()))
+                        .section(ListSection::new("recent").rows(rows)),
+                ),
+            ),
+        });
         let place = match self.wanted(cx) {
             Some(project) => project.display().to_string(),
             None => self.within.display().to_string(),
@@ -191,12 +224,9 @@ impl Render for Start {
                     cx.notify();
                 });
             });
-        let new = div()
-            .w(px(320.))
+        let new = card()
+            .w(WORDS * 1.25)
             .flex_none()
-            .flex()
-            .flex_col()
-            .gap_2()
             .child(head("New project"))
             .child(self.name.clone())
             .child(languages)
@@ -210,7 +240,7 @@ impl Render for Start {
                             .flex_1()
                             .min_w_0()
                             .text_xs()
-                            .text_color(colors.muted_foreground)
+                            .text_color(quiet)
                             .child(place),
                     )
                     .child(
@@ -237,8 +267,7 @@ impl Render for Start {
                     .disabled(self.making || self.wanted(cx).is_none())
                     .on_click(cx.listener(|start, _, window, cx| start.create(window, cx))),
             )
-            .child(div().h(px(16.)))
-            .child(head("On this computer"))
+            .child(div().h_px().bg(Tone::Line.of(cx)))
             .child(
                 Button::new("open")
                     .label("Open Project…")
@@ -254,21 +283,39 @@ impl Render for Start {
                         );
                     })),
             );
-        let content = div().size_full().flex().justify_center().p_8().child(
-            div()
-                .w_full()
-                .max_w(px(900.))
-                .flex()
-                .gap_8()
-                .child(recent)
-                .child(new),
-        );
+        let name = div()
+            .flex()
+            .items_center()
+            .gap_4()
+            .child(mark(MARK, cx))
+            .child(
+                div()
+                    .child((div().text_2xl().font_weight(FontWeight::SEMIBOLD)).child("locus3d"))
+                    .child(head("Make 3D games, by hand, by script or with an agent")),
+            );
+        let content = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_8()
+            .p_8()
+            .child(div().w_full().max_w(PAGE).child(name))
+            .child(
+                (div().w_full().max_w(PAGE).max_h(PAGE * 0.5).min_h_0())
+                    .flex()
+                    .gap(GAP)
+                    .child(left)
+                    .child(new),
+            );
         let title = div()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
-            .text_sm();
-        frame(title.child("locus3d"), content, window)
+            .text_sm()
+            .text_color(quiet);
+        frame(title.child("Projects"), content, window)
     }
 }

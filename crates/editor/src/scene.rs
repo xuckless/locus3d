@@ -20,9 +20,10 @@ use crate::{
     actions::Act,
     assets::{Asset, OpenScene},
     editor::action_item,
-    known::{Branch, ICONS, Known, label},
+    known::{Branch, Known, entity_icon, label},
+    look::{FIELD, FOLD, ICON, INDENT, ROW, SMALL_ICON, Tone, glyph},
     model::Model,
-    panel::{ROW, carried, dock_panel, empty, small_field},
+    panel::{bar, carried, dock_panel, empty, small_field},
 };
 
 type Preset = (
@@ -60,9 +61,6 @@ const PRESETS: [Preset; 9] = [
     ("Point Light", "lightbulb", &[("PointLight", "{}")]),
     ("Spot Light", "lamp", &[("SpotLight", "{}")]),
 ];
-
-/// How far a level of the tree stands in.
-const INDENT: Pixels = px(14.);
 
 pub struct ScenePanel {
     model: Entity<Model>,
@@ -242,7 +240,7 @@ impl ScenePanel {
                 }));
                 let model = self.model.clone();
                 MenuItem::new(*name)
-                    .leading(|_, _| icon(*image).size(px(14.)))
+                    .leading(|_, _| icon(*image).size(ICON))
                     .on_select(move |_, cx| {
                         model.update(cx, |model, cx| model.add(components.clone(), parent, cx));
                     })
@@ -254,13 +252,15 @@ impl ScenePanel {
         let Some(id) = id_of(entry.item()) else {
             return div().into_any_element();
         };
-        let colors = cx.theme().colors;
         let known = &self.model.read(cx).known;
         let selected = known.selected().contains(&id);
         let entity = known.entities.iter().find(|entity| entity.id == id);
-        let has = |name: &str| entity.is_some_and(|entity| entity.components.contains_key(name));
-        let image =
-            (ICONS.iter().find(|(name, _)| has(name))).map_or("circle-dashed", |(_, image)| image);
+        let (image, tone) = entity.map_or(("circle-dashed", Tone::Quiet), entity_icon);
+        let (chosen, lit, line) = (
+            Tone::Accent.faint(cx),
+            Tone::Raised.of(cx),
+            Tone::Line.of(cx),
+        );
         let label = entry.item().label.clone();
         let chevron = if entry.is_expanded() {
             "chevron-down"
@@ -273,9 +273,9 @@ impl ScenePanel {
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(18.))
+            .size(FOLD)
             .when(entry.is_folder(), |this| {
-                this.child(icon(chevron).size(px(14.)).color(colors.muted_foreground))
+                this.child(icon(chevron).size(SMALL_ICON).color(Tone::Quiet.of(cx)))
                     .on_click(cx.listener(move |panel, _, _, cx| {
                         cx.stop_propagation();
                         panel.fold(id, cx);
@@ -297,22 +297,35 @@ impl ScenePanel {
         };
         let row = div()
             .id(("entity", id.0))
+            .relative()
             .flex()
             .items_center()
-            .gap_1()
+            .gap_1p5()
             .h(ROW)
-            .pl(px(4.) + INDENT * entry.depth() as f32)
+            .mx_1()
+            .rounded(FIELD)
+            .pl(INDENT * entry.depth() as f32)
             .text_sm()
             // Another file's: here it can be looked at and changed, not moved or deleted.
             .when(id.is_inner(), |this| {
-                this.italic().text_color(colors.muted_foreground)
+                this.italic().text_color(Tone::Quiet.of(cx))
             })
             .map(|this| match selected {
-                true => this.bg(colors.selection),
-                false => this.hover(|style| style.bg(colors.accent.opacity(0.6))),
+                true => this.bg(chosen),
+                false => this.hover(|style| style.bg(lit)),
             })
+            // From the fold of each entity that this one is in.
+            .children((0..entry.depth()).map(|depth| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(INDENT * depth as f32 + FOLD * 0.5)
+                    .w_px()
+                    .bg(line)
+            }))
             .child(fold)
-            .child(icon(image).size(px(14.)).color(colors.muted_foreground))
+            .child(glyph(image, tone, cx))
             .child(name)
             .on_click(cx.listener(move |panel, event: &ClickEvent, window, cx| {
                 // Or the tree would fold what was only meant to be chosen.
@@ -354,12 +367,12 @@ impl ScenePanel {
                     })
                 })
             })
-            .drag_over::<Dragged>(move |style, _, _, _| style.bg(colors.selection))
+            .drag_over::<Dragged>(move |style, _, _, _| style.bg(chosen))
             .on_drop(cx.listener(move |panel, dragged: &Dragged, _, cx| {
                 cx.stop_propagation();
                 panel.put(dragged, Some(id), cx);
             }))
-            .drag_over::<Asset>(move |style, _, _, _| style.bg(colors.selection))
+            .drag_over::<Asset>(move |style, _, _, _| style.bg(chosen))
             .on_drop(cx.listener(move |panel, asset: &Asset, _, cx| {
                 cx.stop_propagation();
                 panel.model.update(cx, |model, cx| {
@@ -376,7 +389,7 @@ impl ScenePanel {
         .chain(known.instanced(id).into_iter().flat_map(|file| {
             let (panel, path) = (cx.entity(), self.model.read(cx).project.join(file));
             let open = MenuItem::new(format!("Open {file}"))
-                .leading(|_, _| icon("clapperboard").size(px(14.)))
+                .leading(|_, _| icon("clapperboard").size(ICON))
                 .on_select(move |_, cx| {
                     panel.update(cx, |_, cx| cx.emit(OpenScene(path.clone())));
                 });
@@ -395,26 +408,18 @@ impl Render for ScenePanel {
         let known = &self.model.read(cx).known;
         let ready = known.status.is_some();
         let nothing = known.entities.is_empty();
-        let border = cx.theme().colors.border;
-        let bar = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .p_1()
-            .border_b_1()
-            .border_color(border)
-            .child(
-                DropdownMenu::new("add-entity")
-                    .trigger(
-                        Button::new("add-entity-button")
-                            .icon(icon("plus").size(px(14.)))
-                            .label("Add Entity")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ControlSize::Small)
-                            .disabled(!ready),
-                    )
-                    .items(self.presets(None, cx)),
-            );
+        let bar = bar().child(
+            DropdownMenu::new("add-entity")
+                .trigger(
+                    Button::new("add-entity-button")
+                        .icon(icon("plus").size(ICON))
+                        .label("Add Entity")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ControlSize::Small)
+                        .disabled(!ready),
+                )
+                .items(self.presets(None, cx)),
+        );
         let panel = cx.entity();
         let scroll = self.tree.read(cx).scroll_handle().clone();
         let tree = UnstyledTree::new(&self.tree)
@@ -443,8 +448,12 @@ impl Render for ScenePanel {
                         });
                     }))
                     .map(|this| match (ready, nothing) {
-                        (false, _) => this.child(empty("No engine", cx)),
-                        (true, true) => this.child(empty("The scene is empty", cx)),
+                        (false, _) => this.child(empty("unplug", "The engine does not run", cx)),
+                        (true, true) => this.child(empty(
+                            "shapes",
+                            "The scene is empty. Add an entity, or drag a scene or a model here from the assets.",
+                            cx,
+                        )),
                         (true, false) => this.child(tree).child(
                             div()
                                 .absolute()

@@ -4,6 +4,7 @@
 mod actions;
 mod assets;
 mod console;
+mod docks;
 mod editor;
 mod engine;
 mod files;
@@ -12,6 +13,7 @@ mod kept;
 mod keys;
 mod known;
 mod life;
+mod look;
 mod model;
 mod panel;
 mod project;

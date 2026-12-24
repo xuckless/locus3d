@@ -11,7 +11,8 @@ usage: drive.py <output directory> <step>...
 The list of projects and the trash are its own too, and go with it.
 
 The environment may name: ENGINE (the binary the editor starts; default the stand-in), OPEN (a project's directory or a
-scene file; the start screen without), DRIVE_SCREEN (WIDTHxHEIGHT), BUILD (the directory with the binaries).
+scene file; the start screen without), DRIVE_SCREEN (WIDTHxHEIGHT), DRIVE_LOOK (dark, the default, or light), BUILD (the
+directory with the binaries).
 steps: key KEYS (such as ctrl-shift-z) | hold KEYS (they stay down) | free KEYS | type TEXT | click X Y | double X Y | menu X Y (right click)
        move X Y | down | up | press BUTTON | release BUTTON (left, middle, right) | wheel N | drag X Y SECONDS
        wait SECONDS | shot NAME | kill (SIGKILL to the engine) | stall (SIGSTOP) | wake (SIGCONT)
@@ -25,6 +26,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -45,6 +47,13 @@ CODES = {letter: first + index for first, row in ROWS.items() for index, letter 
 CODES |= {f"f{n}": 58 + n for n in range(1, 11)}
 CODES |= {"ctrl": 29, "shift": 42, "alt": 56, "enter": 28, "escape": 1, "delete": 111, "backspace": 14, "tab": 15,
           "space": 57, " ": 57, "up": 103, "down": 108, "left": 105, "right": 106}
+# What a desktop's portal tells of its settings: light or dark.
+LOOK = {"dark": 1, "light": 2}[os.environ.get("DRIVE_LOOK", "dark")]
+SETTINGS = """<node><interface name="org.freedesktop.portal.Settings">
+  <method name="Read"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+  <signal name="SettingChanged"><arg type="s"/><arg type="s"/><arg type="v"/></signal>
+  <property name="version" type="u" access="read"/>
+</interface></node>"""
 # A session bus with no service directory.
 BUS = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
@@ -198,6 +207,17 @@ try:
         "stall": (0, lambda: os.kill(engine_pid(editor), signal.SIGSTOP)),
         "wake": (0, lambda: os.kill(engine_pid(editor), signal.SIGCONT)),
     }
+
+    def read(_bus, _sender, _path, _interface, _method, parameters, reply):
+        if parameters.unpack()[1] == "color-scheme":
+            reply.return_value(GLib.Variant("(v)", (GLib.Variant("v", GLib.Variant("u", LOOK)),)))
+        else:
+            reply.return_dbus_error("org.freedesktop.portal.Error.NotFound", "no such setting")
+
+    settings = Gio.DBusNodeInfo.new_for_xml(SETTINGS).interfaces[0]
+    bus.register_object("/org/freedesktop/portal/desktop", settings, read, lambda *_: GLib.Variant("u", 2), None)
+    threading.Thread(target=GLib.MainLoop().run, daemon=True).start()
+    call("/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", "(su)", "org.freedesktop.portal.Desktop", 0)
 
     editor = start("editor", [BUILD / "locus-editor", "--engine", ENGINE, *OPEN], RUST_BACKTRACE="1", **SCREEN)
     # Mutter makes the virtual pointer and keyboard on their first use, which it then loses.

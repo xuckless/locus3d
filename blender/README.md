@@ -18,20 +18,20 @@ The project is the nearest directory above the .blend with `scenes/` or `assets/
 
 A second Blender exports the saved file in the background, so the open one neither waits nor changes, and a failure never stops a save. A file with the same content is not written again. After a rename the old file stays: delete it yourself.
 
-One Blender unit is a metre. Z up becomes Y up, and the front (-Y, what the Front view shows) becomes the engine's forward, -Z: move the entity with the `Model` forward, and a character walks the way it looks. The turn is on the entity above all nodes, `Scene`; the nodes below keep glTF's axes, front to +Z, so a script on a node itself goes forward along +Z. Modifiers are applied, except on meshes with shape keys.
+One Blender unit is a metre. Z up becomes Y up, and the front (-Y, what the Front view shows) becomes the engine's forward, -Z: move the entity with the `Model` forward, and a character walks the way it looks. The turn is on the entity above all nodes, `Scene`; the nodes below keep glTF's axes, front to +Z, so a script on a node itself goes forward along +Z. Modifiers are applied as the viewport shows them, also under shape keys; one that gives the shapes different vertices, such as Weld, is left out with a warning. Meshes that are disabled in viewports and in renders stay behind.
 
 ## What comes over
 
 | In Blender | In the engine |
 |---|---|
 | Objects, their parents, places and custom properties | entities by name; numbers and texts of custom properties stay in the file |
-| Meshes, normals, UVs, vertex colours, modifiers | yes; a mesh with shape keys keeps its shape without its modifiers |
+| Meshes, normals, UVs, vertex colours, modifiers | yes. Those that work on the pose, such as Corrective Smooth, only as the mesh rests |
 | Lights | sun, point and spot |
 | Cameras | no: the game has its own |
 | Armatures | the bones with Deform ticked, and those that carry an object or components. Bones that only control stay behind |
 | IK, constraints, drivers | what they do, written into every frame of every action |
 | A control rig, such as Rigify's | one skeleton in one piece, each bone below the one that deforms its parent. The bone template, which nothing uses, is left out with a note |
-| Actions | all by name, whether in use or not, each from its own first frame. One that moves a rig and shape keys (two slots) is one animation |
+| Actions | all by name, whether in use or not, each from its own first frame. A control without keys in an action stands at its rest, not where it was left in Blender. One that moves a rig and shape keys (two slots) is one animation |
 | Pose markers of an action | signals of the entity that plays it, by their names, such as "footstep" |
 | Shape keys | all, with their values and their animation, by actions or by drivers |
 | Stretched bones | the joints are where they are in Blender. A skin next to a joint may be some millimetres off, as a bone below another can't be skewed |
@@ -41,7 +41,10 @@ One Blender unit is a metre. Z up becomes Y up, and the front (-Y, what the Fron
 | More than four bones on one vertex | the strongest four |
 | Principled BSDF: values, pictures, normal maps, a picture times a colour | yes |
 | Noises, ramps, bumps, mixes and other nodes before it | baked to pictures, for a material that has any; the report says which |
-| Other surfaces: mixed shaders, toon, hair | no, with a warning |
+| Tiled pictures (UDIM) | baked to one |
+| Diffuse, glossy and emission shaders, one of these mixed with Transparent, glass and refraction | as the nearest Principled BSDF, with a note; glass is a nearly clear film |
+| Anisotropic | no, with a note |
+| Other surfaces: other mixes, toon, hair | no, with a warning |
 | Volumes, displacement | no |
 | Animated materials, lights and visibility, NLA mixes | no: only single actions |
 
@@ -103,4 +106,4 @@ Put the file on an entity: `{"Model": "models/tree.glb"}`. Its objects and bones
 
 ## Tests
 
-`python3 -m unittest discover blender/tests` runs Blender in the background, with settings of its own. `tests/character.py` makes a character on a Rigify rig, and `tests/poses.py` says where Blender has its bones. `tests/types.json` is what a real engine answered to `types`. The test with a running engine takes `target/debug/locus-engine`, or the one that `LOCUS_ENGINE` names.
+`python3 -m unittest discover blender/tests` runs Blender in the background, with settings of its own. `studio` in `tests/make.py` has the traits that broke the export of a real film character, Rain by Blender Studio (CC-BY, not in this repository). `tests/character.py` makes a character on a Rigify rig, and `tests/poses.py` says where Blender has its bones. `tests/types.json` is what a real engine answered to `types`. The test with a running engine takes `target/debug/locus-engine`, or the one that `LOCUS_ENGINE` names.
