@@ -4,7 +4,7 @@
 mod package;
 pub mod trust;
 
-pub use package::{TARGETS, Target, Wish, package};
+pub use package::{DLSS, TARGETS, Target, Wish, package};
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};

@@ -11,6 +11,7 @@ use std::path::Path;
 use bevy::gltf::gltf;
 use bevy::prelude::World;
 use locus_cook::{Did, Report, Source, Target, still};
+use locus_project::DLSS;
 
 use crate::model::{ASSETS, is_gltf};
 use crate::player::{self, Game};
@@ -53,7 +54,9 @@ fn files(project: &Path, directory: &str, found: &mut Vec<String>) -> Result<(),
             .map_err(|name| format!("{directory:?} has {name:?}, which is not in Unicode"))?;
         let path = format!("{directory}{name}");
         let is_directory = entry.path().is_dir();
-        if name.starts_with('.') {
+        // Not even by accident, as it is nobody's to pass on like this.
+        let is_nvidias = DLSS.iter().any(|start| name.starts_with(start));
+        if name.starts_with('.') || is_nvidias {
             continue;
         }
         if is_directory && !NO_DIRECTORIES.contains(&&*name) {

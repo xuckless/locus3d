@@ -94,6 +94,16 @@ impl Default for Game {
 /// The directory beside a player with the licences of all that is in it. Every game has it.
 const NOTICES: &str = "notices";
 
+/// How the names of NVIDIA's libraries begin, which nobody gets by accident (`crates/engine/DLSS.md`, Packing a game).
+pub const DLSS: [&str; 2] = ["libnvidia-ngx-", "nvngx_"];
+/// Beside a player: with which features of the engine it was built.
+const FEATURES: &str = "features.txt";
+/// Beside a project's `assets/`, for a game with DLSS: the notices that NVIDIA asks for, and what it knows the game by.
+const DLSS_NOTICE: &str = "dlss-notice.txt";
+const DLSS_FILE: &str = "dlss.json";
+/// What NVIDIA knows the engine by.
+const ENGINE: &str = "369ae124-3b44-4508-a5d2-572fdc6e7e43";
+
 /// How it is wanted.
 pub struct Wish<'a> {
     pub target: &'a Target,
@@ -177,12 +187,70 @@ fn player(target: &Target) -> io::Result<PathBuf> {
     })
 }
 
+/// What of NVIDIA has to go along with a player that was built with DLSS; an error if the project is not ready for that.
+fn dlss(project: &Path, player: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut along = Vec::new();
+    for entry in fs::read_dir(player)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if DLSS
+            .iter()
+            .any(|start| name.to_string_lossy().starts_with(start))
+        {
+            along.push(entry.path());
+        }
+    }
+    let features = fs::read_to_string(player.join(FEATURES)).unwrap_or_default();
+    let is_in = features.split_whitespace().any(|feature| feature == "dlss");
+    if along.is_empty() && !is_in {
+        return Ok(along);
+    }
+    let notice = project.join(DLSS_NOTICE);
+    let said = fs::read_to_string(&notice).unwrap_or_default();
+    let file = fs::read(project.join(DLSS_FILE)).unwrap_or_default();
+    let file: serde_json::Value = serde_json::from_slice(&file).unwrap_or_default();
+    let known_by = file["project"].as_str().unwrap_or_default();
+    let rows = [
+        (
+            along.is_empty(),
+            format!(
+                "NVIDIA's libraries are missing: put those of its SDK into {}",
+                player.display()
+            ),
+        ),
+        (
+            said.trim().is_empty(),
+            format!(
+                "{DLSS_NOTICE} is missing: put it beside assets/, with the notices and licences that NVIDIA asks for"
+            ),
+        ),
+        (
+            known_by.is_empty() || known_by.eq_ignore_ascii_case(ENGINE),
+            format!(
+                "{DLSS_FILE} beside assets/ needs a \"project\" of the game's own, a UUID; that of the engine is not for games"
+            ),
+        ),
+    ];
+    let missing: Vec<String> = (rows.into_iter())
+        .filter_map(|(is_missing, what)| is_missing.then_some(what))
+        .collect();
+    if !missing.is_empty() {
+        return Err(wrong(format!(
+            "the program that plays it was built with DLSS, and the project is not ready for that. {}. Or use one without: `tools/player.sh`",
+            missing.join(". ")
+        )));
+    }
+    along.push(notice);
+    Ok(along)
+}
+
 /// Makes the game, and gives its path.
 pub fn package(engine: &Path, project: &Path, wish: &Wish) -> io::Result<PathBuf> {
     let project = absolute(project)?;
     let game = Game::read(&project)?;
     let target = wish.target;
     let player = player(target)?;
+    let along = dlss(&project, &player)?;
     let packages = project.join(".locus/packages");
     let out = wish.out.unwrap_or(&packages);
     fs::create_dir_all(out)?;
@@ -214,6 +282,12 @@ pub fn package(engine: &Path, project: &Path, wish: &Wish) -> io::Result<PathBuf
     match target.kind {
         Kind::Directory(ending) => {
             fs::copy(program, stage.path().join(game.name.clone() + ending))?;
+            for file in along {
+                fs::copy(
+                    &file,
+                    stage.path().join(file.file_name().expect("it has one")),
+                )?;
+            }
             copy(&notices, &stage.path().join(NOTICES))?;
             let place = out.join(format!("{}-{}", game.name, target.name));
             if place.exists() {

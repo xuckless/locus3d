@@ -289,6 +289,63 @@ fn a_package_has_all_that_its_game_needs() {
     }
 }
 
+/// With empty files in the place of NVIDIA's libraries.
+#[test]
+fn a_game_with_dlss_is_packed_only_with_what_that_asks_for() {
+    const LIBRARY: &str = "libnvidia-ngx-dlss.so.1";
+    let desk = Desk::new();
+    let game = desk.game();
+    desk.succeeds("locus", &["new", "game"], desk.0.path());
+    let player = desk.0.path().join("players/x86_64-unknown-linux-gnu");
+    fs::create_dir_all(player.join("notices")).unwrap();
+    fs::write(player.join("locus-player"), "a program").unwrap();
+    fs::write(game.join("assets").join(LIBRARY), "").unwrap();
+    fs::write(game.join("nvngx_dlss.dll"), "").unwrap();
+    let package = || {
+        let mut command = desk.command("locus", &["package", "--out", "../out"], &game);
+        command.env("LOCUS_PLAYERS", desk.0.path().join("players"));
+        let output = command.output().unwrap();
+        (output.status.success(), text(&output))
+    };
+    let made = desk.0.path().join("out/game-linux");
+    let (done, said) = package();
+    assert!(done, "{said}");
+    let is_there = |file: &str| made.join(file).exists();
+    assert!(!is_there("data/nvngx_dlss.dll") && !is_there(&format!("data/assets/{LIBRARY}")));
+
+    fs::remove_dir_all(&made).unwrap();
+    fs::write(player.join("features.txt"), "player dlss").unwrap();
+    let refused = |missing: &[&str]| {
+        let (done, said) = package();
+        assert!(!done && !made.exists());
+        for part in ["libraries", "dlss-notice.txt", "dlss.json"] {
+            assert_eq!(
+                said.contains(part),
+                missing.contains(&part),
+                "{part}: {said}"
+            );
+        }
+    };
+    refused(&["libraries", "dlss-notice.txt", "dlss.json"]);
+    fs::write(player.join(LIBRARY), "").unwrap();
+    // The library alone tells too.
+    fs::remove_file(player.join("features.txt")).unwrap();
+    refused(&["dlss-notice.txt", "dlss.json"]);
+    let notice = game.join("dlss-notice.txt");
+    let known_by = |id: &str| {
+        fs::write(game.join("dlss.json"), format!(r#"{{"project": "{id}"}}"#)).unwrap();
+    };
+    fs::write(&notice, " \n").unwrap();
+    known_by("369AE124-3b44-4508-a5d2-572fdc6e7e43");
+    refused(&["dlss-notice.txt", "dlss.json"]);
+    known_by("00000000-0000-4000-8000-000000000001");
+    refused(&["dlss-notice.txt"]);
+    fs::write(&notice, "notices").unwrap();
+    let (done, said) = package();
+    assert!(done, "{said}");
+    assert!(is_there(LIBRARY) && is_there("dlss-notice.txt"));
+}
+
 #[test]
 fn a_project_from_elsewhere_runs_nothing_until_it_is_allowed() {
     let desk = Desk::new();

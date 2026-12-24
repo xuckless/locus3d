@@ -16,7 +16,9 @@ case $name in
   android-x86_64) target=x86_64-linux-android ;;
   *) echo "there is no system $name, only linux, windows, android and android-x86_64" >&2; exit 2 ;;
 esac
-what=(-p locus-engine --no-default-features --features player)
+# More of the engine's features, such as `dlss`: `locus package` goes by what is written of them.
+features="player ${FEATURES:-}"
+what=(-p locus-engine --no-default-features --features "$features")
 built=${CARGO_TARGET_DIR:-target}/$target/player/$file
 
 case $target in
@@ -39,6 +41,7 @@ esac
 out=$players/$target
 mkdir -p "$out/notices"
 cp "$built" "$out/"
+echo "$features" > "$out/features.txt"
 cargo run -p locus-notices -- "$target" "${what[@]}" > "$out/notices/crates.txt"
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$out/notices/rust.html"
 cat LICENSE NOTICE THIRD_PARTY_NOTICES.md crates/engine/fonts/LICENSE > "$out/notices/engine.md"

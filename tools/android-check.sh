@@ -7,16 +7,16 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 if [ "${1:-}" = make ]; then
-  walk=$here/target/android/walk
-  mkdir -p "$walk/scripts"
-  cp -r "$here"/examples/runner/{input.json,scenes} "$walk"
-  cp "$here"/crates/project/template/*.rs "$walk/scripts"
-  sed -i 's/\.ts"/.rs"/' "$walk"/scenes/*.bsn
   target=${2:?for which target?}
   "$here/tools/player.sh" "$target"
-  (cd "$here" && cargo build --workspace --bins)
-  cd "$walk"
-  exec "$here/target/debug/locus" package --target "$target" --trial --out "$here/target/android"
+  cd "$here" && cargo build --workspace --bins
+  out=$here/target/android
+  mkdir -p "$out" && cd "$out" && rm -rf walk
+  # A list of its own for the project that is made here, and not the person's.
+  export XDG_DATA_HOME=$out/data
+  "$here/target/debug/locus" new walk --rust
+  cd walk
+  exec "$here/target/debug/locus" package --target "$target" --trial --out "$out"
 fi
 serial=${1:?which device? adb devices lists them}
 pictures=${2:-$here/target/android}
