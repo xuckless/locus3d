@@ -372,8 +372,15 @@ impl Draft<'_> {
             }
         }
         let plays = |record: &Record| {
-            ["Animation", "AnimationGraph", "Feet", "Ragdoll", "Model"]
-                .map(|name| record.components.get(name).cloned())
+            [
+                "Animation",
+                "AnimationGraph",
+                "Feet",
+                "Jiggle",
+                "Ragdoll",
+                "Model",
+            ]
+            .map(|name| record.components.get(name).cloned())
         };
         if was.as_ref().map(plays) != Some(plays(&record)) {
             let Project(project) = self.world.resource();

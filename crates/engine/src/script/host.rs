@@ -161,7 +161,8 @@ impl wit::entities::Host for Host {
                 if kind.name == "Behaviour" {
                     behaviour::check_given(world, &normal)?;
                 }
-                if ["Animation", "AnimationGraph", "Feet", "Ragdoll"].contains(&kind.name) {
+                if ["Animation", "AnimationGraph", "Feet", "Jiggle", "Ragdoll"].contains(&kind.name)
+                {
                     let mut all = kinds.capture(&registry, world.entity(entity));
                     all.insert(kind.name.into(), normal);
                     animation::check(world.resource(), &world.resource::<Project>().0, &all)?;

@@ -173,6 +173,8 @@ Moments of an action that have names, pose markers in Blender, are signals of th
 
 ### A character that walks
 
+`{"Jiggle": {"chains": [{"bone": "DEF-Ponytail1"}]}}` beside the `Model` has a ponytail, a tail, ears or the ends of a scarf swing by themselves: that bone and all below it. `swings` is how stiff it is, in swings a second: 0 a rope, 1.5 hair, 5 nearly stiff; `damping` how soon it is still, `bend` how far each bone may turn, in degrees, and `radius` how far it keeps from the body and the ground. The body is found as for a `Ragdoll`. An error names the bones that the model has.
+
 The controller is on one entity, `{"Character": {}, "Solid": {"Of": {"Capsule": {"radius": 0.4, "length": 1.0}}}}`, and the model on a child of it, `{"Model": "models/hero.glb", "AnimationGraph": {"file": "animations/hero.json"}, "Feet": {}, "Transform": {"translation": [0, -0.91, 0]}}`: as far below as the middle of the capsule is above the ground. Scripts steer the parent as if there were no model.
 
 `character` in the graph's file has the engine set parameters in every tick by what the character really does: `Speed` along the ground and `Rise` in metres a second, `Airborne` and `Crouching` 1 or 0. No script is needed for this:

@@ -3,7 +3,7 @@
 //! What it is doing is one state, and `next` has all ways from one to another that the engine takes by itself.
 
 mod muscles;
-mod pieces;
+pub mod pieces;
 
 use avian3d::dynamics::solver::islands::WakeBody;
 use avian3d::prelude::*;
@@ -685,7 +685,7 @@ fn angle(from: Vec3, to: Vec3, axis: Vec3) -> f32 {
 }
 
 /// After the physics and the feet: sees what the bodies did, and shows the bones there.
-fn show(world: &mut World, space: &mut SystemState<SpatialQuery>) {
+pub fn show(world: &mut World, space: &mut SystemState<SpatialQuery>) {
     for (id, entity) in all(world) {
         let Some(mut puppet) = world.get_mut::<Puppet>(entity) else {
             continue;
