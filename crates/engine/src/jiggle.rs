@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use locus_protocol::{Components, Id};
 use serde::Deserialize;
 
-use crate::animation::ease;
+use crate::animation::{ease, share};
 use crate::cameras::place;
 use crate::ids::SceneId;
 use crate::instance::Templates;
@@ -61,7 +61,7 @@ impl Default for Chain {
 }
 
 /// All that the chains of an entity go on from.
-#[derive(Component)]
+#[derive(Component, Default)]
 struct Swinging {
     /// The first bones, as they were given.
     roots: Vec<String>,
@@ -91,6 +91,9 @@ struct Swing {
 
 /// Farther than this in one tick, in metres, nobody went: it was put somewhere else, and the chain with it.
 const LEAP: f32 = 1.0;
+/// Nothing carries the end of a bone along faster than this, in metres a second, or hair would whip when someone turns at
+/// once.
+const FAST: f32 = 4.0;
 /// How often it looks for a place that is as far away as the bone is long and in nothing else.
 const TRIES: usize = 4;
 /// How long a chain of a single bone is, in metres. Files don't say.
@@ -154,38 +157,69 @@ pub fn move_by(world: &mut World, by: Vec3) {
     }
 }
 
-fn swing(world: &mut World, space: &mut SystemState<SpatialQuery>) {
-    let mut all = world.query::<(&SceneId, Entity, &Jiggle)>();
-    let mut all: Vec<(Id, Entity, Jiggle)> = (all.iter(world))
-        .map(|(id, entity, jiggle)| (id.0, entity, jiggle.clone()))
+struct Job {
+    entity: Entity,
+    swinging: Swinging,
+    /// How its bones are turned now.
+    turned: Vec<(Entity, Quat)>,
+}
+
+pub fn swing(world: &mut World, space: &mut SystemState<SpatialQuery>) {
+    let mut all = world.query_filtered::<(&SceneId, Entity), With<Jiggle>>();
+    let mut all: Vec<(Id, Entity)> = (all.iter(world))
+        .map(|(id, entity)| (id.0, entity))
         .collect();
-    all.sort_unstable_by_key(|(id, ..)| *id);
-    for (id, entity, jiggle) in all {
-        let known = world.entity_mut(entity).take::<Swinging>();
-        let is_whole = |swinging: &Swinging| {
-            let links = swinging.links.iter().map(|link| link.bone);
-            let mut bones = links.chain(swinging.body.iter().map(|(bone, _)| *bone));
-            let roots = jiggle.chains.iter().map(|chain| &chain.bone);
-            swinging.roots.iter().eq(roots) && bones.all(|bone| world.get_entity(bone).is_ok())
-        };
-        let known = known.filter(is_whole);
-        let mut swinging = known.unwrap_or_else(|| begin(world, id, entity, &jiggle));
-        // Its model is not there yet.
-        if swinging.links.is_empty() {
-            continue;
+    all.sort_unstable();
+    let mut jobs = Vec::new();
+    for (id, entity) in all {
+        let known = world.get_mut::<Swinging>(entity);
+        let mut swinging = known.map_or_else(default, |mut known| std::mem::take(&mut *known));
+        if !swinging.is_whole(world, entity) {
+            swinging = begin(world, id, entity);
         }
-        let bones: Vec<Entity> = swinging.links.iter().map(|link| link.bone).collect();
-        feet::remember(world, entity, &bones);
-        go_on(world, space, entity, &jiggle, &mut swinging);
-        for bone in bones {
+        // Else its model is not there yet.
+        if !swinging.links.is_empty() {
+            jobs.push(Job {
+                entity,
+                swinging,
+                turned: Vec::new(),
+            });
+        }
+    }
+    let seen = &*world;
+    if let Ok(space) = space.get(seen) {
+        share(&mut jobs, |job| job.work(seen, &space));
+    }
+    for job in jobs {
+        let bones: Vec<Entity> = job.turned.iter().map(|(bone, _)| *bone).collect();
+        feet::remember(world, job.entity, &bones);
+        for (bone, turn) in job.turned {
+            if let Some(mut place) = world.get_mut::<Transform>(bone) {
+                place.rotation = turn;
+            }
             ease(world, bone);
         }
-        world.entity_mut(entity).insert(swinging);
+        match world.get_mut::<Swinging>(job.entity) {
+            Some(mut known) => *known = job.swinging,
+            None => drop(world.entity_mut(job.entity).insert(job.swinging)),
+        }
     }
 }
 
-fn begin(world: &mut World, id: Id, entity: Entity, jiggle: &Jiggle) -> Swinging {
+impl Swinging {
+    fn is_whole(&self, world: &World, entity: Entity) -> bool {
+        let links = self.links.iter().map(|link| link.bone);
+        let mut bones = links.chain(self.body.iter().map(|(bone, _)| *bone));
+        let chains = &world.get::<Jiggle>(entity).expect("listed").chains;
+        !self.links.is_empty()
+            && (self.roots.iter()).eq(chains.iter().map(|chain| &chain.bone))
+            && bones.all(|bone| world.get_entity(bone).is_ok())
+    }
+}
+
+fn begin(world: &mut World, id: Id, entity: Entity) -> Swinging {
     let nodes = model::live_nodes(world, id, entity);
+    let jiggle = world.get::<Jiggle>(entity).expect("listed");
     let node = |chain: &Chain| nodes.get(&model::key(&chain.bone)).copied();
     let roots: Vec<Option<Entity>> = jiggle.chains.iter().map(node).collect();
     let own = |bone: &Entity| world.get::<Transform>(*bone).map(|place| place.translation);
@@ -238,80 +272,100 @@ fn outside(form: &Collider, at: Isometry3d, point: Vec3) -> (f32, Vec3) {
     (away.length() * sign, away.normalize_or_zero() * sign)
 }
 
-fn go_on(
-    world: &mut World,
-    space: &mut SystemState<SpatialQuery>,
-    entity: Entity,
-    jiggle: &Jiggle,
-    swinging: &mut Swinging,
-) {
-    let step = world.resource::<Time>().delta_secs();
-    let down = world.resource::<Gravity>().0;
-    let body: Vec<(&Collider, Isometry3d)> = (swinging.body.iter())
-        .map(|(bone, form)| (form, place(world, *bone).to_isometry()))
-        .collect();
-    // Hair begins inside of a head: a bone keeps as far from the body as the animation has it, and no farther.
-    let room = |link: &Link| -> Vec<f32> {
-        let end = place(world, link.bone).transform_point(link.tip);
-        let radius = jiggle.chains[link.chain].radius;
-        let far = |(form, at): &(&Collider, Isometry3d)| outside(form, *at, end).0.min(radius);
-        body.iter().map(far).collect()
-    };
-    let rooms: Vec<Vec<f32>> = swinging.links.iter().map(room).collect();
-    for (link, room) in swinging.links.iter_mut().zip(rooms) {
-        let chain = &jiggle.chains[link.chain];
-        // Those above it have swung already.
-        let bone = place(world, link.bone);
-        let (from, aim) = (bone.translation(), bone.transform_point(link.tip));
-        let Ok((way, long)) = Dir3::new_and_length(aim - from) else {
-            continue;
-        };
-        let still = |at| Swing {
-            at,
-            velocity: Vec3::ZERO,
-            aim,
-        };
-        let before = match link.now {
-            None => still(aim),
-            Some(now) if now.aim.distance(aim) > LEAP => still(now.at + aim - now.aim),
-            Some(now) => now,
-        };
-        let pull = (TAU * chain.swings).powi(2);
-        let falls = down * chain.gravity;
-        // By how fast it swings, as a spring and a pendulum together.
-        let drag = 2.0 * chain.damping * (pull + falls.length() / long).sqrt();
-        let lead = (aim - before.aim) / step;
-        // By the forces at the end of the tick, so that no spring is too stiff.
-        let force = pull * (aim - before.at) + drag * lead + falls;
-        let velocity = (before.velocity + force * step) / (1.0 + drag * step + pull * step * step);
-        let mut at = before.at + velocity * step;
-        for _ in 0..TRIES {
-            for ((form, place), room) in body.iter().zip(&room) {
-                let (far, out) = outside(form, *place, at);
-                at += out * (room - far).max(0.0);
-            }
-            if let Ok((way, far)) = Dir3::new_and_length(at - from) {
-                let far = far + chain.radius;
-                let is_other = feet::others(world, entity);
-                let filter = SpatialQueryFilter::default();
-                let hit = space.get(world).ok().and_then(|space| {
-                    space.cast_ray_predicate(from, way, far, true, &filter, &is_other)
-                });
-                // One that begins inside of something tells nothing.
-                if let Some(hit) = hit.filter(|hit| hit.distance > 0.0) {
-                    at += hit.normal * (far - hit.distance) * -way.dot(hit.normal);
-                }
-            }
-            at = from + (at - from).normalize_or(*way) * long;
+/// Where a bone is, by what those above it that have swung already are now.
+fn placed(world: &World, bone: Entity, swung: &[(Entity, GlobalTransform)]) -> GlobalTransform {
+    let mut place = GlobalTransform::IDENTITY;
+    let mut above = Some(bone);
+    while let Some(entity) = above {
+        if let Some((_, whole)) = swung.iter().find(|(bone, _)| *bone == entity) {
+            return *whole * place;
         }
-        let turn = Quat::from_rotation_arc(*way, (at - from) / long);
-        let turn = Quat::IDENTITY.rotate_towards(turn, chain.bend.to_radians());
-        let at = from + turn * *way * long;
-        feet::turn(world, link.bone, |now| turn * now);
-        link.now = Some(Swing {
-            at,
-            velocity: (at - before.at) / step,
-            aim,
-        });
+        place = world.get::<Transform>(entity).copied().unwrap_or_default() * place;
+        above = world.get::<ChildOf>(entity).map(ChildOf::parent);
+    }
+    place
+}
+
+impl Job {
+    fn work(&mut self, world: &World, space: &SpatialQuery) {
+        let chains = &world.get::<Jiggle>(self.entity).expect("listed").chains;
+        let step = world.resource::<Time>().delta_secs();
+        let down = world.resource::<Gravity>().0;
+        let is_other = feet::others(world, self.entity);
+        let body: Vec<(&Collider, Isometry3d)> = (self.swinging.body.iter())
+            .map(|(bone, form)| (form, place(world, *bone).to_isometry()))
+            .collect();
+        // Hair begins inside of a head: a bone keeps as far from the body as the animation has it, and no farther.
+        let mut rooms: Vec<Vec<f32>> = Vec::new();
+        let mut before: Vec<(Entity, GlobalTransform)> = Vec::new();
+        for link in &self.swinging.links {
+            let place = placed(world, link.bone, &before);
+            before.push((link.bone, place));
+            let end = place.transform_point(link.tip);
+            let radius = chains[link.chain].radius;
+            let far = |(form, at): &(&Collider, Isometry3d)| outside(form, *at, end).0.min(radius);
+            rooms.push(body.iter().map(far).collect());
+        }
+        let mut swung: Vec<(Entity, GlobalTransform)> = Vec::new();
+        for (link, room) in self.swinging.links.iter_mut().zip(rooms) {
+            let chain = &chains[link.chain];
+            // Those above it have swung already.
+            let bone = placed(world, link.bone, &swung);
+            let (from, aim) = (bone.translation(), bone.transform_point(link.tip));
+            let Ok((way, long)) = Dir3::new_and_length(aim - from) else {
+                continue;
+            };
+            let still = |at| Swing {
+                at,
+                velocity: Vec3::ZERO,
+                aim,
+            };
+            let before = match link.now {
+                None => still(aim),
+                Some(now) if now.aim.distance(aim) > LEAP => still(now.at + aim - now.aim),
+                Some(now) => now,
+            };
+            let pull = (TAU * chain.swings).powi(2);
+            let falls = down * chain.gravity;
+            // By how fast it swings, as a spring and a pendulum together.
+            let drag = 2.0 * chain.damping * (pull + falls.length() / long).sqrt();
+            let lead = ((aim - before.aim) / step).clamp_length_max(FAST);
+            // By the forces at the end of the tick, so that no spring is too stiff.
+            let force = pull * (aim - before.at) + drag * lead + falls;
+            let velocity =
+                (before.velocity + force * step) / (1.0 + drag * step + pull * step * step);
+            let mut at = before.at + velocity * step;
+            for _ in 0..TRIES {
+                for ((form, place), room) in body.iter().zip(&room) {
+                    let (far, out) = outside(form, *place, at);
+                    at += out * (room - far).max(0.0);
+                }
+                if let Ok((way, far)) = Dir3::new_and_length(at - from) {
+                    let far = far + chain.radius;
+                    let filter = SpatialQueryFilter::default();
+                    let hit = space.cast_ray_predicate(from, way, far, true, &filter, &is_other);
+                    // One that begins inside of something tells nothing.
+                    if let Some(hit) = hit.filter(|hit| hit.distance > 0.0) {
+                        at += hit.normal * (far - hit.distance) * -way.dot(hit.normal);
+                    }
+                }
+                at = from + (at - from).normalize_or(*way) * long;
+            }
+            let turn = Quat::from_rotation_arc(*way, (at - from) / long);
+            let turn = Quat::IDENTITY.rotate_towards(turn, chain.bend.to_radians());
+            let at = from + turn * *way * long;
+            link.now = Some(Swing {
+                at,
+                velocity: (at - before.at) / step,
+                aim,
+            });
+            // The same turn, told as the bone sees it.
+            let (_, now, _) = bone.to_scale_rotation_translation();
+            let own = (now.inverse() * turn * now).normalize();
+            let local = world.get::<Transform>(link.bone).copied();
+            let local = local.unwrap_or_default().rotation;
+            self.turned.push((link.bone, (local * own).normalize()));
+            swung.push((link.bone, bone * Transform::from_rotation(own)));
+        }
     }
 }

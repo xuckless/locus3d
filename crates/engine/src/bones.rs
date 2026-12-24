@@ -66,6 +66,10 @@ impl Bones {
             skeleton,
         }
     }
+
+    pub fn entity(&self, at: usize) -> Option<Entity> {
+        self.entities[at]
+    }
 }
 
 /// On a part of a model that bends with its bones.

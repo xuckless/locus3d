@@ -25,6 +25,8 @@ from .project import Trouble
 # object in the extras of the glTF node.
 COMPONENTS = "locus"
 JOINT = "Joint"
+# How much a vertex of a cloth is held, from 0 to 1.
+MASK = "_PIN"
 # Properties of the add-on itself, which the exporter takes for custom ones.
 OURS = ("locus_export", "locus_form")
 
@@ -37,6 +39,8 @@ OPTIONS = {
     "export_yup": True,
     # Custom properties.
     "export_extras": True,
+    # Attributes whose names begin with "_", such as `MASK`.
+    "export_attributes": True,
     # Every action by its name, also those not in use now.
     "export_animation_mode": "ACTIONS",
     # Each from its own first frame, or a loop would begin with a pause.
@@ -159,6 +163,8 @@ def prepare(file):
                 yield f"the image {image.filepath or image.name} is missing"
     yield from leave_out(file)
     for owner in objects_of(file):
+        if owner.type == "MESH":
+            pin_cloth(owner)
         if owner.type == "MESH" and any(modifier.type != "ARMATURE" for modifier in owner.modifiers):
             if not apply_modifiers(owner):
                 yield f"{owner.name}: its modifiers are left out, as its shape keys come out of them with different vertices"
@@ -240,6 +246,19 @@ def limit_joints(rig):
             for end, free in (("min", -180), ("max", 180))
         }
         bone[COMPONENTS] = json.dumps({JOINT: ends} | read_components(bone))
+
+
+def pin_cloth(owner):
+    """What a cloth hangs by, as an attribute of its vertices: the pin group of a Cloth modifier or, without one, the group Pin.
+    The engine moves the cloth, so the modifier goes, and leaves a component."""
+    own = next((modifier for modifier in owner.modifiers if modifier.type == "CLOTH"), None)
+    group = owner.vertex_groups.get(own and own.settings.vertex_group_mass or "Pin")
+    if own:
+        owner.modifiers.remove(own)
+        owner[COMPONENTS] = json.dumps({"Cloth": {}} | read_components(owner))
+    if group:
+        held = [sum(of.weight for of in vertex.groups if of.group == group.index) for vertex in owner.data.vertices]
+        owner.data.attributes.new(MASK, "FLOAT", "POINT").data.foreach_set("value", held)
 
 
 def place_actions(file):

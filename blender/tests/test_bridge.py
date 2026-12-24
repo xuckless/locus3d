@@ -116,7 +116,7 @@ class Bridge(unittest.TestCase):
     def test_everything_comes_through(self):
         code, report = self.job(self.make("everything"))
         self.assertEqual((code, report["files"][0]["warnings"]), (0, []))
-        gltf, _ = read(self.project / "assets/models/everything.glb")
+        gltf, blob = read(self.project / "assets/models/everything.glb")
         nodes = {node["name"]: node for node in gltf["nodes"]}
         names = {index: node["name"] for index, node in enumerate(gltf["nodes"])}
         below = {
@@ -125,10 +125,14 @@ class Bridge(unittest.TestCase):
             if "children" in node
         }
         crate = nodes["Crate"]
+        flag = gltf["meshes"][nodes["Flag"]["mesh"]]["primitives"][0]
+        pins = gltf["accessors"][flag["attributes"]["_PIN"]]
+        start = gltf["bufferViews"][pins["bufferView"]].get("byteOffset", 0) + pins.get("byteOffset", 0)
+        pins = struct.unpack_from(f"<{pins['count']}f", blob, start)
         solid = {"Of": {"Cuboid": {"size": [2, 6, 4]}}}
         half = round(0.5**0.5, 5)
         rows = [
-            ("names", set(nodes), {"Crate", "Lid", "Round", "Rig", "Lower", "Upper", "Body"}),
+            ("names", set(nodes), {"Crate", "Lid", "Round", "Flag", "Rig", "Lower", "Upper", "Body"}),
             ("parents", below, {"Crate": ["Lid"], "Rig": ["Body", "Lower"], "Lower": ["Upper"]}),
             # As glTF has them: Blender's Z is up, and its front, -Y, is +Z. The engine turns the whole to its own front, -Z.
             ("metres and axes", crate["translation"], [1, 3, -2]),
@@ -138,6 +142,8 @@ class Bridge(unittest.TestCase):
             ("custom properties", (crate["extras"]["hit_points"], crate["extras"]["loot"]["gold"]), (5, 3)),
             ("components", crate["extras"]["locus"], {"RigidBody": "Dynamic", "Solid": solid}),
             ("a script", nodes["Round"]["extras"]["locus"], {"Script": {"file": "scripts/coin.ts"}}),
+            ("a cloth", nodes["Flag"]["extras"]["locus"], {"Cloth": {}, "Mass": 1}),
+            ("and what it hangs by", (set(pins), sum(pins)), ({0.0, 0.5}, 0.25 * len(pins))),
             ("on a bone", list(nodes["Upper"]["extras"]["locus"]), ["Solid"]),
             ("bones", [names[joint] for joint in gltf["skins"][0]["joints"]], ["Lower", "Upper"]),
             ("actions", sorted(action["name"] for action in gltf["animations"]), ["Walk", "Wave"]),

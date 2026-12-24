@@ -15,6 +15,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use crate::bones::{self, Bones, Skin};
+use crate::cloth::Draped;
 use crate::material;
 
 /// How far, in pixels, a part may be from where the first mesh would be.
@@ -202,11 +203,11 @@ type OfFigure<'a> = (
     Has<RenderLayers>,
 );
 
-fn choose(
+pub fn choose(
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     mut parts: Query<OfParts>,
     figures: Query<OfFigure>,
-    looks: Query<(&InheritedVisibility, Has<material::Own>)>,
+    looks: Query<(&InheritedVisibility, Has<material::Own>, Has<Draped>)>,
     bones: Query<&Bones>,
     binds: Res<Assets<SkinnedMeshInverseBindposes>>,
     mut commands: Commands,
@@ -239,10 +240,14 @@ fn choose(
             }
         });
     for (entity, far, place, skin, is_hidden) in &figures {
-        // Not when the game hides a piece of it or gives one another material.
+        // Not when the game hides a piece of it or gives one another material, or one is cloth.
         let is_whole = || {
             let mut parts = far.stands_for.iter().map(|part| looks.get(*part));
-            parts.all(|part| part.is_ok_and(|(visible, is_other)| visible.get() && !is_other))
+            parts.all(|part| {
+                part.is_ok_and(|(visible, is_other, is_cloth)| {
+                    visible.get() && !is_other && !is_cloth
+                })
+            })
         };
         let is_far = far.error * error_of(far.ball, (place, skin)) <= PIXELS && is_whole();
         if is_far != is_hidden {

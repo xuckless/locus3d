@@ -423,6 +423,12 @@ pub fn swap(world: &mut World, file: &str) -> bool {
     true
 }
 
+/// Whether a cooked file is about to take the place of its source.
+pub fn is_swapping(world: &World) -> bool {
+    let mut coming = world.resource::<Looks>().coming.values();
+    coming.any(|(_, what)| *what == Coming::Cooked)
+}
+
 /// Begins the loads that are wanted, each when the one before it has ended. The files that are there as they were cooked.
 fn load_again(
     mut models: MessageReader<AssetEvent<Gltf>>,
