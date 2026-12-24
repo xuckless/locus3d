@@ -505,7 +505,9 @@ pub enum ActionKind {
 #[serde(deny_unknown_fields)]
 pub struct Binding {
     /// A key as in `hold`; "MouseLeft", "MouseMiddle", "MouseRight"; "MouseX", "MouseY" (pixels right and down in a tick),
-    /// "WheelX", "WheelY"; or "Gamepad" and one of its buttons or sticks, such as "GamepadSouth", "GamepadDPadUp",
+    /// "WheelX", "WheelY"; "TouchStickX", "TouchStickY" (a finger on the left half of the screen, as far as it is right and
+    /// up of where it went down), "TouchTurnX", "TouchTurnY" (the motion of one on the right half, as "MouseX"), "TouchTap"
+    /// (a short touch of the right half); or "Gamepad" and one of its buttons or sticks, such as "GamepadSouth", "GamepadDPadUp",
     /// "GamepadRightTrigger2", "GamepadLeftStickX".
     pub input: String,
     /// What it gives when it is fully down, right and up: [0, 1] for "KeyW" to walk on, [-1, 0] for "KeyA". An axis has

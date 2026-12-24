@@ -35,6 +35,7 @@ pub mod server;
 pub mod shape;
 pub mod signal;
 pub mod terrain;
+mod touch;
 #[cfg(any(test, target_os = "android"))]
 mod unpack;
 pub mod view;
@@ -185,7 +186,7 @@ impl Plugin for EnginePlugin {
             .init_resource::<execute::Using>()
             .add_plugins((
                 mode::plugin,
-                (input::plugin, catch::plugin),
+                (input::plugin, catch::plugin, touch::plugin),
                 action::plugin,
                 shape::plugin,
                 character::plugin,

@@ -13,13 +13,15 @@
             { "input": "KeyA", "to": [-1, 0] },
             { "input": "KeyD", "to": [1, 0] },
             { "input": "GamepadLeftStickX", "to": [1, 0] },
-            { "input": "GamepadLeftStickY", "to": [0, 1] }
+            { "input": "GamepadLeftStickY", "to": [0, 1] },
+            { "input": "TouchStickX", "to": [1, 0] },
+            { "input": "TouchStickY", "to": [0, 1] }
           ]
         },
         {
           "name": "jump",
           "kind": "button",
-          "bindings": [{ "input": "Space" }, { "input": "GamepadSouth" }]
+          "bindings": [{ "input": "Space" }, { "input": "GamepadSouth" }, { "input": "TouchTap" }]
         },
         {
           "name": "crouch",
@@ -33,7 +35,9 @@
             { "input": "MouseX", "to": [0.15, 0] },
             { "input": "MouseY", "to": [0, -0.15] },
             { "input": "GamepadRightStickX", "to": [3, 0], "dead_zone": { "lower": 0.15 } },
-            { "input": "GamepadRightStickY", "to": [0, 2], "dead_zone": { "lower": 0.15 } }
+            { "input": "GamepadRightStickY", "to": [0, 2], "dead_zone": { "lower": 0.15 } },
+            { "input": "TouchTurnX", "to": [0.3, 0] },
+            { "input": "TouchTurnY", "to": [0, -0.3] }
           ]
         }
       ]

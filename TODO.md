@@ -43,7 +43,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Models in the editor: their nodes in the tree, their animations in the inspector
 - [ ] Which way a node faces: only the whole model is turned to the engine's forward (-Z); a script on a node goes forward along +Z
 - [x] Live link: an object dragged in Blender moves in the running game, by the command `live`; meshes and bones come with the save
-- [x] Cooker (`crates/cook`): tangents, BC7 and ASTC textures with mips, ordered meshes; in the background, or `locus cook`. Textured models load about five times faster. ASTC not tried on a phone
+- [x] Cooker (`crates/cook`): tangents, BC7 and ASTC textures with mips, ordered meshes; in the background, or `locus cook`. Textured models load about five times faster. ASTC seen in an emulator, not on a phone
 - [ ] Cooked collision BVHs: a mesh `Solid` of 2 million triangles stops the main thread for 1.8 s. Zero-copy meshes, meshlets and bone matrices when a measurement asks for them (phase 4)
 - [x] Rigs from Blender: a Rigify character arrives as its deform bones, within 0.04 mm of Blender's; every action by name, shape keys, constraints baked
 - [x] Nodes that glTF can't express baked to textures. OpenPBR/MaterialX when a material needs it (`blender/README.md`)
@@ -89,7 +89,11 @@ Begun: terrain and sky (branch `world`).
 - [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget
 - [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles
 - [ ] Ray tracing on the desktop (Solari): light that bounces, soft shadows, reflections, with a denoiser of a permissive licence; a choice in `Environment`, and the plain picture wherever the GPU can't
-- [ ] Android: plain raster. One material source for both
+- [x] Android, plain raster (`tools/android.sh`): an APK of a project without Gradle, its files unpacked on the first start; textures in ASTC; a lighter `Environment`; a stick and turning by touch; Rust scripts compiled when it is packed. Seen in an emulator on a desktop's GPU (`tools/android-check.sh`), never on a phone
+- [ ] Android on a real phone: the drivers of Adreno and Mali, how fast and how warm, whether multisampled edges cost as little as they should, notches, sound. No gamepads: gilrs has none there. When Android ends the activity, as for a new theme, the game ends too and has to be started again
+- [ ] TypeScript on Android. Until then a script says that it can't run. Two ways, of which the first is recommended:
+  - V8 of our own: the `v8` crate takes a library that was built elsewhere (`RUSTY_V8_ARCHIVE`). It has to be built from source for arm64, and for x86_64 for the emulator, whenever the crate's version is raised, on a machine for that and not on ours. The crate's own script for it is reported broken (issue 1895, PR 2086). Then nothing in the engine changes but one condition in its `Cargo.toml`, and scripts count as on the desktop
+  - QuickJS (`rquickjs`, with its `bindgen` feature): a second `js.rs` and `js_values.rs` of some 700 lines beside the same table of functions. An interpreter, 14 times slower on bulk work; `Math.sin` and others differ in their last bits, so a replay does not hold between desktop and phone, and scripts have to be tested on both (`spikes/scripting/README.md`). Worth it only if V8 can't be built
 
 ## Phase 5: Simulation and effects
 
