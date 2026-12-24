@@ -9,6 +9,7 @@ use std::{
 };
 
 use image::{Frame, ImageReader, RgbaImage, imageops};
+use locus_protocol::{Command, Reply};
 use parallax::{
     gpui::{Point, RenderImage, img},
     icons::icon,
@@ -67,7 +68,7 @@ struct Renaming {
     _done: Subscription,
 }
 
-/// A picture of an image file as it was at a time; none when it can't be read.
+/// A picture of what is in a file, as it was at a time; none when there can't be one.
 type Thumbnail = (Option<SystemTime>, Option<Arc<RenderImage>>);
 
 pub struct Assets {
@@ -110,7 +111,12 @@ impl Assets {
                     .background_executor()
                     .spawn(async move { files::scan(&project) });
                 let listing = scan.await;
-                if (assets.update(cx, |assets, cx| assets.saw(listing, cx))).is_err() {
+                let seen = assets.update(cx, |assets, cx| {
+                    assets.saw(listing, cx);
+                    // The engine may have come up since.
+                    assets.draw(cx);
+                });
+                if seen.is_err() {
                     return;
                 }
                 cx.background_executor().timer(LOOK).await;
@@ -165,20 +171,42 @@ impl Assets {
             return;
         }
         let words = self.search.read(cx).text().to_string();
+        let model = self.model.read(cx);
         let missing = |file: &&&File| {
-            file.kind == Kind::Image
-                && (self.thumbnails.get(&file.path)).is_none_or(|(of, _)| *of != file.changed)
+            let can = match file.kind {
+                Kind::Image => true,
+                // The engine draws these.
+                Kind::Model | Kind::Scene => model.known.status.is_some(),
+                _ => false,
+            };
+            can && (self.thumbnails.get(&file.path)).is_none_or(|(of, _)| *of != file.changed)
         };
-        let shown = self.model.read(cx).files.shown(&self.folder, &words);
+        let shown = model.files.shown(&self.folder, &words);
         let Some(file) = shown.iter().find(missing).map(|file| (*file).clone()) else {
             return;
         };
+        let path = model.project.join(&file.path);
+        let drawn = (file.kind != Kind::Image).then(|| {
+            let file = file.path.to_string_lossy().into_owned();
+            model.quietly(Command::Preview { file }, None)
+        });
         self.drawing = true;
-        let path = self.model.read(cx).project.join(&file.path);
         cx.spawn(async move |assets, cx| {
+            let path = match drawn {
+                None => Some(path),
+                Some(drawn) => match drawn.await {
+                    Some(Ok(Reply::Picture(path))) => Some(path),
+                    Some(answer) => {
+                        log::info!("no preview of {}: {answer:?}", path.display());
+                        None
+                    }
+                    // The engine is gone. The next one is asked again.
+                    None => return assets.update(cx, |assets, _| assets.drawing = false),
+                },
+            };
             let made = cx
                 .background_executor()
-                .spawn(async move { thumbnail(&path) });
+                .spawn(async move { path.and_then(|path| thumbnail(&path)) });
             let image = made.await;
             assets.update(cx, |assets, cx| {
                 assets.drawing = false;
