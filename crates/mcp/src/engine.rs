@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use std::{env, io, mem, process, thread};
 
+use locus_project::trust::REFUSED;
 use locus_protocol::{
     Client, ClientError, Command, Event, Reply, Status, engine_socket, find_engines,
 };
@@ -229,7 +230,10 @@ impl Engines {
             stderr: stderr.clone(),
         };
         let since = Instant::now();
-        while probe(&socket).is_none() {
+        let status = loop {
+            if let Some(status) = probe(&socket) {
+                break status;
+            }
             let exit = engine.child.try_wait().map_err(|error| error.to_string())?;
             let why = match exit {
                 Some(status) => format!("ended with {status}"),
@@ -247,7 +251,7 @@ impl Engines {
                 program.display(),
                 last.join("\n")
             ));
-        }
+        };
         engine.socket = Some(socket.clone());
         self.use_socket(&socket)
             .map_err(|error| error.to_string())?;
@@ -262,7 +266,11 @@ impl Engines {
             // Never dropped: dropping is what ends it.
             Life::Stays => mem::forget(engine),
         }
-        Ok(json!({"socket": socket, "stderr": stderr}))
+        let mut started = json!({"socket": socket, "stderr": stderr});
+        if !status.trusted {
+            started["note"] = json!(REFUSED);
+        }
+        Ok(started)
     }
 
     pub fn log(&self) -> Value {

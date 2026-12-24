@@ -18,9 +18,10 @@ use crate::{
     actions::{Act, Do, steers_game},
     assets::Asset,
     brushes::Brushes,
+    editor::warn,
     keys::Keys,
     life::{Happening, Life, Stuck},
-    look::{CARD, EDGE, FLOAT, ICON, MARK, Tone, WORDS, mark},
+    look::{CARD, EDGE, FLOAT, ICON, MARK, SMALL_ICON, Tone, WORDS, mark},
     model::Model,
     panel::dock_panel,
     staging,
@@ -387,6 +388,28 @@ impl Viewport {
             .children(staging::seat(&self.model, cx).filter(|_| !running))
             .when(running, |this| {
                 this.child(slip(cx).px_2p5().child("Changes made now are lost at Stop"))
+            })
+            .when(model.is_foreign(), |this| {
+                let allow = Button::new("trust")
+                    .label("Allow")
+                    .variant(ButtonVariant::Secondary)
+                    .size(ControlSize::Small)
+                    .on_click({
+                        let model = self.model.clone();
+                        move |_, window, cx| {
+                            if let Err(why) = model.read(cx).allow() {
+                                warn(&format!("It can't be allowed: {why}"), window, cx);
+                            }
+                        }
+                    });
+                this.child(
+                    slip(cx)
+                        .gap_2()
+                        .pl_2p5()
+                        .child(icon("shield-alert").size(SMALL_ICON).color(Tone::Warning.of(cx)))
+                        .child("This project came from elsewhere. Its scripts could run any program, so none is built or run.")
+                        .child(allow),
+                )
             })
             .children(whose_keys.map(|words| slip(cx).px_2p5().child(words)))
             .when(model.working, |this| {

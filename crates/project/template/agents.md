@@ -352,6 +352,7 @@ locus do '{"do": "quit"}'
 - Editing while the game plays or is paused: `stop` takes it all back. Stop first, then edit and save.
 - `insert` for one field: it replaces the component, and what you leave out becomes the default. Use `set`.
 - An action held twice: `pressed` is true in one tick only. Between two presses, `hold` without it and `step` at least one tick.
+- Allowing a project by yourself: where `status` says `"trusted": false`, it was not made on this machine and none of its scripts runs. They could run any program, so the person at the machine decides: in the editor, or by `locus trust` here. Ask them.
 - A second engine: `locus do` finds the engine if one runs; else name it with `--engine <socket>`. `quit` the ones you start.
 - An engine started in another directory: it finds no scripts, as their paths are from where it starts.
 - Trusting a script because it was saved: ask `scripts`.

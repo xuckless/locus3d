@@ -23,7 +23,7 @@ use crate::picture::Picture;
 use crate::preview::Program;
 use crate::script::{Project, inside};
 use crate::senses::Senses;
-use crate::{cameras, replay, server, signal};
+use crate::{cameras, replay, server, signal, trust};
 use tape::{Course, Recorder, Tape};
 use worker::{FromWorker, Heard, Line, ModelFile, Question, ToWorker};
 
@@ -444,6 +444,10 @@ fn order(
     question: Question,
     picture: Option<PathBuf>,
 ) -> Result<(), String> {
+    // Its mind.json says what is started, if only with a program of the machine.
+    if !trust::is_given(world) {
+        return Err(trust::REFUSED.into());
+    }
     let (Program(program), Project(project)) = (world.resource(), world.resource());
     let (program, project) = (program.clone(), project.clone());
     let mut minds = world.resource_mut::<Minds>();

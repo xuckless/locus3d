@@ -834,6 +834,9 @@ pub struct Status {
     pub steps: Steps,
     /// The camera that the editor's view looks through.
     pub through: Option<Through>,
+    /// Whether the project may build and start things. One that came from elsewhere may not, until a person allows it: none
+    /// of its scripts runs, and no language model.
+    pub trusted: bool,
 }
 
 /// How much of an action there is: one number for a button (1 is down) or an axis, right and up for a 2D axis.

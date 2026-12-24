@@ -1,9 +1,9 @@
 name: ci
 on: [push, pull_request]
-# Only the newest commit of a branch is worth the hour that a run takes.
+# A run takes an hour or more: the one that runs ends, and of those that wait only the newest is kept.
 concurrency:
   group: ${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   check:
     runs-on: ubuntu-latest

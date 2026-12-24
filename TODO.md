@@ -140,7 +140,7 @@ A game made on the engine is not part of this for now. Each feature is proved by
 - [ ] Game UI, further: fields to type into; scripts written from right to left; boxes moved by hand in the editor's view; what appears and goes eases; letters beyond Latin, Greek and Cyrillic need a font of the project's
 - [x] Saved games: a game as how it differs from its scene, so an old one goes on in a newer scene; cells that are away are in it; a script keeps its variables by `saving` and `loading`. Replays: what went into each tick, played again and compared entity by entity. The ways of walkers and the steps of behaviours begin anew after a load; particles are not kept
 - [ ] Profiler: CPU flamegraph, GPU pass timers, memory, physics wireframes
-- [ ] Ask before a project that came from elsewhere may build or start anything, in the editor and for `locus`: cargo runs the `build.rs` and the macros of its Rust scripts as soon as it is opened
+- [x] A project that came from elsewhere builds and starts nothing until a person allows it, in the editor or by `locus trust`: no script in any language, and no language model. One that was made here is allowed; the list is the person's own file, outside of every project (`crates/project/src/trust.rs`)
 - [ ] Packaging for Linux, Windows and Android; asset bundles, pipeline precompilation; the licence notices of everything built in, made by a tool (V8 brings libraries of its own)
 - [ ] Performance pass; docs and script templates
 

@@ -12,7 +12,7 @@ The list of projects and the trash are its own too, and go with it.
 
 The environment may name: ENGINE (the binary the editor starts; default the stand-in), OPEN (a project's directory or a
 scene file; the start screen without), DRIVE_SCREEN (WIDTHxHEIGHT), DRIVE_LOOK (dark, the default, or light), BUILD (the
-directory with the binaries).
+directory with the binaries), FOREIGN (anything: the project is one that came from elsewhere).
 steps: key KEYS (such as ctrl-shift-z) | hold KEYS (they stay down) | free KEYS | type TEXT | click X Y | double X Y | menu X Y (right click)
        move X Y | turn X Y (by so much, also for a caught pointer) | down | up | press BUTTON | release BUTTON (left, middle, right) | wheel N | drag X Y SECONDS
        wait SECONDS | shot NAME | kill (SIGKILL to the engine) | stall (SIGSTOP) | wake (SIGCONT)
@@ -78,6 +78,10 @@ if os.environ.get("EDITOR_DRIVE") != "inner":
             "XDG_DATA_HOME": runtime + "/data",
             "GIO_USE_VFS": "local",
         }
+        if "FOREIGN" not in os.environ:
+            trusted = Path(runtime) / "data/locus3d/trusted.json"
+            trusted.parent.mkdir(parents=True)
+            trusted.write_text('["/"]')
         config = Path(runtime) / "bus.conf"
         config.write_text(BUS)
         command = ["dbus-run-session", f"--config-file={config}", "--", sys.executable, *sys.argv]
