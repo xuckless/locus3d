@@ -16,6 +16,7 @@ use crate::mode::{self, Game, Order};
 use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
+use crate::terrain::Along;
 use crate::{
     TICK_HZ, action, brush, environment, gizmo, graph, input, instance, model, pointer, preview,
     script, signal, terrain,
@@ -246,14 +247,6 @@ fn observe(world: &mut World, command: Command) -> Progress {
     })
 }
 
-/// Carries out what the hand does in the view, which never has to wait.
-pub fn at_once(world: &mut World, command: Command, gesture: Option<Gesture>) -> Answer {
-    match execute(world, command, gesture) {
-        Progress::Done(answer) => answer,
-        Progress::Later(_) | Progress::Again(_) => unreachable!("such commands only come in line"),
-    }
-}
-
 /// Every command is a row here. One that fails has changed nothing.
 fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Progress {
     let mode = world.resource::<Game>().mode();
@@ -304,7 +297,15 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             along,
             radius,
             strength,
-        } => terrain::sculpt(world, id, brush, &along, radius, strength, gesture),
+        } => terrain::sculpt(
+            world,
+            id,
+            brush,
+            Along::Line(&along),
+            radius,
+            strength,
+            gesture,
+        ),
         Command::Undo {} => edit::undo(world),
         Command::Redo {} => edit::redo(world),
         Command::Play {} => go(world, Order::Play),

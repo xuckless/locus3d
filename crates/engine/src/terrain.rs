@@ -33,7 +33,7 @@ use crate::cameras::place;
 use crate::ids::SceneId;
 use crate::script::{Project, inside};
 use crate::{execute, model, shape};
-pub use brush::{sculpt, waits};
+pub use brush::{Along, sculpt, waits};
 use field::Field;
 use files::{Files, Raster, SQUARE};
 pub use files::{Squares, put, save};

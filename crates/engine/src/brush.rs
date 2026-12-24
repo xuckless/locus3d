@@ -1,15 +1,16 @@
 //! The person's brush, while the tool is `sculpt`: a ring on the ground under the pointer, and strokes over it. A stroke is
-//! many passes of the command `sculpt`, one a frame, and one undo step.
+//! many passes, one a frame, and one undo step.
 
 use bevy::prelude::*;
 use bevy::time::Real;
 use bevy::window::PrimaryWindow;
-use locus_protocol::{Brush, Command, CommandError, Hit, Id, Stroke, Tool};
+use locus_protocol::{Brush, CommandError, Hit, Id, Stroke, Tool};
 
 use crate::cameras::{HELP, eye_in_use};
 use crate::edit::{Gesture, History};
-use crate::execute::{self, Using};
-use crate::{look, terrain};
+use crate::execute::Using;
+use crate::look;
+use crate::terrain::{self, Along};
 
 /// Of the gestures of the pointer. Those that come by the socket count from 1.
 const CLIENT: u64 = u64::MAX;
@@ -116,19 +117,22 @@ impl Sweep {
         let Stroke {
             radius, strength, ..
         } = world.resource::<Held>().0;
-        let pass = Command::Sculpt {
-            id: self.ground,
-            brush: self.brush,
-            along: (last.into_iter().chain([here]))
-                .map(|at| at.to_array())
-                .collect(),
-            radius,
-            strength: match self.brush {
-                Brush::Raise | Brush::Lower => strength * seconds,
-                _ => (strength * seconds * HASTE).min(1.0),
-            },
+        let strength = match self.brush {
+            Brush::Raise | Brush::Lower => strength * seconds,
+            _ => (strength * seconds * HASTE).min(1.0),
         };
-        match execute::at_once(world, pass, Some(self.gesture)) {
+        let along = Along::Move([last.unwrap_or(here), here].map(Vec3::into));
+        let gesture = Some(self.gesture);
+        let done = terrain::sculpt(
+            world,
+            self.ground,
+            self.brush,
+            along,
+            radius,
+            strength,
+            gesture,
+        );
+        match done {
             Ok(_) => Some(self),
             Err(error) => {
                 error!("the brush does nothing: {error}");
