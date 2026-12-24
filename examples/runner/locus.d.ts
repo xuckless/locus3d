@@ -137,7 +137,7 @@ declare module "locus" {
   export type DirectionalLight = { color: Color; illuminance: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number };
   export type Drive = { velocity: Vec3; turn: number };
   export type Edges = "Off" | "Smooth" | "Temporal" | "Multisampled";
-  export type Environment = { exposure: number; sky: Color; horizon: Color; ground: Color; brightness: number; tone: Tone; contrast: number; saturation: number; occlusion: boolean; edges: Edges };
+  export type Environment = { exposure: number; sky: Sky; brightness: number; sight: number; bloom: number; shadows: number; tone: Tone; contrast: number; saturation: number; occlusion: boolean; edges: Edges };
   export type Feet = { legs: Array<Leg>; reach: number; steepest: number };
   export type Follow = { target: number; height: number; distance: number; turned_by: string; lowest: number; highest: number; room: number; lag: number };
   export type Foothold = { height: number; normal: Vec3; place: Vec2; held: Vec2 };
@@ -166,6 +166,7 @@ declare module "locus" {
   export type RootMotion = "Mesh" | "Entity" | "Told";
   export type Script = { file: string };
   export type Shape = { Cuboid: { size: Vec3 } } | { Sphere: { radius: number } } | { Capsule: { radius: number; length: number } } | { Cylinder: { radius: number; height: number } } | { Plane: { size: Vec2 } };
+  export type Sky = { Gradient: { top: Color; horizon: Color; ground: Color } } | { Picture: string } | "Atmosphere";
   export type Solid = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };
   export type SpotLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number; outer_angle: number; inner_angle: number };
   export type Srgba = { red: number; green: number; blue: number; alpha: number };

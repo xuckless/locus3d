@@ -458,6 +458,11 @@ fn a_failed_command_changes_nothing() {
             insert(json!({"Environment": {"brightness": -1}})),
             &bad_value,
         ),
+        (
+            insert(json!({"Environment": {"sky": {"Picture": ""}}})),
+            &bad_value,
+        ),
+        (insert(json!({"Environment": {"bloom": 2}})), &bad_value),
         (set("Transform", "translation.x", json!("far")), &bad_value),
         (set("Transform", "translation.w", json!(1)), &bad_value),
         (set("Shape", "Cuboid", json!(1)), &bad_value),

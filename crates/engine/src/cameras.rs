@@ -86,7 +86,7 @@ pub fn eye_in_use(world: &mut World) -> Option<Entity> {
 }
 
 /// Lets the right camera draw the view, and no other.
-fn choose(world: &mut World) {
+pub fn choose(world: &mut World) {
     let shown = match *world.resource::<Screen>() {
         // Only commands ask for pictures, and those have a camera of their own.
         Screen::Headless | Screen::NoGpu => None,

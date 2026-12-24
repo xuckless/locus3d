@@ -13,6 +13,8 @@ bevy_enhanced_input.workspace = true
 bevy_transform_interpolation.workspace = true
 blake3.workspace = true
 bytemuck.workspace = true
+half.workspace = true
+image = { workspace = true, features = ["exr", "hdr", "jpeg"] }
 jackdaw_bsn.workspace = true
 locus-cook.workspace = true
 locus-protocol.workspace = true
@@ -29,7 +31,6 @@ wit-component.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
-image.workspace = true
 schemars.workspace = true
 tempfile = "3"
 wit-parser.workspace = true

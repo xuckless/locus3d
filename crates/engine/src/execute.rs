@@ -16,9 +16,7 @@ use crate::mode::{self, Game, Order};
 use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
-use crate::{
-    TICK_HZ, action, gizmo, graph, input, instance, model, pointer, preview, script, signal,
-};
+use crate::{TICK_HZ, action, environment, gizmo, graph, input, instance, model, pointer, preview, script, signal};
 
 pub type Answer = Result<Reply, CommandError>;
 /// Where an answer goes.
@@ -224,7 +222,8 @@ fn step(world: &mut World, ticks: u32) -> Progress {
 /// Answers a command that depends on where things are seen, once that is settled.
 fn observe(world: &mut World, command: Command) -> Progress {
     let settled = world.resource::<Desk>().settled == Some(moment(world));
-    if !model::settle(world) || !settled {
+    let is_there = model::settle(world) && environment::is_there(world.resource());
+    if !is_there || !settled {
         return Progress::Later(Job::Settling(command));
     }
     Progress::Done(match command {

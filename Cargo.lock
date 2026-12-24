@@ -6066,6 +6066,7 @@ dependencies = [
  "bevy_transform_interpolation",
  "blake3",
  "bytemuck",
+ "half",
  "image",
  "jackdaw_bsn",
  "locus-cook",
