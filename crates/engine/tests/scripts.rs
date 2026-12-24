@@ -364,7 +364,7 @@ fn both_languages_have_every_function() {
         game.step(2);
         game.call(json!({"do": "hold", "keys": ["KeyS"]}));
         game.step(1);
-        let said = game.said(45);
+        let said = game.said(46);
         assert!(said.iter().all(|(_, from, _)| from == file));
         all.push(
             said.into_iter()
