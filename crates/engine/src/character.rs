@@ -12,6 +12,7 @@ use bevy::prelude::*;
 use crate::TICK_HZ;
 use crate::cameras::{place, put};
 use crate::ids::{Ids, SceneId, owner};
+use crate::ragdoll::{Fallen, Limbs};
 use crate::shape::{self, Solid};
 
 /// How far it stays from everything, in metres. Avian's sweeps need some room.
@@ -219,9 +220,9 @@ pub fn lower(form: &Collider, height: f32) -> Collider {
     Collider::compound(vec![(feet, Quat::IDENTITY, low)])
 }
 
-/// All characters, lowest id first, so that every run goes through them in the same order.
+/// All characters that don't lie, lowest id first, so that every run goes through them in the same order.
 fn all(world: &mut World) -> Vec<Entity> {
-    let mut all = world.query_filtered::<(&SceneId, Entity), With<Character>>();
+    let mut all = world.query_filtered::<(&SceneId, Entity), (With<Character>, Without<Fallen>)>();
     let mut all: Vec<_> = all.iter(world).map(|(id, entity)| (id.0, entity)).collect();
     all.sort_unstable();
     all.into_iter().map(|(_, entity)| entity).collect()
@@ -240,11 +241,13 @@ pub fn others(world: &World, entity: Entity) -> SpatialQueryFilter {
         .get::<RigidBodyColliders>(entity)
         .into_iter()
         .flatten();
-    SpatialQueryFilter::from_excluded_entities(own.chain([entity]))
+    let limbs = world.get::<Limbs>(entity).into_iter();
+    let limbs = limbs.flat_map(|limbs| limbs.0.iter().copied());
+    SpatialQueryFilter::from_excluded_entities(own.chain(limbs).chain([entity]))
 }
 
 /// Makes those low that are to crouch, and lets those stand up that have room.
-fn crouch(world: &mut World, space: &mut SystemState<MoveAndSlide>) {
+pub fn crouch(world: &mut World, space: &mut SystemState<MoveAndSlide>) {
     for entity in all(world) {
         let (Some(steer), Some(stance)) = (world.get::<Steer>(entity), world.get::<Stance>(entity))
         else {

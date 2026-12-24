@@ -16,6 +16,7 @@ use bevy::gltf::Gltf;
 use bevy::prelude::*;
 use bevy::reflect::TypeRegistry;
 use locus_protocol::{Animation, CommandError, Components, Id, Mode};
+use serde::Deserialize;
 
 use crate::animation::Clip;
 use crate::author::Authored;
@@ -194,6 +195,34 @@ impl Templates {
     pub fn has_node(&self, file: &str, key: Id) -> bool {
         let template = self.read.get(file);
         template.is_some_and(|template| template.records.contains_key(&key))
+    }
+
+    /// Where a node is as its file has it, seen from the one above.
+    pub fn transform(&self, file: &str, key: Id) -> Option<Transform> {
+        #[derive(Deserialize)]
+        struct Place {
+            translation: Vec3,
+            rotation: Quat,
+            scale: Vec3,
+        }
+        let (record, _) = self.read.get(file)?.records.get(&key)?;
+        let place = Place::deserialize(record.components.get("Transform")?).ok()?;
+        Some(Transform {
+            translation: place.translation,
+            rotation: place.rotation,
+            scale: place.scale,
+        })
+    }
+
+    /// How many nodes of a file have a component.
+    pub fn having(&self, file: &str, component: &str) -> usize {
+        let records = self
+            .read
+            .get(file)
+            .into_iter()
+            .flat_map(|of| of.records.values());
+        let has = records.filter(|(record, _)| record.components.contains_key(component));
+        has.count()
     }
 
     pub fn node_names(&self, file: &str) -> Vec<&str> {

@@ -113,6 +113,7 @@ declare module "locus" {
     "Name": string;
     "Orbit": Orbit;
     "PointLight": PointLight;
+    "Ragdoll": Ragdoll;
     "RigidBody": RigidBody;
     "Scatter": Scatter;
     "Script": Script;
@@ -132,6 +133,7 @@ declare module "locus" {
   export type Animation = { name: string; speed: number; looped: boolean; fade: number; root_motion: RootMotion };
   export type AnimationGraph = { file: string; parameters: { [name: string]: number } };
   export type AnimationState = { layers: Array<LayerState>; velocity: Vec3; turn: number };
+  export type Blow = { bone: string; impulse: Vec3; at: null | Vec3 };
   export type Camera3d = { depth_load_op: Camera3dDepthLoadOp; depth_texture_usages: number };
   export type Camera3dDepthLoadOp = { Clear: number } | "Load";
   export type Character = { speed: number; crouch_speed: number; air_speed: number; acceleration: number; air_acceleration: number; jump_height: number; steepest_slope: number; step_height: number; ground_hold: number; crouch_height: number; push_force: number; turn_speed: number; coyote_time: number; jump_buffer: number };
@@ -170,6 +172,8 @@ declare module "locus" {
   export type Playing = { state: string; over: number; since: number; fade: number; in_step: boolean; speed: number; looped: boolean; root_motion: RootMotion };
   export type PointLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number };
   export type Quat = [number, number, number, number];
+  export type Ragdoll = { state: RagdollState; strength: number; mass: number; balance: number; hit: null | Blow };
+  export type RagdollState = "Animated" | "Driven" | "Limp" | "GettingUp";
   export type RigidBody = "Dynamic" | "Static" | "Kinematic";
   export type RootMotion = "Mesh" | "Entity" | "Told";
   export type Scatter = { density: number; seed: number; height: Vec2; slope: Vec2; scale: Vec2; lean: number; sight: number };

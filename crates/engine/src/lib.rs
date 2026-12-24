@@ -25,6 +25,7 @@ pub mod model;
 mod picture;
 mod pointer;
 pub mod preview;
+pub mod ragdoll;
 pub mod scene;
 mod schema;
 pub mod script;
@@ -61,6 +62,7 @@ use graph::AnimationGraph;
 use instance::Instance;
 use material::Material;
 use model::Model;
+use ragdoll::Ragdoll;
 use script::{Project, Script};
 use shape::{Joint, Lens, Mass, Shape, Solid, Surface, Trigger};
 use signal::Connections;
@@ -149,7 +151,9 @@ impl Plugin for EnginePlugin {
         app.insert_resource(self.screen)
             .add_plugins(plugins)
             .add_plugins(
-                PhysicsPlugins::default().set(PhysicsInterpolationPlugin::interpolate_all()),
+                PhysicsPlugins::default()
+                    .with_collision_hooks::<ragdoll::Own>()
+                    .set(PhysicsInterpolationPlugin::interpolate_all()),
             );
         if self.screen != Screen::Window {
             app.set_runner(run_paced);
@@ -194,6 +198,7 @@ impl Plugin for EnginePlugin {
                     animation::pose::plugin,
                     feet::plugin,
                     preview::plugin,
+                    ragdoll::plugin,
                 ),
                 server::plugin,
             ));
@@ -222,6 +227,7 @@ impl Plugin for EnginePlugin {
             .author::<AnimationState>()
             .author_checked::<Feet>(feet::check_feet)
             .author::<Footing>()
+            .author_checked::<Ragdoll>(ragdoll::check_ragdoll)
             .author_checked::<Character>(character::check_character)
             .author::<Steer>()
             .author::<Stance>()

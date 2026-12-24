@@ -783,6 +783,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Name",
         "Orbit",
         "PointLight",
+        "Ragdoll",
         "RigidBody",
         "Scatter",
         "Script",

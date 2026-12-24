@@ -239,7 +239,7 @@ impl Draft<'_> {
             }
         }
         let plays = |record: &Record| {
-            ["Animation", "AnimationGraph", "Feet", "Model"]
+            ["Animation", "AnimationGraph", "Feet", "Ragdoll", "Model"]
                 .map(|name| record.components.get(name).cloned())
         };
         if was.as_ref().map(plays) != Some(plays(&record)) {

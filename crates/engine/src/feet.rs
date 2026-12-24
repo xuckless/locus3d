@@ -16,6 +16,7 @@ use crate::cameras::place;
 use crate::character::{self, Stance};
 use crate::ids::{Ids, SceneId};
 use crate::instance::Templates;
+use crate::ragdoll::Limb;
 use crate::{model, script};
 
 /// Puts the feet of the entity's `Model` on the ground while the game runs. The entity's own place counts as the level
@@ -184,6 +185,20 @@ pub fn plugin(app: &mut App) {
         );
 }
 
+/// Has the bones of an entity come back to where they are now before the next pose.
+pub fn remember(world: &mut World, entity: Entity, bones: &[Entity]) {
+    let kept = world.entity_mut(entity).take::<Unbent>();
+    let mut kept = kept.map_or(Vec::new(), |kept| kept.0);
+    for bone in bones {
+        if kept.iter().all(|(known, _)| known != bone)
+            && let Some(place) = world.get(*bone)
+        {
+            kept.push((*bone, *place));
+        }
+    }
+    world.entity_mut(entity).insert(Unbent(kept));
+}
+
 fn straighten(world: &mut World) {
     let mut bent = world.query_filtered::<Entity, With<Unbent>>();
     let bent: Vec<Entity> = bent.iter(world).collect();
@@ -197,7 +212,7 @@ fn straighten(world: &mut World) {
     }
 }
 
-fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
+pub fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
     let mut all = world.query::<(&SceneId, Entity, &Feet)>();
     let mut all: Vec<(Id, Entity, Feet)> = (all.iter(world))
         .map(|(id, entity, feet)| (id.0, entity, feet.clone()))
@@ -250,9 +265,10 @@ fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
             foothold.follow(ground, step);
         }
 
-        let moved = std::iter::once(top).chain(legs.iter().flatten().copied());
-        let before = moved.filter_map(|bone| Some((bone, *world.get(bone)?)));
-        let before = Unbent(before.collect());
+        let moved: Vec<Entity> = std::iter::once(top)
+            .chain(legs.iter().flatten().copied())
+            .collect();
+        remember(world, entity, &moved);
         let ahead = base.transform_vector3(Vec3::NEG_Z).normalize_or_zero();
         // Both before the model moves: where each foot goes, and how far up its leg lets the model go.
         let (mut goals, mut most) = (Vec::new(), f32::INFINITY);
@@ -280,15 +296,15 @@ fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
         for (leg, (goal, turned)) in legs.iter().zip(goals) {
             bend(world, *leg, goal, turned, ahead);
         }
-        for (bone, _) in &before.0 {
-            ease(world, *bone);
+        for bone in moved {
+            ease(world, bone);
         }
         let footing = Footing {
             place: now,
             hips,
             feet: footing,
         };
-        world.entity_mut(entity).insert((footing, before));
+        world.entity_mut(entity).insert(footing);
     }
 }
 
@@ -331,7 +347,10 @@ fn ground(
         .find(|entity| world.get::<RigidBody>(*entity).is_some())
         .unwrap_or(entity);
     let is_ground = |collider: Entity| {
-        world.get::<Sensor>(collider).is_none()
+        let own = world
+            .get::<Limb>(collider)
+            .is_some_and(|limb| limb.of == entity);
+        !own && world.get::<Sensor>(collider).is_none()
             && std::iter::successors(Some(collider), above).all(|part| part != body)
     };
     let ankle = place(world, foot).translation();
@@ -392,12 +411,25 @@ fn bend(
 ) {
     let at = |bone| place(world, bone).translation();
     let (hip, knee, ankle) = (at(thigh), at(shin), at(foot));
-    let (upper, lower) = (knee - hip, ankle - knee);
-    let (long, short) = (upper.length(), lower.length());
-    let (Some(old), Some(new)) = ((ankle - hip).try_normalize(), (goal - hip).try_normalize())
-    else {
+    let Some(to) = self::knee(hip, knee, ankle, goal, ahead) else {
         return;
     };
+    let (upper, lower) = (knee - hip, ankle - knee);
+    let first = Quat::from_rotation_arc(upper.normalize(), (to - hip).normalize());
+    turn(world, thigh, |now| first * now);
+    let second = Quat::from_rotation_arc((first * lower).normalize(), (goal - to).normalize());
+    turn(world, shin, |now| second * now);
+    turn(world, foot, |_| turned);
+}
+
+/// Where the knee of a leg goes when its foot goes to `goal`.
+pub fn knee(hip: Vec3, knee: Vec3, ankle: Vec3, goal: Vec3, ahead: Vec3) -> Option<Vec3> {
+    let upper = knee - hip;
+    let (long, short) = (upper.length(), ankle.distance(knee));
+    let (old, new) = (
+        (ankle - hip).try_normalize()?,
+        (goal - hip).try_normalize()?,
+    );
     // Never quite straight, where a knee has no side.
     let far = (goal - hip)
         .length()
@@ -407,16 +439,8 @@ fn bend(
     // A leg that is nearly straight bends ahead, the more so the straighter it is.
     let hint = ahead.reject_from_normalized(old).normalize_or_zero();
     side += hint * (0.02 * long - side.length()).max(0.0);
-    let Some(side) = (swing * side).try_normalize() else {
-        return;
-    };
+    let side = (swing * side).try_normalize()?;
     let along = (long * long + far * far - short * short) / (2.0 * far);
     let out = (long * long - along * along).max(0.0).sqrt();
-    let to_knee = new * along + side * out;
-    let to_ankle = new * far - to_knee;
-    let first = Quat::from_rotation_arc(upper.normalize(), to_knee.normalize());
-    turn(world, thigh, |now| first * now);
-    let second = Quat::from_rotation_arc((first * lower).normalize(), to_ankle.normalize());
-    turn(world, shin, |now| second * now);
-    turn(world, foot, |_| turned);
+    Some(hip + new * along + side * out)
 }

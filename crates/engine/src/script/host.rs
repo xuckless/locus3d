@@ -138,7 +138,7 @@ impl wit::entities::Host for Host {
             let new = kind.over(&registry, &now, given);
             let normal = kind.normalise(&registry, &new).map_err(told)?;
             if normal != now {
-                if ["Animation", "AnimationGraph", "Feet"].contains(&kind.name) {
+                if ["Animation", "AnimationGraph", "Feet", "Ragdoll"].contains(&kind.name) {
                     let mut all = kinds.capture(&registry, world.entity(entity));
                     all.insert(kind.name.into(), normal);
                     animation::check(world.resource(), &world.resource::<Project>().0, &all)?;

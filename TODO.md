@@ -54,17 +54,15 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 
 ## Phase 3: Character
 
-Begun: the ragdoll (branch `ragdoll`).
-
 - [x] Kinematic controller (`Character`, steered by `Steer`, its state in `Stance`): slopes, steps, platforms, pushing, crouching; `Trigger` volumes
 - [x] Playing an action by its name, the same pose at the same tick in every run
 - [x] Third-person camera (`Follow`, `Orbit`): turned by mouse and stick, stays out of walls
 - [x] The pointer caught in the engine's own window while a camera turns by it. Not in the editor's view: Parallax can't yet
 - [x] Animation graph and blending, root motion, foot IK by raycast; tried on Blender Studio's Rain, on stairs and slopes
-- [ ] Active ragdoll: PD torque toward the animated pose, impact reactions, get up. Drives run per substep, 60 Hz with 12 substeps
-- [ ] Fix Avian's spherical joint limits (patch, then a PR): swing is measured on the wrong axis, twist is distorted at large swing (0.44 rad past the limit in the spike)
-- [ ] Lying ragdolls miss their pose by about 0.4 rad where the floor blocks a limb: ease the drive on contact
-- [ ] Avian's substep count is global: measure what 12 costs a full scene
+- [x] Active ragdoll (`Ragdoll`): follows the animation by its muscles, staggers, falls, lies still, gets up; bodies by themselves for Rigify and CloudRig, tried on Rain, down stairs
+- [x] Joint limits of our own, as Avian's spherical ones measure wrong
+- [ ] Report those to Avian: swing is measured on the wrong axis, twist is distorted at large swing (`spikes/ragdoll/README.md`)
+- [x] What 12 substeps cost: 0.1 ms a tick without, 1 ms with 20 ragdolls; only while one is awake (`spikes/ragdoll/README.md`)
 - [ ] Motion matching
 
 ## Phase 4: World and look
