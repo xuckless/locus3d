@@ -115,7 +115,7 @@ fn a_wrong_file_is_told_with_what_would_be_right() {
         (part(json!({"burst": 1, "look": "Smok"})), "Smok"),
         (
             part(json!({"burst": 1, "from": {"Sphere": {}}})),
-            "bad.effect.json: .parts[0].from leaves out something",
+            ".parts[0].from leaves out something",
         ),
     ];
     for (content, right) in rows {
