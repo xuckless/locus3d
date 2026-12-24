@@ -113,11 +113,13 @@ declare module "locus" {
     "Name": string;
     "NavArea": NavArea;
     "NavLink": NavLink;
+    "Navigator": Navigator;
     "Navmesh": Navmesh;
     "Orbit": Orbit;
     "PointLight": PointLight;
     "Ragdoll": Ragdoll;
     "RigidBody": RigidBody;
+    "Route": Route;
     "Scatter": Scatter;
     "Script": Script;
     "Shape": Shape;
@@ -143,6 +145,7 @@ declare module "locus" {
   export type Color = { Srgba: Srgba } | { LinearRgba: LinearRgba } | { Hsla: Hsla } | { Hsva: Hsva } | { Hwba: Hwba } | { Laba: Laba } | { Lcha: Lcha } | { Oklaba: Oklaba } | { Oklcha: Oklcha } | { Xyza: Xyza } | { Okhsla: Okhsla } | { Okhsva: Okhsva } | { Okhwba: Okhwba };
   export type Connection = { signal: string; target: number; function: string };
   export type Connections = Array<Connection>;
+  export type Crossing = "Walk" | "Jump" | "Door";
   export type DirectionalLight = { color: Color; illuminance: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number };
   export type Drive = { velocity: Vec3; turn: number };
   export type Edges = "Off" | "Smooth" | "Temporal" | "Multisampled";
@@ -151,6 +154,7 @@ declare module "locus" {
   export type Follow = { target: number; height: number; distance: number; turned_by: string; lowest: number; highest: number; room: number; lag: number };
   export type Foothold = { height: number; normal: Vec3; place: Vec2; held: Vec2 };
   export type Footing = { place: null | number; hips: number; feet: Array<Foothold> };
+  export type Goal = "None" | { Place: Vec3 } | { Entity: number };
   export type Ground = { entity: number; point: Vec3; normal: Vec3 };
   export type Hsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Hsva = { hue: number; saturation: number; value: number; alpha: number };
@@ -166,7 +170,8 @@ declare module "locus" {
   export type Material = { file: string; named: { [name: string]: string } };
   export type MaterialFile = { pictures: Pictures; base_color: Color; metallic: null | number; roughness: null | number; emissive: null | LinearRgba; bumps: number; directx: boolean; occlusion: number; depth: number; tile: Vec2; offset: Vec2; turn: number; alpha: Alpha; both_sides: boolean };
   export type NavArea = { size: Vec3; cost: number; closed: boolean };
-  export type NavLink = { to: Vec3; both_ways: boolean; width: number; cost: number; open: boolean };
+  export type NavLink = { to: Vec3; both_ways: boolean; by: Crossing; width: number; cost: number; open: boolean };
+  export type Navigator = { goal: Goal; speed: number; distance: number };
   export type Navmesh = { size: Vec3; radius: number; height: number; step_height: number; steepest_slope: number; cell: number };
   export type Okhsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Okhsva = { hue: number; saturation: number; value: number; alpha: number };
@@ -182,6 +187,8 @@ declare module "locus" {
   export type RagdollState = "Animated" | "Driven" | "Limp" | "GettingUp";
   export type RigidBody = "Dynamic" | "Static" | "Kinematic";
   export type RootMotion = "Mesh" | "Entity" | "Told";
+  export type Route = { state: RouteState; next: null | Vec3; metres: number; link: null | number };
+  export type RouteState = "Idle" | "Seeking" | "Walking" | "AtDoor" | "Crossing" | "Arrived" | "Lost";
   export type Scatter = { density: number; seed: number; height: Vec2; slope: Vec2; scale: Vec2; lean: number; surface: null | number; sight: number };
   export type Script = { file: string };
   export type Shape = { Cuboid: { size: Vec3 } } | { Sphere: { radius: number } } | { Capsule: { radius: number; length: number } } | { Cylinder: { radius: number; height: number } } | { Plane: { size: Vec2 } };

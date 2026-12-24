@@ -63,6 +63,7 @@ use graph::AnimationGraph;
 use instance::Instance;
 use material::Material;
 use model::Model;
+use nav::walk::{Navigator, Route};
 use nav::{NavArea, NavLink, Navmesh};
 use ragdoll::Ragdoll;
 use script::{Project, Script};
@@ -236,6 +237,8 @@ impl Plugin for EnginePlugin {
             .author_checked::<Character>(character::check_character)
             .author::<Steer>()
             .author::<Stance>()
+            .author_checked::<Navigator>(nav::walk::check_navigator)
+            .author::<Route>()
             .author_checked::<Follow>(follow::check_follow)
             .author::<Orbit>()
             .author_checked::<Script>(script::check_script)

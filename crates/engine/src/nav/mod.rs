@@ -7,6 +7,7 @@
 
 mod ground;
 mod picture;
+pub mod walk;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -103,6 +104,20 @@ impl Default for NavArea {
     }
 }
 
+/// How a `Navigator` gets over a `NavLink`.
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[reflect(Default)]
+#[type_path = "locus"]
+pub enum Crossing {
+    /// Straight ahead, off a ledge too.
+    #[default]
+    Walk,
+    /// In one jump, as high as its `Character` can.
+    Jump,
+    /// It waits until nothing solid is in the way. As it comes the link emits "knocked", with the id of who waits.
+    Door,
+}
+
 /// A way from here to another place that no ground makes: over a gap, down a ledge, through a door that is Static.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
@@ -112,6 +127,7 @@ pub struct NavLink {
     /// The other end, as seen from this entity. Both ends are on the ground.
     pub to: Vec3,
     pub both_ways: bool,
+    pub by: Crossing,
     /// So far from an end the ground may be, in metres.
     pub width: f32,
     /// A metre of it counts as so many; at least 1.
@@ -125,6 +141,7 @@ impl Default for NavLink {
         Self {
             to: vec3(0.0, 0.0, -3.0),
             both_ways: true,
+            by: Crossing::Walk,
             width: 0.5,
             cost: 1.0,
             open: true,
@@ -278,6 +295,8 @@ pub struct Made {
     job: Option<Job>,
     /// Of each tile, how often it was made anew: for its picture.
     versions: BTreeMap<TileKey, u32>,
+    /// How often any of it was made anew. What polygons are named holds for one version.
+    version: u64,
     error: Option<String>,
 }
 
@@ -295,6 +314,7 @@ impl Made {
             dirty: grid.keys().into_iter().collect(),
             job: None,
             versions: BTreeMap::new(),
+            version: 0,
             error: None,
         })
     }
@@ -343,6 +363,7 @@ impl Made {
     }
 
     fn apply(&mut self, baked: Baked) {
+        self.version += 1;
         let take = || -> Result<(), BakeError> {
             let (tiles, manifest) = baked?;
             self.manifest = manifest;
@@ -360,6 +381,7 @@ impl Made {
     /// The same tiles put together in one order. Else the way that a search takes among equal ones would depend on what was
     /// changed before the game began.
     fn put_together(&mut self) -> Result<(), Error> {
+        self.version += 1;
         let mut new = empty(&self.manifest.grid)?;
         for key in self.manifest.grid.keys() {
             if let Some(tile) = self.tile(key) {
@@ -397,8 +419,18 @@ fn empty(grid: &GridLayout) -> Result<NavMesh, Error> {
 pub struct Rules {
     /// By the baker's numbers, from 1 on.
     costs: Vec<f32>,
-    /// By the baker's numbers: the entity, the cost, and whether it is open.
-    links: Vec<(Id, f32, bool)>,
+    /// By the baker's numbers.
+    links: Vec<LinkRule>,
+    /// How often they changed.
+    version: u64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct LinkRule {
+    id: Id,
+    cost: f32,
+    open: bool,
+    by: Crossing,
 }
 
 /// The rules for one navmesh.
@@ -410,6 +442,7 @@ impl Rules {
         let known = self.costs.iter().position(|known| *known == cost);
         let at = known.unwrap_or_else(|| {
             self.costs.push(cost);
+            self.version += 1;
             self.costs.len() - 1
         });
         // There are no more numbers. The last one is then as dear as the first that did not fit.
@@ -425,7 +458,7 @@ impl Rules {
 }
 
 impl Allowed<'_> {
-    fn link(&self, polygon: PolyRef, tile: &MeshTile) -> (Id, f32, bool) {
+    fn link(&self, polygon: PolyRef, tile: &MeshTile) -> LinkRule {
         let at = self.1.decode_poly_id_poly(polygon) - tile.header.off_mesh_base as u32;
         self.0.links[tile.off_mesh_cons[at as usize].user_id as usize]
     }
@@ -433,7 +466,7 @@ impl Allowed<'_> {
 
 impl QueryFilter for Allowed<'_> {
     fn pass_filter(&self, polygon: PolyRef, tile: &MeshTile, poly: &Poly) -> bool {
-        poly.poly_type() != POLYTYPE_OFFMESH_CONNECTION || self.link(polygon, tile).2
+        poly.poly_type() != POLYTYPE_OFFMESH_CONNECTION || self.link(polygon, tile).open
     }
 
     fn cost(
@@ -445,7 +478,7 @@ impl QueryFilter for Allowed<'_> {
         _: Option<(PolyRef, &MeshTile, &Poly)>,
     ) -> f32 {
         let cost = match poly.poly_type() {
-            POLYTYPE_OFFMESH_CONNECTION => self.link(polygon, tile).1,
+            POLYTYPE_OFFMESH_CONNECTION => self.link(polygon, tile).cost,
             _ => self.0.cost(poly.area()),
         };
         Vec3::from(*from).distance((*to).into()) * cost
@@ -467,7 +500,7 @@ pub struct Navmeshes {
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Navmeshes>()
-        .add_plugins(picture::plugin)
+        .add_plugins((picture::plugin, walk::plugin))
         .add_observer(|gone: On<Remove<Collider>>, mut all: ResMut<Navmeshes>| {
             if all.pieces.is_some() {
                 all.stale.insert(gone.entity);
@@ -602,13 +635,21 @@ fn links(world: &mut World, rules: &mut Rules) -> Vec<Link> {
     links.sort_unstable_by_key(|(id, ..)| id.0);
     let row = |(id, link, entity): (&SceneId, &NavLink, Entity)| {
         let place = place(world, entity);
-        let now = (id.0, link.cost, link.open);
-        let known = rules.links.iter().position(|(known, ..)| *known == id.0);
+        let now = LinkRule {
+            id: id.0,
+            cost: link.cost,
+            open: link.open,
+            by: link.by,
+        };
+        let known = rules.links.iter().position(|known| known.id == id.0);
         let number = known.unwrap_or_else(|| {
             rules.links.push(now);
             rules.links.len() - 1
         });
-        rules.links[number] = now;
+        if rules.links[number] != now {
+            rules.links[number] = now;
+            rules.version += 1;
+        }
         Link {
             number: number as u32,
             from: place.translation(),
@@ -723,7 +764,7 @@ impl Navmeshes {
     /// Whether some navmesh has ground at both ends of an entity's link.
     fn is_joined(&self, id: Id) -> bool {
         self.all.values().any(|made| {
-            let of = |link: &&Link| self.rules.links[link.number as usize].0 == id;
+            let of = |link: &&Link| self.rules.links[link.number as usize].id == id;
             let link = made.links.iter().find(of);
             link.and_then(|link| self.missing(made, link))
                 .is_some_and(|ends| ends.is_empty())
@@ -734,6 +775,7 @@ impl Navmeshes {
 /// For a game that begins.
 pub fn begin(world: &mut World) {
     world.resource_mut::<Navmeshes>().is_of_game = false;
+    walk::begin(world);
 }
 
 /// The `Navmeshes` command.
@@ -766,7 +808,7 @@ pub fn list(world: &World) -> Vec<Listed> {
                 continue;
             };
             listed.links.push(NavmeshLink {
-                id: all.rules.links[link.number as usize].0,
+                id: all.rules.links[link.number as usize].id,
                 error: (!missing.is_empty()).then(|| {
                     let radius = link.radius;
                     let ends = missing.join(" and ");
@@ -900,7 +942,7 @@ pub fn path(
     shorten(&query, &allowed, start, &mut points);
     let link = |polygon: PolyRef| {
         let (tile, _) = made.nav.tile_and_poly_by_ref(polygon).ok()?;
-        Some(allowed.link(polygon, tile).0)
+        Some(allowed.link(polygon, tile).id)
     };
     let points: Vec<PathPoint> = (points.iter())
         .map(|point| PathPoint {
