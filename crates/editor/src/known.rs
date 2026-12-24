@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use locus_protocol::{Animation, Entity, Id, Mode, Script, ScriptError, Status, Type};
+use locus_protocol::{
+    Animation, Entity, Graph, Id, Mode, Script, ScriptError, ScriptState, Status, Type,
+};
 
 use crate::look::Tone;
 
@@ -19,6 +21,7 @@ pub struct Known {
     pub animations: Vec<Animation>,
     /// Those that entities use.
     pub scripts: Vec<Script>,
+    pub graphs: Vec<Graph>,
 }
 
 /// An entity's children, in the engine's order, in a tree.
@@ -105,6 +108,17 @@ pub fn entity_icon(entity: &Entity) -> (&'static str, Tone) {
     }
 }
 
+/// A file with something wrong in it.
+pub struct Wrong<'a> {
+    pub component: &'static str,
+    /// By its path in the project.
+    pub file: &'a str,
+    pub entities: &'a [Id],
+    pub error: &'a ScriptError,
+    /// Whether the version before it still does its work.
+    pub runs: bool,
+}
+
 impl Known {
     pub fn selected(&self) -> &[Id] {
         self.status.as_ref().map_or(&[], |status| &status.selected)
@@ -134,13 +148,27 @@ impl Known {
             .filter(|file| !file.is_empty())
     }
 
-    /// What is wrong with the script of an entity, and its file.
-    pub fn script_error(&self, id: Id) -> Option<(&Script, &ScriptError)> {
-        let script = self
-            .scripts
-            .iter()
-            .find(|script| script.entities.contains(&id))?;
-        Some((script, script.error.as_ref()?))
+    /// The files that the engine found something wrong with, by the component that names them.
+    pub fn wrong(&self) -> impl Iterator<Item = Wrong<'_>> {
+        let scripts = self.scripts.iter().filter_map(|script| {
+            Some(Wrong {
+                component: "Script",
+                file: &script.file,
+                entities: &script.entities,
+                error: script.error.as_ref()?,
+                runs: script.state == ScriptState::Running,
+            })
+        });
+        let graphs = self.graphs.iter().filter_map(|graph| {
+            Some(Wrong {
+                component: "AnimationGraph",
+                file: &graph.file,
+                entities: &graph.entities,
+                error: graph.error.as_ref()?,
+                runs: false,
+            })
+        });
+        scripts.chain(graphs)
     }
 
     /// The entity and all it is in, from the inside out.

@@ -17,6 +17,7 @@ mod look;
 mod model;
 mod names;
 mod panel;
+mod playback;
 mod presets;
 mod project;
 mod scene;

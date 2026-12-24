@@ -40,7 +40,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 
 - [x] Blender add-on (`blender/`): export on save and headless, the engine's components edited on objects
 - [x] The engine's half: a new version of a model shows at once, also mid-game; components read from models, a model's nodes as entities, `Solid` from a mesh, animations by name
-- [ ] Models in the editor: their nodes in the tree, their animations in the inspector
+- [x] Models in the editor: their nodes in the tree, their animations in the inspector
 - [ ] Which way a node faces: only the whole model is turned to the engine's forward (-Z); a script on a node goes forward along +Z
 - [ ] Live link: an object dragged in Blender moves in the running game
 - [x] Cooker (`crates/cook`): tangents, BC7 and ASTC textures with mips, ordered meshes; in the background, or `locus cook`. Textured models load about five times faster. ASTC not tried on a phone

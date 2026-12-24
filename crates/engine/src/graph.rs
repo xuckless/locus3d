@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bevy::prelude::*;
-use locus_protocol::{Id, ScriptError};
+use locus_protocol::{Id, Level, ScriptError};
 use serde::Deserialize;
 
 use crate::animation::{self, RootMotion};
@@ -17,6 +17,7 @@ use crate::edit;
 use crate::ids::SceneId;
 use crate::instance::{Stamp, Templates, stamp};
 use crate::script::{Project, inside};
+use crate::server;
 
 /// Plays the entity's `Model` by an animation graph while the game runs: a file of the project that says which states
 /// there are and what leads from one to the next. `AnimationState` tells where it is.
@@ -435,6 +436,7 @@ pub fn refresh(world: &mut World) {
     let project = world.resource::<Project>().0.clone();
     let mut graphs = world.resource_mut::<Graphs>();
     graphs.0.retain(|file, _| used.contains(file));
+    let mut said = Vec::new();
     for file in used {
         let now = stamp(&project, &file);
         let old = graphs.0.get_mut(&file);
@@ -445,14 +447,17 @@ pub fn refresh(world: &mut World) {
             (Ok(graph), _) => drop(graphs.0.insert(file, (now, graph))),
             (Err(trouble), Some((stamp, _))) => {
                 *stamp = now;
-                error!("the animation graph stays as it was: {trouble}");
+                said.push((file, format!("{trouble}. It stays as it was")));
             }
             // Refused when it was put there; gone or broken since.
             (Err(trouble), None) => {
-                error!("the animation graph does nothing: {trouble}");
-                graphs.0.insert(file, (now, Arc::default()));
+                graphs.0.insert(file.clone(), (now, Arc::default()));
+                said.push((file, format!("{trouble}. It does nothing")));
             }
         }
+    }
+    for (file, trouble) in said {
+        server::say(world, Level::Error, &file, trouble);
     }
 }
 

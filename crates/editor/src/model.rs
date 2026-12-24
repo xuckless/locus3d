@@ -41,7 +41,7 @@ const USES: [(Kind, &str, &str); 3] = [
 const LOG_MOST: usize = 10_000;
 const LOG_CUT: usize = 1_000;
 
-/// Whether the scene, or the list of scripts, is being read from the engine.
+/// Whether the scene, or what its files are like, is being read from the engine.
 #[derive(Clone, Copy, PartialEq)]
 enum Reading {
     Idle,
@@ -79,7 +79,7 @@ pub struct Model {
     pub working: bool,
     pub known: Known,
     reading: Reading,
-    reading_scripts: Reading,
+    reading_files: Reading,
     stream: Stream,
     /// Counts the gestures (`Request::gesture`).
     gestures: u64,
@@ -160,7 +160,7 @@ impl Model {
             working: false,
             known: Known::default(),
             reading: Reading::Idle,
-            reading_scripts: Reading::Idle,
+            reading_files: Reading::Idle,
             stream: Stream::Idle,
             gestures: 0,
             complained: 0,
@@ -198,7 +198,7 @@ impl Model {
         self.frames_per_second = None;
         self.working = false;
         self.reading = Reading::Idle;
-        self.reading_scripts = Reading::Idle;
+        self.reading_files = Reading::Idle;
         self.stream = Stream::Idle;
     }
 
@@ -246,13 +246,9 @@ impl Model {
             .stuck(pulse.heard.elapsed(), pulse.moved.elapsed());
         self.happen(stuck.map_or(Happening::Heard, Happening::Silence), cx);
         // An error that is mended is no news from the engine.
-        let broken = self
-            .known
-            .scripts
-            .iter()
-            .any(|script| script.error.is_some());
-        if broken && self.reading_scripts == Reading::Idle {
-            self.read_scripts(cx);
+        let broken = self.known.wrong().next().is_some();
+        if broken && self.reading_files == Reading::Idle {
+            self.read_files(cx);
         }
     }
 
@@ -269,7 +265,7 @@ impl Model {
                 let broken = log.level == Level::Error && Spot::of_log(&log).is_some();
                 self.write(log);
                 if broken {
-                    self.read_scripts(cx);
+                    self.read_files(cx);
                 }
             }
         }
@@ -341,7 +337,7 @@ impl Model {
             return;
         }
         self.reading = Reading::Busy;
-        self.read_scripts(cx);
+        self.read_files(cx);
         let run = self.run;
         let fetch = (ICONS.iter().map(|(name, ..)| name.to_string()))
             .filter(|name| self.known.has_type(name))
@@ -392,32 +388,50 @@ impl Model {
         .detach();
     }
 
-    /// Reads the scripts' states. Apart from the scene, as the answer waits until they are built.
-    fn read_scripts(&mut self, cx: &mut Context<Self>) {
-        if !self.known.has_type("Script") {
+    /// Reads what the scripts and graphs are like. Apart from the scene, as one answer waits until the scripts are built.
+    fn read_files(&mut self, cx: &mut Context<Self>) {
+        if self.known.types.is_empty() {
             return;
         }
-        if self.reading_scripts != Reading::Idle {
-            self.reading_scripts = Reading::Outdated;
+        if self.reading_files != Reading::Idle {
+            self.reading_files = Reading::Outdated;
             return;
         }
-        self.reading_scripts = Reading::Busy;
-        let (run, scripts) = (self.run, self.quietly(Command::Scripts {}, None));
+        self.reading_files = Reading::Busy;
+        // Each only where there are such files: else the engine refuses.
+        let read = |command, component| {
+            let command = self.known.has_type(component).then_some(command);
+            let answer = command.map(|command| self.quietly(command, None));
+            async move { answer?.await?.ok() }
+        };
+        let graphs = read(Command::Graphs {}, "AnimationGraph");
+        let scripts = read(Command::Scripts {}, "Script");
+        let run = self.run;
         cx.spawn(async move |model, cx| {
+            let graphs = graphs.await;
+            model.update(cx, |model, cx| {
+                if let Some(Reply::Graphs(graphs)) = graphs
+                    && run == model.run
+                    && model.known.graphs != graphs
+                {
+                    model.known.graphs = graphs;
+                    cx.notify();
+                }
+            })?;
             let scripts = scripts.await;
             model.update(cx, |model, cx| {
                 if run != model.run {
                     return;
                 }
-                if let Some(Ok(Reply::Scripts(scripts))) = scripts
+                if let Some(Reply::Scripts(scripts)) = scripts
                     && model.known.scripts != scripts
                 {
                     model.known.scripts = scripts;
                     cx.notify();
                 }
-                let reading = std::mem::replace(&mut model.reading_scripts, Reading::Idle);
+                let reading = std::mem::replace(&mut model.reading_files, Reading::Idle);
                 if reading == Reading::Outdated {
-                    model.read_scripts(cx);
+                    model.read_files(cx);
                 }
             })
         })
@@ -442,7 +456,7 @@ impl Model {
     }
 
     /// The bare answer; `None` when the engine is gone.
-    fn quietly(
+    pub fn quietly(
         &self,
         command: Command,
         gesture: Option<u64>,

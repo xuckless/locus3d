@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use locus_protocol::{Command, Components, Id, Mode, ScriptState};
+use locus_protocol::{Command, Components, Id, Mode};
 use parallax::{
     gpui::{
         CursorStyle, DispatchPhase, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -31,6 +31,7 @@ use crate::{
     model::{Model, ShowText},
     names::{self, Names},
     panel::{dock_panel, empty, small_field},
+    playback::Playback,
     schema::{self, Kind, Limits, Place},
     source,
 };
@@ -92,6 +93,8 @@ pub struct Inspector {
     kinds: HashMap<String, Kind>,
     kinds_of: u32,
     palette: Entity<CommandState>,
+    /// Below the `Model` of the shown entity.
+    playback: Entity<Playback>,
     /// The entity `gesture` is about.
     shown: Option<Id>,
     /// Whether the next look at a running game is on its way.
@@ -119,8 +122,10 @@ impl Inspector {
             cx.notify();
         })
         .detach();
+        let playback = cx.new(|cx| Playback::new(model.clone(), cx));
         Self {
             model,
+            playback,
             gesture: Gesture::None,
             folded: HashSet::new(),
             kinds: HashMap::new(),
@@ -785,16 +790,19 @@ impl Inspector {
         }
     }
 
-    /// Why the shown entity's script does not run. A click opens it there.
-    fn script_error(&self, cx: &App) -> Option<AnyElement> {
+    /// What is wrong in the file that a component of the shown entity names. A click opens it there.
+    fn wrong(&self, component: &str, cx: &App) -> Option<AnyElement> {
         let known = &self.model.read(cx).known;
-        let (script, error) = known.script_error(known.shown.as_ref()?.id)?;
-        let place = source::Spot::of_error(&script.file, error);
+        let id = known.shown.as_ref()?.id;
+        let wrong = (known.wrong())
+            .find(|wrong| wrong.component == component && wrong.entities.contains(&id))?;
+        let error = wrong.error;
+        let place = source::Spot::of_error(wrong.file, error);
         let danger = Tone::Danger.of(cx);
         let line = error.line.map(|line| format!("Line {line}: "));
         let model = self.model.clone();
         let words = div()
-            .id("script-error")
+            .id(SharedString::from(format!("{component}-error")))
             .flex()
             .gap_1p5()
             .p_1p5()
@@ -815,7 +823,7 @@ impl Inspector {
                     .flex_1()
                     .min_w_0()
                     .child(format!("{}{}", line.unwrap_or_default(), error.text))
-                    .when(script.state == ScriptState::Running, |this| {
+                    .when(wrong.runs, |this| {
                         this.child("The version before it still runs.")
                     }),
             )
@@ -893,8 +901,11 @@ impl Inspector {
             // A type the engine shows and doesn't let anyone edit.
             (false, None) => vec![row("Value", 0, raw(value, cx), cx)],
         };
-        if name == "Script" && !folded {
-            rows.extend(self.script_error(cx));
+        if !folded {
+            rows.extend(self.wrong(name, cx));
+        }
+        if name == "Model" && !folded && !self.model.read(cx).known.animations.is_empty() {
+            rows.push(self.playback.clone().into_any_element());
         }
         div()
             .flex()
