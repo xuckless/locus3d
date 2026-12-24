@@ -9,6 +9,8 @@ locus cook --target android     # or linux, windows
 
 It prints a line of JSON for each model and each material, with `did` one of `fresh`, `cooked` and `failed`, and fails if any did. A running engine cooks the models it shows by itself, one after the other on a quarter of the machine's threads, and shows the result between two frames.
 
+The pictures of a terrain's surfaces (`crates/engine/src/terrain/pictures.rs`) are cooked too, for every scene and cell that has a `Terrain`; of these it tells only what failed.
+
 A cooked file is a `.glb` with the same nodes, materials and animations, so Bevy's loader reads it. It is called `.locus/cooked/<format>/<source>/<hash>.glb`; the hash is of the source, the files beside it, the settings and `VERSION` in `src/lib.rs`, which has to be raised with every change to what comes out. Only the newest version of a source is kept.
 
 The pictures of a material file (`crates/engine/src/material.rs`) are cooked the same way, as `.ktx2` files beside one another in a directory named after the material. The engine waits for these: one of 1024 pixels takes a fraction of a second, once.
@@ -18,6 +20,10 @@ The pictures of a material file (`crates/engine/src/material.rs`) are cooked the
 | Tangents | For meshes with a normal map and none of their own, as Blender exports them. The algorithm is the one Bevy runs while loading, and the result the same |
 | Textures | KTX2 with all mips. BC7 for desktops, ASTC 4x4 for Android. Colours in sRGB, all else linear; normals have length 1 in every mip; `scale` of a normal map and `strength` of an occlusion map, which Bevy leaves out, are worked in, for materials that differ in them in a texture each; cutouts (`MASK`) keep their coverage. Those whose sides are no multiple of 4 stay uncompressed, with mips |
 | Meshes | Equal corners merged; triangles in order for the vertex cache, then against overdraw; corners in the order they are fetched. Triangles that are see-through (`BLEND`) keep their order. Positions are not rounded |
+
+| Levels | Each mesh with a third of the triangles, again and again, down to about a hundred, and how far each is from the first (meshoptimizer's own measure). The engine draws the coarsest that is less than 0.7 pixels off. The lining of a double-sided surface is left out, as it comes through once both move |
+| Bones | Each mesh gets a skin of the bones that move it, and not of all that the figure has |
+| Figures | All that hangs on one skin, as one more mesh of 3000 triangles at most, for a source of twice that or more: without what nobody sees, with the pictures' colours on its corners, and small bones moved by the one above. The engine shows it in place of all the parts from where it is less than 0.7 pixels off: about 40 m for a person at 1080p. `BLEND` materials are not on it, nor shapes such as a smile |
 
 Encoders: BC7F from Basis Universal is better at normals than bc7e, the ISPC one (41 dB against 37), and worse at colours where neither can be told from the source (54 against 57). It takes half the time or less, and is built from source where bc7e comes prebuilt. For ASTC, astcenc.
 

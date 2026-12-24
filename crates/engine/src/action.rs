@@ -33,6 +33,7 @@ use crate::instance::{Stamp, stamp};
 use crate::mode::{self, Game};
 use crate::scene::{file_error, write_whole};
 use crate::script::Project;
+use crate::touch::Fingers;
 
 const FILE: &str = "input.json";
 const OWN_FILE: &str = "input.user.json";
@@ -63,15 +64,25 @@ enum Source {
     /// How much of the pointer's motion, right and down.
     Motion(Vec2),
     Wheel(Vec2),
+    /// How far the finger on the left pushes, right and up.
+    TouchStick(Vec2),
+    /// How much of the motion of the fingers on the right, right and down.
+    TouchTurn(Vec2),
+    TouchTap,
     Gamepad(GamepadInput),
 }
 
 /// Inputs by name, beside the keys and what a gamepad has.
-const SOURCES: [(&str, Source); 4] = [
+const SOURCES: [(&str, Source); 9] = [
     ("MouseX", Source::Motion(Vec2::X)),
     ("MouseY", Source::Motion(Vec2::Y)),
     ("WheelX", Source::Wheel(Vec2::X)),
     ("WheelY", Source::Wheel(Vec2::Y)),
+    ("TouchStickX", Source::TouchStick(Vec2::X)),
+    ("TouchStickY", Source::TouchStick(Vec2::Y)),
+    ("TouchTurnX", Source::TouchTurn(Vec2::X)),
+    ("TouchTurnY", Source::TouchTurn(Vec2::Y)),
+    ("TouchTap", Source::TouchTap),
 ];
 
 /// What the two files say, and what became of it.
@@ -522,6 +533,7 @@ fn catch_taps(world: &mut World) {
 /// values.
 pub fn feed(world: &mut World) {
     let taps = std::mem::take(&mut *world.resource_mut::<Taps>());
+    let touched = world.resource_mut::<Fingers>().take();
     let mut gamepads = world.query::<&Gamepad>();
     let gamepads: Vec<&Gamepad> = gamepads.iter(world).collect();
     let amount = |source: Source| match source {
@@ -536,6 +548,9 @@ pub fn feed(world: &mut World) {
         }
         Source::Motion(part) => world.resource::<AccumulatedMouseMotion>().delta.dot(part),
         Source::Wheel(part) => world.resource::<AccumulatedMouseScroll>().delta.dot(part),
+        Source::TouchStick(part) => touched.stick.dot(part),
+        Source::TouchTurn(part) => touched.motion.dot(part),
+        Source::TouchTap => f32::from(touched.tapped),
         Source::Gamepad(GamepadInput::Button(button)) if taps.0.contains(&button) => 1.0,
         // Whichever gamepad it is on. The one that is moved most counts.
         Source::Gamepad(input) => (gamepads.iter())

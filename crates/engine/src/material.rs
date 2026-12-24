@@ -36,6 +36,8 @@ use crate::edit::{self, Gesture, State};
 use crate::graph::{self, misread, told};
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Stamp, Templates, stamp};
+use crate::levels::{Far, Levels};
+use crate::model::first_mesh;
 use crate::model::{self, ASSETS, Looks, Model, Part};
 use crate::scene::{file_error, write_whole};
 use crate::schema::schema;
@@ -551,7 +553,11 @@ pub struct Materials {
 
 /// What a part of a model has by its own file, while it has something else.
 #[derive(Component)]
-struct Own(Mesh3d, MeshMaterial3d<StandardMaterial>);
+pub struct Own {
+    mesh: Mesh3d,
+    levels: Option<Levels>,
+    material: MeshMaterial3d<StandardMaterial>,
+}
 
 pub fn plugin(app: &mut App) {
     app.register_type::<MaterialFile>()
@@ -931,7 +937,8 @@ pub fn lay(world: &mut World, entity: Entity) {
         for child in world.get::<Children>(entity).into_iter().flatten() {
             below.push(*child);
             // A copy of a Scatter has no node above it.
-            if world.get::<Part>(*child).is_some() && world.get::<Inner>(entity).is_some() {
+            let is_part = world.get::<Part>(*child).is_some() && world.get::<Far>(*child).is_none();
+            if is_part && world.get::<Inner>(entity).is_some() {
                 parts.push((*child, entity));
             }
         }
@@ -982,7 +989,8 @@ fn file_of(world: &World, node: Entity, name: Option<&str>) -> Option<String> {
 
 /// Whether anything was changed on the part.
 fn dress(world: &mut World, part: Entity, file: Option<String>) -> bool {
-    let look = world.get(part).cloned().zip(world.get(part).cloned());
+    let mesh = first_mesh(world, part).cloned().map(Mesh3d);
+    let look = mesh.zip(world.get(part).cloned());
     let Some((now, now_of)): Option<(Mesh3d, MeshMaterial3d<StandardMaterial>)> = look else {
         return false;
     };
@@ -990,19 +998,32 @@ fn dress(world: &mut World, part: Entity, file: Option<String>) -> bool {
     if file.is_none() && own.is_none() {
         return false;
     }
-    let Own(own, own_of) = own.unwrap_or_else(|| Own(now.clone(), now_of.clone()));
+    let own = own.unwrap_or_else(|| Own {
+        mesh: now.clone(),
+        levels: world.get(part).cloned(),
+        material: now_of.clone(),
+    });
     let Some(file) = file else {
-        world.entity_mut(part).insert((own, own_of));
+        let mut part = world.entity_mut(part);
+        part.insert((own.mesh, own.material));
+        if let Some(levels) = own.levels {
+            part.insert(levels);
+        }
         return true;
     };
     let (material, look) = need(world, &file);
-    let mesh = Mesh3d(laid(world, &own.0, look.lie()));
+    let lie = look.lie();
+    let mesh = Mesh3d(laid(world, &own.mesh, lie));
     let is_new = mesh != now || material != now_of.0;
-    let mut part = world.entity_mut(part);
     if is_new {
+        let levels = (own.levels.as_ref()).map(|levels| levels.with(|mesh| laid(world, mesh, lie)));
+        let mut part = world.entity_mut(part);
         part.insert((mesh, MeshMaterial3d(material)));
+        if let Some(levels) = levels {
+            part.insert(levels);
+        }
     }
-    part.insert(Own(own, own_of));
+    world.entity_mut(part).insert(own);
     is_new
 }
 

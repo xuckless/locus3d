@@ -1,6 +1,8 @@
 //! The engine: Bevy and Avian set up the way every locus3d process runs them, and the commands that drive it.
 
 pub mod action;
+#[cfg(target_os = "android")]
+mod android;
 pub mod animation;
 pub mod author;
 pub mod behaviour;
@@ -22,6 +24,7 @@ mod graph;
 mod ids;
 mod input;
 pub mod instance;
+mod levels;
 mod look;
 pub mod material;
 mod mode;
@@ -43,6 +46,9 @@ mod solids;
 pub mod sound;
 mod strike;
 pub mod terrain;
+mod touch;
+#[cfg(any(test, target_os = "android"))]
+mod unpack;
 pub mod view;
 
 use std::time::{Duration, Instant};
@@ -115,16 +121,18 @@ impl Plugin for EnginePlugin {
         let gpu = self.screen != Screen::NoGpu;
         // The project is the directory the engine is started in, wherever the engine itself is.
         let project = std::env::current_dir().unwrap_or_default();
+        let gpu = WgpuSettings {
+            // Vulkan only: one backend to prove everywhere (AGENTS.md, Decisions).
+            backends: gpu.then_some(Backends::VULKAN),
+            ..default()
+        };
+        #[cfg(target_os = "android")]
+        let gpu = android::modest(gpu);
+        #[cfg(target_os = "android")]
+        android::read_unpacked(app, &project);
         let plugins = DefaultPlugins
             .set(RenderPlugin {
-                render_creation: RenderCreation::Automatic(
-                    WgpuSettings {
-                        // Vulkan only: one backend to prove everywhere (AGENTS.md, Decisions).
-                        backends: gpu.then_some(Backends::VULKAN),
-                        ..default()
-                    }
-                    .into(),
-                ),
+                render_creation: RenderCreation::Automatic(gpu.into()),
                 // Without an audience a hitch disturbs nobody, and every picture is to be complete.
                 synchronous_pipeline_compilation: self.screen == Screen::Headless,
                 ..default()
@@ -197,7 +205,7 @@ impl Plugin for EnginePlugin {
             .init_resource::<execute::Using>()
             .add_plugins((
                 mode::plugin,
-                (input::plugin, catch::plugin),
+                (input::plugin, catch::plugin, touch::plugin),
                 action::plugin,
                 (shape::plugin, solids::plugin),
                 character::plugin,
@@ -215,7 +223,7 @@ impl Plugin for EnginePlugin {
                 signal::plugin,
                 (instance::plugin, cells::plugin),
                 (
-                    model::plugin,
+                    (model::plugin, levels::plugin),
                     material::plugin,
                     animation::plugin,
                     animation::pose::plugin,

@@ -36,6 +36,13 @@ pub fn format(support: CompressedImageFormats) -> Option<Format> {
         .map(|(_, format)| *format)
 }
 
+/// What a GPU must be able to take for pictures that are cooked in this way.
+pub fn needed(format: Format) -> CompressedImageFormats {
+    let mut formats = FORMATS.iter();
+    let found = formats.find(|(_, of)| *of == format);
+    found.expect("every format is in the table").0
+}
+
 /// Stands in for Bevy's own plugin, with a loader that knows of cooked files.
 pub struct CookedPlugin;
 
