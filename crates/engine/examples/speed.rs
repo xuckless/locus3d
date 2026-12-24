@@ -3,10 +3,13 @@
 //! it. Every frame waits for the GPU, so a window, which draws one frame while it works out the next, is faster than this.
 //! Run by hand, on a machine that does nothing else.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use bevy::app::{FixedMainScheduleOrder, MainScheduleOrder};
 use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin};
+use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
 use bevy::render::RenderApp;
 use bevy::render::render_resource::{Extent3d, PollType};
@@ -16,6 +19,36 @@ use locus_engine::execute::Inbox;
 use locus_engine::{EnginePlugin, Screen};
 use locus_protocol::Command;
 use serde_json::json;
+
+/// A place between two schedules, where the time is taken.
+#[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
+struct Mark(&'static str);
+
+/// How long each schedule took, in all frames together.
+#[derive(Resource)]
+struct Spent {
+    last: Instant,
+    all: BTreeMap<&'static str, Duration>,
+}
+
+fn mark(app: &mut App) {
+    macro_rules! after {
+        ($order:ty: $($label:ident)*) => { $(
+            let name = stringify!($label);
+            app.world_mut().resource_mut::<$order>().insert_after($label, Mark(name));
+            app.add_systems(Mark(name), move |mut spent: ResMut<Spent>| {
+                let time = std::mem::replace(&mut spent.last, Instant::now()).elapsed();
+                *spent.all.entry(name).or_default() += time;
+            });
+        )* };
+    }
+    app.insert_resource(Spent {
+        last: Instant::now(),
+        all: BTreeMap::new(),
+    });
+    after!(MainScheduleOrder: First PreUpdate RunFixedMainLoop Update PostUpdate Last);
+    after!(FixedMainScheduleOrder: FixedFirst FixedPreUpdate FixedUpdate FixedPostUpdate FixedLast);
+}
 
 const LONG: Duration = Duration::from_secs(8);
 /// Shaders are made and copies given back in the meantime.
@@ -83,6 +116,7 @@ fn main() {
         screen: Screen::Editor,
     })
     .add_plugins(EntityCountDiagnosticsPlugin::default());
+    mark(&mut app);
     locus_engine::finish(&mut app);
     app.update();
     size(&mut app, width, height);
@@ -98,6 +132,7 @@ fn main() {
     while start.elapsed() < WARM {
         frame(&mut app);
     }
+    app.world_mut().resource_mut::<Spent>().all.clear();
     let start = Instant::now();
     let mut frames = Vec::new();
     while start.elapsed() < LONG {
@@ -116,6 +151,10 @@ fn main() {
     let entities = (app.world().resource::<DiagnosticsStore>())
         .get(&EntityCountDiagnosticsPlugin::ENTITY_COUNT)
         .and_then(|count| count.value());
+    let spent = app.world().resource::<Spent>().all.iter();
+    let spent: BTreeMap<_, _> = spent
+        .map(|(name, time)| (name, time.as_secs_f64() * 1000.0 / frames.len() as f64))
+        .collect();
     let result = json!({
         "size": [width, height],
         "entities": entities,
@@ -123,6 +162,8 @@ fn main() {
         "fps": 1000.0 / mean,
         "ms": {"mean": mean, "half": at(&all, 0.5), "99%": at(&all, 0.99), "worst": at(&all, 1.0)},
         "cpu_ms": {"half": at(&cpu, 0.5), "99%": at(&cpu, 0.99)},
+        // Of a frame. What is not in them is the drawing, and its beginning is in First.
+        "schedules_ms": spent,
         "ram_mb": {"now": memory("VmRSS:"), "most": memory("VmHWM:")},
         "gpu_mb": {"used": report.total_allocated_bytes / 1_000_000, "reserved": report.total_reserved_bytes / 1_000_000},
     });

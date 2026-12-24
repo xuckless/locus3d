@@ -12,6 +12,7 @@ use bevy::asset::{
     AssetPath, AssetTrackingSystems, LoadContext, UntypedAssetId, UntypedAssetLoadFailedEvent,
 };
 use bevy::ecs::entity::EntityHashMap;
+use bevy::ecs::world::DeferredWorld;
 use bevy::gltf::extensions::{
     ErasedGltfExtensionHandler, GltfExtensionHandler, GltfExtensionHandlers,
 };
@@ -303,6 +304,18 @@ pub fn plugin(app: &mut App) {
         .push(Box::new(Keys));
     app.init_resource::<Looks>()
         .add_observer(show)
+        .add_observer(|hung: On<Insert<ChildOf>>, mut world: DeferredWorld| {
+            forget(&mut world, hung.entity);
+        })
+        .add_observer(|taken: On<Discard<ChildOf>>, mut world: DeferredWorld| {
+            forget(&mut world, taken.entity);
+        })
+        .add_observer(|node: On<Insert<Inner>>, mut world: DeferredWorld| {
+            forget(&mut world, node.entity);
+        })
+        .add_observer(|part: On<Insert<Part>>, mut world: DeferredWorld| {
+            forget(&mut world, part.entity);
+        })
         .add_observer(|model: On<Remove<Model>>, mut commands: Commands| {
             commands
                 .entity(model.entity)
@@ -475,6 +488,31 @@ pub fn settle(world: &mut World) -> bool {
         world.resource_mut::<Looks>().given += 1;
     }
     true
+}
+
+/// What `nodes_of` found for a model, until something is hung elsewhere below it.
+#[derive(Component)]
+struct Nodes(Option<Arc<BTreeMap<Id, Entity>>>);
+
+/// Something is hung below another, or no longer is: whoever is above has to look again.
+fn forget(world: &mut DeferredWorld, entity: Entity) {
+    let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
+    let line: Vec<Entity> = std::iter::successors(Some(entity), above).collect();
+    for entity in line {
+        if let Some(mut nodes) = world.get_mut::<Nodes>(entity) {
+            nodes.0 = None;
+        }
+    }
+}
+
+/// The nodes of a model as `nodes_of` has them, looked up once.
+pub fn live_nodes(world: &mut World, model: Id, entity: Entity) -> Arc<BTreeMap<Id, Entity>> {
+    let known = world.get::<Nodes>(entity).and_then(|nodes| nodes.0.clone());
+    known.unwrap_or_else(|| {
+        let nodes = Arc::new(nodes_of(world, model, entity));
+        world.entity_mut(entity).insert(Nodes(Some(nodes.clone())));
+        nodes
+    })
 }
 
 /// The entities that a model's nodes are, by their ids in its file. Those that the game put elsewhere are not among them.

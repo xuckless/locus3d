@@ -33,6 +33,7 @@ pub mod script;
 pub mod server;
 pub mod shape;
 pub mod signal;
+mod solids;
 pub mod terrain;
 pub mod view;
 
@@ -183,7 +184,7 @@ impl Plugin for EnginePlugin {
                 mode::plugin,
                 (input::plugin, catch::plugin),
                 action::plugin,
-                shape::plugin,
+                (shape::plugin, solids::plugin),
                 character::plugin,
                 (cameras::plugin, environment::plugin, terrain::plugin),
                 picture::plugin,

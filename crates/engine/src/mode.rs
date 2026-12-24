@@ -24,6 +24,8 @@
 //! No tick runs before the scripts in use are built (`script`): Playing stands still until then, and a Step waits while
 //! the commands of other clients are answered.
 
+use std::time::Duration;
+
 use avian3d::prelude::{Physics, Substeps};
 use bevy::app::{FixedMain, FixedMainScheduleOrder};
 use bevy::ecs::message::signal_message_update_system;
@@ -142,7 +144,11 @@ pub fn plugin(app: &mut App) {
         // Bevy drops old messages only after a tick, so without ticks they would pile up.
         .add_systems(First, signal_message_update_system.run_if(not(ticking)));
     (app.world_mut().resource_mut::<FixedMainScheduleOrder>()).insert_before(FixedFirst, TickStart);
-    app.world_mut().resource_mut::<Time<Virtual>>().pause();
+    // Where ticks take longer than the time they stand for, more of them in a frame would only make the next one later
+    // still. Below 20 frames a second the game slows down.
+    let mut clock = app.world_mut().resource_mut::<Time<Virtual>>();
+    clock.set_max_delta(Duration::from_millis(50));
+    clock.pause();
 }
 
 /// Whether ticks run with the time.

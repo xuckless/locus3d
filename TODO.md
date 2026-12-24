@@ -44,7 +44,8 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [ ] Which way a node faces: only the whole model is turned to the engine's forward (-Z); a script on a node goes forward along +Z
 - [x] Live link: an object dragged in Blender moves in the running game, by the command `live`; meshes and bones come with the save
 - [x] Cooker (`crates/cook`): tangents, BC7 and ASTC textures with mips, ordered meshes; in the background, or `locus cook`. Textured models load about five times faster. ASTC not tried on a phone
-- [ ] Cooked collision BVHs: a mesh `Solid` of 2 million triangles stops the main thread for 1.8 s. Zero-copy meshes, meshlets and bone matrices when a measurement asks for them (phase 4)
+- [ ] Cooked collision BVHs: a mesh `Solid` of 2 million triangles stops the main thread for 1.8 s. Zero-copy meshes and meshlets when a measurement asks for them (phase 4)
+- [ ] Many characters: animation is no longer what holds 40 Rains back (`examples/speed.rs`), drawing is. Each of her 23 meshes brings the matrices of all 392 bones: a skin of only those it uses, made by the cooker. And 3 million triangles, drawn again for each shadow: levels of detail (phase 4)
 - [x] Rigs from Blender: a Rigify character arrives as its deform bones, within 0.04 mm of Blender's; every action by name, shape keys, constraints baked
 - [x] Nodes that glTF can't express baked to textures. OpenPBR/MaterialX when a material needs it (`blender/README.md`)
 - [x] Physics from Blender: colliders, masses and joint limits on bones. The limits wait for the ragdoll

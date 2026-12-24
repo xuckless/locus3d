@@ -3,8 +3,9 @@
 //! in every run. That is why this is not Bevy's animation player, whose state is spread over its own graph and the frames.
 
 pub mod pose;
+mod rig;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::f32::consts::{PI, TAU};
 use std::path::Path;
 use std::sync::Arc;
@@ -17,8 +18,10 @@ use bevy::gltf::gltf::buffer::Source as Buffer;
 use bevy::math::Affine3A;
 use bevy::mesh::morph::MorphWeights;
 use bevy::prelude::*;
+use bevy::tasks::ComputeTaskPool;
 use bevy_transform_interpolation::prelude::{RotationInterpolation, TranslationInterpolation};
 use locus_protocol::{Animation as About, Components, Id};
+use rig::Rig;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -180,8 +183,9 @@ pub struct Clip {
     tracks: Vec<Track>,
     /// What its file says happens in it.
     events: Vec<Event>,
-    /// The topmost node it moves.
+    /// The topmost node it moves, and which tracks do.
     root: Option<Id>,
+    root_tracks: Vec<usize>,
 }
 
 /// A moment of an action that has a name: a pose marker in Blender.
@@ -215,10 +219,21 @@ impl Track {
     }
 
     fn at(&self, seconds: f32) -> Vec<f32> {
-        let next = self.times.partition_point(|time| *time <= seconds);
+        let mut value = vec![0.0; self.wide];
+        self.read(seconds, &mut 0, &mut value);
+        value
+    }
+
+    /// Its value at a time. `next` is the key after the time that was asked for last: that is near the one to be found.
+    fn read(&self, seconds: f32, next: &mut usize, value: &mut [f32]) {
+        let is_after = |key: usize| self.times.get(key).is_none_or(|time| *time > seconds);
+        let is_next = |key: &usize| is_after(*key) && (*key == 0 || !is_after(key - 1));
+        let near = [*next, *next + 1].into_iter().find(is_next);
+        *next = near.unwrap_or_else(|| self.times.partition_point(|time| *time <= seconds));
+        let next = *next;
         let last = next.saturating_sub(1);
         if next == 0 || next == self.times.len() || self.form == Interpolation::Step {
-            return self.key(last, 1).to_vec();
+            return value.copy_from_slice(self.key(last, 1));
         }
         let span = self.times[next] - self.times[last];
         let part = (seconds - self.times[last]) / span;
@@ -226,21 +241,21 @@ impl Track {
         if self.form == Interpolation::CubicSpline {
             let (square, cube) = (part * part, part * part * part);
             let (out, into) = (self.key(last, 2), self.key(next, 0));
-            return (0..self.wide)
-                .map(|index| {
-                    from[index] * (2.0 * cube - 3.0 * square + 1.0)
-                        + out[index] * span * (cube - 2.0 * square + part)
-                        + to[index] * (3.0 * square - 2.0 * cube)
-                        + into[index] * span * (cube - square)
-                })
-                .collect();
+            for (index, value) in value.iter_mut().enumerate() {
+                *value = from[index] * (2.0 * cube - 3.0 * square + 1.0)
+                    + out[index] * span * (cube - 2.0 * square + part)
+                    + to[index] * (3.0 * square - 2.0 * cube)
+                    + into[index] * span * (cube - square);
+            }
+            return;
         }
         if self.property == Property::Rotation {
             let turn = Quat::from_slice(from).slerp(Quat::from_slice(to), part);
-            return turn.to_array().to_vec();
+            return value.copy_from_slice(&turn.to_array());
         }
-        let pairs = from.iter().zip(to);
-        pairs.map(|(from, to)| from.lerp(*to, part)).collect()
+        for (value, (from, to)) in value.iter_mut().zip(from.iter().zip(to)) {
+            *value = from.lerp(*to, part);
+        }
     }
 }
 
@@ -339,19 +354,21 @@ pub fn read(
         let ends = tracks.iter().filter_map(|track| track.times.last());
         let seconds = ends.copied().fold(0.0, f32::max);
         let about = About { name, seconds };
+        let root = root.and_then(&key);
+        let of_root = |(_, track): &(usize, &Track)| Some(track.node) == root;
         Ok(Arc::new(Clip {
             about,
+            root,
+            root_tracks: (tracks.iter().enumerate())
+                .filter(of_root)
+                .map(|(index, _)| index)
+                .collect(),
             tracks,
             events: events.unwrap_or_default(),
-            root: root.and_then(&key),
         }))
     };
     gltf.animations().map(clip).collect()
 }
-
-/// How the nodes were before, for what comes next may leave some of them alone.
-#[derive(Component, Default)]
-struct Rest(BTreeMap<Part, Vec<f32>>);
 
 /// A property of a node: the node's id in the file, and the place of the property in `PROPERTIES`.
 type Part = (Id, usize);
@@ -372,14 +389,12 @@ pub fn plugin(app: &mut App) {
 /// Leaves the model as it was before it played.
 fn end(mut entity: EntityWorldMut) {
     let (id, model) = (entity.get::<SceneId>().map(|id| id.0), entity.id());
-    let rest = entity.take::<Rest>();
+    let rig = entity.take::<Rig>();
     entity.remove::<AnimationState>();
-    if let (Some(Rest(rest)), Some(id)) = (rest, id) {
+    if let (Some(mut rig), Some(id)) = (rig, id) {
         entity.world_scope(|world| {
-            let nodes = model::nodes_of(world, id, model);
-            for (part, value) in rest {
-                put(world, &nodes, part, &value);
-            }
+            rig.follow(model::live_nodes(world, id, model));
+            rig.end(world);
         });
     }
 }
@@ -397,11 +412,10 @@ fn part(node: Id, property: Property) -> Part {
     (node, place.expect("all are there"))
 }
 
-/// What a node has of a property; nothing if the game took it away.
-fn take(world: &World, nodes: &BTreeMap<Id, Entity>, (node, property): Part) -> Option<Vec<f32>> {
-    let node = world.entity(*nodes.get(&node)?);
+/// What a node has of a property.
+fn take(node: EntityRef, property: Property) -> Option<Vec<f32>> {
     let place = node.get::<Transform>();
-    Some(match PROPERTIES[property] {
+    Some(match property {
         Property::Translation => place?.translation.to_array().to_vec(),
         Property::Rotation => place?.rotation.to_array().to_vec(),
         Property::Scale => place?.scale.to_array().to_vec(),
@@ -409,30 +423,26 @@ fn take(world: &World, nodes: &BTreeMap<Id, Entity>, (node, property): Part) -> 
     })
 }
 
-fn put(world: &mut World, nodes: &BTreeMap<Id, Entity>, (node, property): Part, value: &[f32]) {
-    let Some(mut node) = nodes.get(&node).map(|node| world.entity_mut(*node)) else {
-        return;
-    };
-    let property = PROPERTIES[property];
-    if property == Property::MorphTargetWeights {
-        if let Some(mut weights) = node.get_mut::<MorphWeights>()
-            && weights.weights().len() == value.len()
-        {
-            weights.weights_mut().copy_from_slice(value);
-        }
-    } else if let Some(mut now) = node.get_mut::<Transform>() {
-        let place = *now;
-        now.set_if_neq(match property {
-            Property::Rotation => place.with_rotation(Quat::from_slice(value).normalize()),
-            Property::Scale => place.with_scale(Vec3::from_slice(value)),
-            _ => place.with_translation(Vec3::from_slice(value)),
-        });
+/// Puts one property of a node into its place. The weights of shapes have none there.
+fn put(place: &mut Transform, property: Property, value: &[f32]) {
+    match property {
+        Property::Translation => place.translation = Vec3::from_slice(value),
+        Property::Rotation => place.rotation = Quat::from_slice(value).normalize(),
+        Property::Scale => place.scale = Vec3::from_slice(value),
+        Property::MorphTargetWeights => {}
+    }
+}
+
+fn put_weights(world: &mut World, node: Entity, value: &[f32]) {
+    if let Some(mut weights) = world.get_mut::<MorphWeights>(node)
+        && weights.weights().len() == value.len()
+    {
+        weights.weights_mut().copy_from_slice(value);
     }
 }
 
 /// Adds a part of a value to a sum. A rotation has two signs; the one nearer to the sum is meant.
-fn add(sum: &mut Vec<f32>, value: &[f32], much: f32, property: usize) {
-    sum.resize(value.len(), 0.0);
+fn add(sum: &mut [f32], value: &[f32], much: f32, property: usize) {
     let dot: f32 = sum.iter().zip(value).map(|(sum, value)| sum * value).sum();
     let much = if property == ROTATION && dot < 0.0 {
         -much
@@ -467,19 +477,11 @@ struct Root<'a> {
 impl Root<'_> {
     fn at(&self, over: f64) -> Affine3A {
         let mut place = self.rest;
-        let tracks = self
-            .clip
-            .tracks
-            .iter()
-            .filter(|track| track.node == self.node);
+        let tracks = self.clip.root_tracks.iter();
+        let tracks = tracks.map(|index| &self.clip.tracks[*index]);
         for track in tracks {
             let value = track.at((over * f64::from(self.clip.about.seconds)) as f32);
-            match track.property {
-                Property::Translation => place.translation = Vec3::from_slice(&value),
-                Property::Rotation => place.rotation = Quat::from_slice(&value).normalize(),
-                Property::Scale => place.scale = Vec3::from_slice(&value),
-                Property::MorphTargetWeights => {}
-            }
+            put(&mut place, track.property, &value);
         }
         self.above * place.compute_affine()
     }
@@ -533,6 +535,27 @@ fn graph_of(animation: &Animation, now: &AnimationState) -> Graph {
     }
 }
 
+/// A model that plays, in this tick.
+struct Job {
+    id: Id,
+    entity: Entity,
+    rig: Rig,
+    /// Nothing if its graph is broken, which `refresh` tells.
+    done: Option<Done>,
+}
+
+/// What a tick makes of one. It is worked out beside the others, and done to the world after that.
+struct Done {
+    state: AnimationState,
+    graph: Arc<Graph>,
+    /// The events that passed, each with its action.
+    heard: Vec<(String, String)>,
+    /// Actions that the model does not have.
+    missing: Vec<String>,
+    /// How its root motion moves and turns the entity.
+    moves: Option<(Vec3, f32)>,
+}
+
 /// Puts the nodes of every model that plays into its pose of this tick.
 pub fn play(world: &mut World) {
     let mut playing =
@@ -541,48 +564,118 @@ pub fn play(world: &mut World) {
         .map(|(id, entity)| (id.0, entity))
         .collect();
     playing.sort_unstable();
-    for (id, entity) in playing {
-        let given = world
-            .get::<AnimationGraph>(entity)
-            .cloned()
-            .unwrap_or_default();
-        let mut state = world
-            .get::<AnimationState>(entity)
-            .cloned()
-            .unwrap_or_default();
-        let graph = match world.get::<Animation>(entity) {
+    let mut playing = playing.as_slice();
+    while !playing.is_empty() {
+        let (now, later) = playing.split_at(apart(world, playing));
+        play_together(world, now);
+        playing = later;
+    }
+}
+
+/// How many of these, from the first, have nothing to do with each other. One that is below another, such as a model in a
+/// hand, goes with it and comes after it.
+fn apart(world: &World, playing: &[(Id, Entity)]) -> usize {
+    let mut before = HashSet::new();
+    let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
+    let first = playing.iter().position(|(_, entity)| {
+        let mut line = std::iter::successors(above(entity), above);
+        let is_below = line.any(|above| before.contains(&above));
+        before.insert(*entity);
+        is_below
+    });
+    first.unwrap_or(playing.len())
+}
+
+fn play_together(world: &mut World, playing: &[(Id, Entity)]) {
+    let mut jobs = Vec::new();
+    for (id, entity) in playing.iter().copied() {
+        let nodes = model::live_nodes(world, id, entity);
+        let mut rig = world.entity_mut(entity).take::<Rig>().unwrap_or_default();
+        rig.follow(nodes);
+        jobs.push(Job {
+            id,
+            entity,
+            rig,
+            done: None,
+        });
+    }
+    let tasks = ComputeTaskPool::get();
+    let share = jobs.len().div_ceil(tasks.thread_num().max(1));
+    let seen = &*world;
+    tasks.scope(|scope| {
+        for jobs in jobs.chunks_mut(share) {
+            scope.spawn(async move { jobs.iter_mut().for_each(|job| job.work(seen)) });
+        }
+    });
+    let mut places = world.query::<&mut Transform>();
+    for job in jobs {
+        job.finish(world, &mut places);
+    }
+}
+
+impl Job {
+    fn work(&mut self, world: &World) {
+        let entity = world.entity(self.entity);
+        let given = entity.get::<AnimationGraph>();
+        let state = entity.get::<AnimationState>().cloned().unwrap_or_default();
+        let graph = match entity.get::<Animation>() {
             Some(animation) => Arc::new(graph_of(animation, &state)),
-            // `refresh` tells what is wrong with it.
-            None => match graph::get(world, &given.file) {
-                Ok(graph) => graph,
-                Err(_) => continue,
+            None => match given.map(|given| graph::get(world, &given.file)) {
+                Some(Ok(graph)) => graph,
+                _ => return,
             },
         };
-        let mut values = graph.values(&given.parameters);
-        if let Some(stance) = character::above(world, entity).and_then(|walker| world.get(walker)) {
+        let mut values = graph.values(given.map(|given| &given.parameters));
+        let walker = character::above(world, self.entity);
+        if let Some(stance) = walker.and_then(|walker| world.get(walker)) {
             let measured = graph.character.iter();
             values.extend(measured.map(|(name, what)| (name.clone(), what.of(stance))));
         }
-        let file = instance::file_at(world, entity).unwrap_or_default();
-        let nodes = model::nodes_of(world, id, entity);
-        let casts = advance(
-            world,
-            (id, entity),
-            &nodes,
-            &file,
-            &graph,
-            &values,
-            &mut state,
-        );
-        world.entity_mut(entity).insert(state);
-        if !graph.once.is_empty()
+        let file = instance::file_at(world, self.entity).unwrap_or_default();
+        let mut done = Done {
+            state,
+            graph: graph.clone(),
+            heard: Vec::new(),
+            missing: Vec::new(),
+            moves: None,
+        };
+        let nodes = self.rig.nodes();
+        let casts = advance(world, self.entity, nodes, &file, &values, &mut done);
+        let layers = graph.layers.iter().zip(&casts);
+        let layers = layers.map(|(layer, casts)| (&layer.bones[..], &casts[..]));
+        self.rig.mix(world, self.entity, layers);
+        self.done = Some(done);
+    }
+
+    fn finish(self, world: &mut World, places: &mut QueryState<&mut Transform>) {
+        let Self {
+            id,
+            entity,
+            mut rig,
+            done,
+        } = self;
+        let Some(done) = done else {
+            world.entity_mut(entity).insert(rig);
+            return;
+        };
+        for action in done.missing {
+            error!("the model of entity {} has no animation {action:?}", id.0);
+        }
+        if let Some((way, turn)) = done.moves {
+            go(world, entity, &done.state, way, turn);
+        }
+        for (event, action) in done.heard {
+            let told = signal::emit(world, id, &event, |_| json!({ "action": action }));
+            told.expect("it is in the scene");
+        }
+        let once = &done.graph.once;
+        if !once.is_empty()
             && let Some(mut given) = world.get_mut::<AnimationGraph>(entity)
         {
-            given
-                .parameters
-                .retain(|name, _| !graph.once.contains(name));
+            given.parameters.retain(|name, _| !once.contains(name));
         }
-        pose(world, entity, &nodes, &graph, &casts);
+        rig.show(world, places);
+        world.entity_mut(entity).insert((done.state, rig));
     }
 }
 
@@ -608,23 +701,28 @@ fn clips(
 /// Goes on by one tick: moves what plays along its way, and the entity with it, and then takes the transitions. Gives what
 /// each layer shows now.
 fn advance(
-    world: &mut World,
-    (id, entity): (Id, Entity),
+    world: &World,
+    entity: Entity,
     nodes: &BTreeMap<Id, Entity>,
     file: &str,
-    graph: &Graph,
     values: &BTreeMap<String, f32>,
-    now: &mut AnimationState,
+    done: &mut Done,
 ) -> Vec<Vec<Cast>> {
     /// Of a single pose, so that it ends too.
     const SHORTEST: f32 = 1.0 / 60.0;
     /// Of a state without actions.
     const EMPTY: f32 = 1.0;
     let step = world.resource::<Time>().delta_secs_f64();
+    let Done {
+        state: now,
+        graph,
+        heard,
+        missing: unknown,
+        moves: goes,
+    } = done;
     now.layers
         .resize_with(graph.layers.len(), LayerState::default);
     let mut casts = Vec::new();
-    let mut heard = Vec::new();
     let mut way = Vec3::ZERO;
     let mut turn = 0.0;
     let mut moves = false;
@@ -736,9 +834,7 @@ fn advance(
                     .unwrap_or_default();
                 clips.iter().all(|clip| clip.about.name != point.action)
             });
-            for Point { action, .. } in missing {
-                error!("the model of entity {} has no animation {action:?}", id.0);
-            }
+            unknown.extend(missing.map(|point| point.action.clone()));
             let in_step = transition.is_some_and(|transition| transition.in_step);
             let mut next = Playing {
                 state: state.name.clone(),
@@ -768,13 +864,7 @@ fn advance(
     let ways = place(world, entity).affine();
     now.velocity = ways.transform_vector3(way) / step;
     now.turn = turn / step;
-    if moves {
-        go(world, entity, now, way, turn);
-    }
-    for (event, action) in heard {
-        let told = signal::emit(world, id, &event, |_| json!({ "action": action }));
-        told.expect("it is in the scene");
-    }
+    *goes = moves.then_some((way, turn));
     casts
 }
 
@@ -836,86 +926,4 @@ fn root<'a>(
         above,
         rest: *world.get(live)?,
     })
-}
-
-/// Mixes what the layers show and puts the nodes there.
-fn pose(
-    world: &mut World,
-    entity: Entity,
-    nodes: &BTreeMap<Id, Entity>,
-    graph: &Graph,
-    casts: &[Vec<Cast>],
-) {
-    let mut rest = world
-        .entity_mut(entity)
-        .take::<Rest>()
-        .unwrap_or_default()
-        .0;
-    let mut posed: BTreeMap<Part, Vec<f32>> = BTreeMap::new();
-    for (layer, casts) in graph.layers.iter().zip(casts) {
-        let bones: BTreeSet<Entity> = (layer.bones.iter())
-            .filter_map(|bone| nodes.get(&model::key(bone)).copied())
-            .collect();
-        let is_moved = |node: &Id| {
-            let above = |node: &Entity| world.get::<ChildOf>(*node).map(ChildOf::parent);
-            let node = nodes.get(node).copied();
-            let mut line = std::iter::successors(node, above);
-            layer.bones.is_empty() || line.any(|node| bones.contains(&node))
-        };
-        let mut sums: BTreeMap<Part, (Vec<f32>, f32)> = BTreeMap::new();
-        for cast in casts {
-            let mut values: BTreeMap<Part, Vec<f32>> = (cast.clip.tracks.iter())
-                .filter(|track| is_moved(&track.node))
-                .map(|track| {
-                    let seconds = (cast.over * f64::from(cast.clip.about.seconds)) as f32;
-                    (part(track.node, track.property), track.at(seconds))
-                })
-                .collect();
-            if cast.planted
-                && let Some(root) = root(world, entity, nodes, &cast.clip)
-            {
-                let place = Affine3A::from(root.way(cast.over)).inverse() * root.at(cast.over);
-                let place = Transform::from_matrix((root.above.inverse() * place).into());
-                let place = [
-                    (Property::Translation, place.translation.to_array().to_vec()),
-                    (Property::Rotation, place.rotation.to_array().to_vec()),
-                ];
-                values.extend(place.map(|(property, value)| (part(root.node, property), value)));
-            }
-            for (part, value) in values {
-                let (sum, much) = sums.entry(part).or_default();
-                add(sum, &value, cast.weight, part.1);
-                *much += cast.weight;
-            }
-        }
-        for (part, (mut sum, much)) in sums {
-            let Some(before) = rest
-                .get(&part)
-                .cloned()
-                .or_else(|| take(world, nodes, part))
-            else {
-                continue;
-            };
-            let below = posed.get(&part).unwrap_or(&before);
-            if below.len() == sum.len() {
-                add(&mut sum, below, 1.0 - much, part.1);
-                posed.insert(part, sum);
-            }
-            rest.entry(part).or_insert(before);
-        }
-    }
-    for (part, value) in &posed {
-        put(world, nodes, *part, value);
-    }
-    rest.retain(|part, before| {
-        let goes_on = posed.contains_key(part);
-        if !goes_on {
-            put(world, nodes, *part, before);
-        }
-        goes_on
-    });
-    for node in posed.keys().filter_map(|(node, _)| nodes.get(node)) {
-        ease(world, *node);
-    }
-    world.entity_mut(entity).insert(Rest(rest));
 }

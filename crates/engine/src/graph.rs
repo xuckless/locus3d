@@ -269,9 +269,14 @@ impl Graph {
     }
 
     /// The parameters with the values given in place of those in the file.
-    pub fn values(&self, given: &BTreeMap<String, f32>) -> BTreeMap<String, f32> {
+    pub fn values(&self, given: Option<&BTreeMap<String, f32>>) -> BTreeMap<String, f32> {
         let mut values = self.parameters.clone();
-        values.extend(given.clone());
+        values.extend(
+            given
+                .into_iter()
+                .flatten()
+                .map(|(name, value)| (name.clone(), *value)),
+        );
         values
     }
 }
