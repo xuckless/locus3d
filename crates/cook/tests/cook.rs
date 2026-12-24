@@ -1,0 +1,377 @@
+//! What is cooked holds what its source holds, in the form it should have, and is made anew exactly when it should be.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+
+use gltf::Semantic;
+use image::{ImageFormat, RgbaImage};
+use locus_cook::{Did, Format, Report, cook, cook_all};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const FILE: &str = "assets/models/tile.gltf";
+const FORMATS: [Format; 2] = [Format::Bc7, Format::Astc];
+
+/// A picture whose texels all differ from their neighbours; `flat` ones are directions near straight up.
+fn png(size: u32, flat: bool) -> Vec<u8> {
+    let image = RgbaImage::from_fn(size, size, |x, y| {
+        let [a, b] = [x * 37 % 256, y * 53 % 256].map(|part| part as u8);
+        image::Rgba(match flat {
+            true => [96 + a / 4, 96 + b / 4, 240, 255],
+            false => [a, b, a / 2 + b / 2, a],
+        })
+    });
+    let mut png = Cursor::new(Vec::new());
+    image.write_to(&mut png, ImageFormat::Png).unwrap();
+    png.into_inner()
+}
+
+/// A tile of 8 by 8 squares with textures beside it, a bone, and an animation.
+struct Project(TempDir);
+
+impl Project {
+    fn new() -> Self {
+        let project = Self(tempfile::tempdir().unwrap());
+        fs::create_dir_all(project.path("assets/models")).unwrap();
+        const SIDE: usize = 9;
+        let corners = || (0..SIDE * SIDE).map(|at| [(at % SIDE) as f32, (at / SIDE) as f32]);
+        let mut triangles: Vec<[usize; 3]> = (0..(SIDE - 1) * (SIDE - 1))
+            .map(|square| square % (SIDE - 1) + square / (SIDE - 1) * SIDE)
+            .flat_map(|at| [[at, at + 1, at + SIDE], [at + 1, at + SIDE + 1, at + SIDE]])
+            .collect();
+        // Any order but a good one.
+        triangles.sort_by_key(|triangle| triangle[0] * 29 % 83);
+        let parts: [Vec<f32>; 5] = [
+            corners()
+                .flat_map(|[x, y]| [x, (x * y).sin() / 9.0, y])
+                .collect(),
+            corners().flat_map(|_| [0.0, 1.0, 0.0]).collect(),
+            corners().flat_map(|[x, y]| [x / 8.0, y / 8.0]).collect(),
+            vec![0.0, 1.5],
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        ];
+        let mut bin: Vec<u8> = parts
+            .concat()
+            .iter()
+            .flat_map(|part| part.to_le_bytes())
+            .collect();
+        let mut at = 0;
+        let mut views: Vec<Value> = Vec::new();
+        for part in &parts {
+            views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": part.len() * 4}));
+            at += part.len() * 4;
+        }
+        views.push(json!({"buffer": 0, "byteOffset": at, "byteLength": triangles.len() * 6}));
+        bin.extend(
+            triangles
+                .iter()
+                .flatten()
+                .flat_map(|corner| (*corner as u16).to_le_bytes()),
+        );
+        let count = SIDE * SIDE;
+        let json = json!({
+            "asset": {"version": "2.0"},
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"name": "Tile", "mesh": 0, "extras": {"locus": {"Solid": "AsSeen"}}}],
+            "meshes": [{"primitives": [
+                {"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 5, "material": 0},
+                {"attributes": {"POSITION": 0}, "indices": 5, "material": 1},
+            ]}],
+            "materials": [{
+                "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 1}},
+                "normalTexture": {"index": 2},
+            }, {
+                "alphaMode": "BLEND",
+                "pbrMetallicRoughness": {"baseColorTexture": {"index": 3}},
+            }],
+            "textures": [{"source": 0}, {"source": 0}, {"source": 1}, {"source": 2}],
+            "images": [{"uri": "a%20colour.png"}, {"uri": "normal.png"}, {"uri": "odd.png"}],
+            "animations": [{
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
+                "samplers": [{"input": 3, "output": 4}],
+            }],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": count, "type": "VEC3", "min": [0, -1, 0], "max": [8, 1, 8]},
+                {"bufferView": 1, "componentType": 5126, "count": count, "type": "VEC3"},
+                {"bufferView": 2, "componentType": 5126, "count": count, "type": "VEC2"},
+                {"bufferView": 3, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [1.5]},
+                {"bufferView": 4, "componentType": 5126, "count": 2, "type": "VEC3"},
+                {"bufferView": 5, "componentType": 5123, "count": triangles.len() * 3, "type": "SCALAR"},
+            ],
+            "bufferViews": views,
+            "buffers": [{"byteLength": bin.len(), "uri": "tile.bin"}],
+        });
+        for (file, bytes) in [
+            (FILE, json.to_string().into_bytes()),
+            ("assets/models/tile.bin", bin),
+            ("assets/models/a colour.png", png(16, false)),
+            ("assets/models/normal.png", png(16, true)),
+            ("assets/models/odd.png", png(7, false)),
+        ] {
+            fs::write(project.path(file), bytes).unwrap();
+        }
+        project
+    }
+
+    fn path(&self, file: impl AsRef<Path>) -> PathBuf {
+        self.0.path().join(file)
+    }
+
+    /// Cooks the tile, which must work, and says where it is and whether that took any work.
+    fn cook(&self, format: Format) -> (PathBuf, bool) {
+        match cook(self.0.path(), FILE, format).did {
+            Did::Fresh { cooked } => (self.path(cooked), false),
+            Did::Cooked { cooked, .. } => (self.path(cooked), true),
+            Did::Failed { error } => panic!("{error}"),
+        }
+    }
+}
+
+/// The triangles of a primitive, each as what its corners hold, and begun at the lowest corner.
+fn triangles(primitive: &gltf::Primitive, buffer: &[u8], tangents: bool) -> Vec<Vec<Vec<u32>>> {
+    let reader = primitive.reader(|_| Some(buffer));
+    let bits = |numbers: &[f32]| {
+        numbers
+            .iter()
+            .map(|number| number.to_bits())
+            .collect::<Vec<_>>()
+    };
+    let mut corners: Vec<Vec<u32>> = reader
+        .read_positions()
+        .unwrap()
+        .map(|at| bits(&at))
+        .collect();
+    if let (Some(normals), Some(uvs)) = (reader.read_normals(), reader.read_tex_coords(0)) {
+        for ((corner, normal), uv) in corners.iter_mut().zip(normals).zip(uvs.into_f32()) {
+            corner.extend([bits(&normal), bits(&uv)].concat());
+        }
+    }
+    assert_eq!(reader.read_tangents().is_some(), tangents);
+    let indices: Vec<u32> = reader.read_indices().unwrap().into_u32().collect();
+    let mut triangles: Vec<Vec<Vec<u32>>> = (indices.as_chunks::<3>().0.iter())
+        .map(|triangle| {
+            let mut triangle = triangle.map(|corner| corners[corner as usize].clone());
+            let lowest = (0..3).min_by_key(|corner| &triangle[*corner]).unwrap();
+            triangle.rotate_left(lowest);
+            triangle.to_vec()
+        })
+        .collect();
+    if primitive.material().alpha_mode() != gltf::material::AlphaMode::Blend {
+        triangles.sort();
+    }
+    triangles
+}
+
+fn read(path: &Path) -> (gltf::Document, Vec<u8>) {
+    let gltf = gltf::Gltf::open(path).unwrap();
+    let buffer = (gltf.blob).unwrap_or_else(|| fs::read(path.with_extension("bin")).unwrap());
+    (gltf.document, buffer)
+}
+
+#[test]
+fn the_same_source_gives_the_same_bytes_with_any_number_of_threads() {
+    for format in FORMATS {
+        let [one, many] = [1, 4].map(|threads| {
+            let project = Project::new();
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+            let (cooked, _) = pool.build().unwrap().install(|| project.cook(format));
+            let name = cooked.strip_prefix(project.0.path()).unwrap().to_owned();
+            (name, fs::read(cooked).unwrap())
+        });
+        assert!(one == many, "{format:?}");
+    }
+}
+
+#[test]
+fn only_what_changed_is_cooked_and_the_old_is_forgotten() {
+    let project = Project::new();
+    let (first, worked) = project.cook(Format::Bc7);
+    assert!(worked);
+    assert_eq!(project.cook(Format::Bc7), (first.clone(), false));
+    // Another setting stands beside it.
+    let (other, worked) = project.cook(Format::Astc);
+    assert!(worked && first.exists() && other.exists());
+    let mut last = first;
+    for file in [FILE, "assets/models/normal.png", "assets/models/tile.bin"] {
+        let mut bytes = fs::read(project.path(file)).unwrap();
+        match file {
+            FILE => bytes.push(b' '),
+            "assets/models/normal.png" => bytes = png(8, true),
+            _ => bytes[0] = 1,
+        }
+        fs::write(project.path(file), bytes).unwrap();
+        let (next, worked) = project.cook(Format::Bc7);
+        assert!(worked && !last.exists(), "{file}");
+        last = next;
+    }
+    fs::remove_file(project.path(FILE)).unwrap();
+    let mut told = Vec::new();
+    cook_all(project.0.path(), Format::Bc7, |report| told.push(report)).unwrap();
+    assert_eq!(
+        (told, last.exists(), other.exists()),
+        (Vec::new(), false, true)
+    );
+}
+
+#[test]
+fn a_broken_source_says_what_is_wrong_and_the_rest_is_cooked() {
+    for (file, bytes, says) in [
+        (
+            "assets/models/tile.bin",
+            Some(&b"short"[..]),
+            "ends too early",
+        ),
+        (
+            "assets/models/normal.png",
+            Some(b"no picture"),
+            "the image 1",
+        ),
+        ("assets/models/odd.png", None, "assets/models/odd.png"),
+        (FILE, Some(b"{}"), "asset"),
+    ] {
+        let project = Project::new();
+        for part in [
+            "tile.gltf",
+            "tile.bin",
+            "a colour.png",
+            "normal.png",
+            "odd.png",
+        ] {
+            fs::create_dir_all(project.path("assets/whole")).unwrap();
+            let from = project.path("assets/models").join(part);
+            fs::copy(from, project.path("assets/whole").join(part)).unwrap();
+        }
+        match bytes {
+            Some(bytes) => fs::write(project.path(file), bytes).unwrap(),
+            None => fs::remove_file(project.path(file)).unwrap(),
+        }
+        let mut told = Vec::new();
+        cook_all(project.0.path(), Format::Bc7, |report| told.push(report)).unwrap();
+        let [
+            Report {
+                did: Did::Failed { error },
+                ..
+            },
+            Report {
+                did: Did::Cooked { .. },
+                ..
+            },
+        ] = &told[..]
+        else {
+            panic!("{file}: {told:?}");
+        };
+        assert!(error.contains(says), "{file}: {error}");
+    }
+}
+
+#[test]
+fn a_cooked_model_has_the_same_nodes_and_triangles() {
+    let project = Project::new();
+    let (cooked, _) = project.cook(Format::Bc7);
+    let (source, source_buffer) = read(&project.path(FILE));
+    let (cooked, cooked_buffer) = read(&cooked);
+    let [old, new] = [&source, &cooked].map(|gltf| gltf.clone().into_json());
+    assert_eq!(json!(old.nodes), json!(new.nodes));
+    assert_eq!(json!(old.scenes), json!(new.scenes));
+    assert_eq!(json!(old.materials), json!(new.materials));
+    let primitives = |gltf: &gltf::Document| {
+        gltf.meshes()
+            .flat_map(|mesh| mesh.primitives().collect::<Vec<_>>().into_iter())
+            .count()
+    };
+    assert_eq!((primitives(&source), primitives(&cooked)), (2, 2));
+    for (old, new) in source.meshes().zip(cooked.meshes()) {
+        for (old, new) in old.primitives().zip(new.primitives()) {
+            let has_normal_map = new.material().normal_texture().is_some();
+            assert!(
+                triangles(&old, &source_buffer, false)
+                    == triangles(&new, &cooked_buffer, has_normal_map),
+                "{}",
+                new.index()
+            );
+            let bounds = |primitive: &gltf::Primitive| {
+                let places = primitive.get(&Semantic::Positions).unwrap();
+                (places.min(), places.max())
+            };
+            assert_eq!(bounds(&old), bounds(&new));
+        }
+    }
+    let ends = |gltf: &gltf::Document, buffer: &[u8]| {
+        let animation = gltf.animations().next().unwrap();
+        let channel = animation.channels().next().unwrap();
+        let reader = channel.reader(|_| Some(buffer));
+        reader.read_inputs().unwrap().collect::<Vec<f32>>()
+    };
+    assert_eq!(ends(&source, &source_buffer), ends(&cooked, &cooked_buffer));
+}
+
+#[test]
+fn colours_are_srgb_and_all_else_is_linear_with_every_mip() {
+    let project = Project::new();
+    for format in FORMATS {
+        let (colour, data) = match format {
+            Format::Bc7 => (ktx2::Format::BC7_SRGB_BLOCK, ktx2::Format::BC7_UNORM_BLOCK),
+            Format::Astc => (
+                ktx2::Format::ASTC_4x4_SRGB_BLOCK,
+                ktx2::Format::ASTC_4x4_UNORM_BLOCK,
+            ),
+        };
+        let (cooked, _) = project.cook(format);
+        let (gltf, buffer) = read(&cooked);
+        let textures: BTreeMap<usize, ktx2::Reader<Vec<u8>>> = (gltf.textures())
+            .map(|texture| {
+                let gltf::image::Source::View { view, mime_type } = texture.source().source()
+                else {
+                    panic!("all in one file");
+                };
+                assert_eq!(mime_type, "image/ktx2");
+                let bytes = buffer[view.offset()..][..view.length()].to_vec();
+                (texture.index(), ktx2::Reader::new(bytes).unwrap())
+            })
+            .collect();
+        let found: Vec<_> = (textures.values())
+            .map(|texture| {
+                let header = texture.header();
+                (
+                    header.format.unwrap(),
+                    header.pixel_width,
+                    header.level_count,
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (colour, 16, 5),
+                (data, 16, 5),
+                (data, 16, 5),
+                // Its sides are no multiple of a block's.
+                (ktx2::Format::R8G8B8A8_SRGB, 7, 3),
+            ]
+        );
+        for (level, mip) in textures[&2].levels().enumerate() {
+            let side = 16 >> level;
+            let mut texels = vec![0_u32; side * side];
+            match format {
+                Format::Bc7 => texture2ddecoder::decode_bc7(mip.data, side, side, &mut texels),
+                Format::Astc => {
+                    texture2ddecoder::decode_astc_4_4(mip.data, side, side, &mut texels)
+                }
+            }
+            .unwrap();
+            for texel in texels {
+                let [z, y, x, _] = texel
+                    .to_le_bytes()
+                    .map(|part| f32::from(part) / 127.5 - 1.0);
+                let length = (x * x + y * y + z * z).sqrt();
+                // The source's own, at level 0, are not all of length 1.
+                assert!(
+                    level == 0 || (length - 1.0).abs() < 0.1,
+                    "{format:?} {level}: {length}"
+                );
+            }
+        }
+    }
+}

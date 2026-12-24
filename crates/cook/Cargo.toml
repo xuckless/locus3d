@@ -1,0 +1,26 @@
+[package]
+name = "locus-cook"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# No Bevy here: what is cooked is glTF still, which its loader reads.
+[dependencies]
+base64.workspace = true
+bevy_mikktspace.workspace = true
+blake3.workspace = true
+bytemuck.workspace = true
+ctt.workspace = true
+gltf.workspace = true
+image = { workspace = true, features = ["jpeg"] }
+meshopt.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+urlencoding.workspace = true
+
+[dev-dependencies]
+ktx2.workspace = true
+texture2ddecoder.workspace = true

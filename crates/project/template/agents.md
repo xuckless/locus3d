@@ -58,7 +58,7 @@ A `Shape` is seen. With `Solid` it is also touched and hit by rays. `RigidBody` 
 
 An `Instance` shows another scene file below its entity: `{"Instance": "scenes/coin.bsn"}`. A change of that file shows wherever it stands. `query` gives the ids of what is in it; changes you make there are kept in the scene around it.
 
-A `Model` does the same with a glTF file in `assets/`: `{"Model": "models/tree.glb"}`. Each save from Blender shows at once, also while the game runs. A mesh is `Solid` with `AsSeen`, and `animations` lists what the model can play.
+A `Model` does the same with a glTF file in `assets/`: `{"Model": "models/tree.glb"}`. Each save from Blender shows at once, also while the game runs. A mesh is `Solid` with `AsSeen`, and `animations` lists what the model can play. The engine has each model cooked in the background, in `.locus/`, so that it loads faster and takes less memory; nothing but that depends on it. `locus cook` does it for all models at once.
 
 ## Scripts
 

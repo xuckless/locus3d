@@ -13,8 +13,10 @@ bevy_enhanced_input.workspace = true
 bevy_transform_interpolation.workspace = true
 bytemuck.workspace = true
 jackdaw_bsn.workspace = true
+locus-cook.workspace = true
 locus-protocol.workspace = true
 locus-view.workspace = true
+rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 strsim.workspace = true
@@ -26,6 +28,7 @@ wit-component.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
+image.workspace = true
 schemars.workspace = true
 tempfile = "3"
 wit-parser.workspace = true

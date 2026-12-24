@@ -1,10 +1,12 @@
 //! The engine process. How it is seen is one choice on the command line; what it does then comes as commands on its socket.
 
+use std::env::consts::OS;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process;
 
 use bevy::prelude::*;
+use locus_cook::{Did, TARGETS};
 use locus_engine::execute::Inbox;
 use locus_engine::script::{Project, typings};
 use locus_engine::server::{self, Server};
@@ -14,6 +16,7 @@ use locus_protocol::{Command, engine_socket, find_engines};
 
 const USAGE: &str = "usage: locus-engine [--headless | --view | --screenshot <file.png>] [scene.bsn]
        locus-engine --types
+       locus-engine --cook [target]
 
   (nothing)      open a window
   --headless     no window and no display server: pictures and all else by command
@@ -21,6 +24,7 @@ const USAGE: &str = "usage: locus-engine [--headless | --view | --screenshot <fi
   --screenshot   save one picture of the scene and exit
   --types        write locus.d.ts into the project, and a tsconfig.json if it has none: what TypeScript editors and tsc
                  need to know about scripts; again after an engine update
+  --cook         cook the models that changed, for this system or for linux, windows or android, and say what was done
 
 Commands are taken on $XDG_RUNTIME_DIR/locus3d/<process id>.sock. The project's directory, with its assets/ and scripts/,
 is the one the engine is started in.";
@@ -35,6 +39,8 @@ enum Run {
     View,
     Picture(PathBuf),
     Types,
+    /// For a target by its name.
+    Cook(Option<OsString>),
 }
 
 fn parse(args: impl Iterator<Item = OsString>) -> Option<(Run, Option<PathBuf>)> {
@@ -45,6 +51,11 @@ fn parse(args: impl Iterator<Item = OsString>) -> Option<(Run, Option<PathBuf>)>
         Some("--types") => {
             args.next();
             return args.next().is_none().then_some((Run::Types, None));
+        }
+        Some("--cook") => {
+            args.next();
+            let target = args.next();
+            return args.next().is_none().then_some((Run::Cook(target), None));
         }
         Some("--screenshot") => {
             args.next();
@@ -73,8 +84,10 @@ fn main() -> AppExit {
         eprintln!("{USAGE}");
         return AppExit::from_code(2);
     };
-    if let Run::Types = run {
-        return write_types();
+    match run {
+        Run::Types => return write_types(),
+        Run::Cook(target) => return cook(target),
+        _ => {}
     }
     match start(run, scene) {
         Ok(mut app) => app.run(),
@@ -102,6 +115,29 @@ fn write_types() -> AppExit {
     }
 }
 
+/// One line of JSON for each model, and an error if any can't be cooked.
+fn cook(target: Option<OsString>) -> AppExit {
+    let name = target.as_deref().unwrap_or(OS.as_ref());
+    let Some(target) = TARGETS.iter().find(|target| name == target.name) else {
+        let known = TARGETS.map(|target| target.name).join(", ");
+        eprintln!("there is no target {}, only: {known}", name.display());
+        return AppExit::from_code(2);
+    };
+    let mut failed = 0;
+    let done = std::env::current_dir().and_then(|project| {
+        locus_cook::cook_all(&project, target.format, |report| {
+            failed += usize::from(matches!(report.did, Did::Failed { .. }));
+            println!("{}", serde_json::to_string(&report).expect("plain data"));
+        })
+    });
+    match done {
+        Ok(()) if failed == 0 => return AppExit::Success,
+        Ok(()) => eprintln!("could not be cooked: {failed}"),
+        Err(error) => eprintln!("the models can't be cooked: {error}"),
+    }
+    AppExit::from_code(1)
+}
+
 fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
     // First, as it fails when no editor started us.
     let editor = match run {
@@ -113,7 +149,7 @@ fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
         screen: match run {
             Run::Window => Screen::Window,
             Run::View => Screen::Editor,
-            Run::Headless | Run::Picture(_) | Run::Types => Screen::Headless,
+            Run::Headless | Run::Picture(_) | Run::Types | Run::Cook(_) => Screen::Headless,
         },
     });
     if let Some(editor) = &editor {

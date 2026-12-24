@@ -1,0 +1,198 @@
+//! Textures: from a PNG or JPEG to blocks that the GPU reads as they are, with all their mips, as KTX2.
+
+use ctt::encoders::Encoder;
+use ctt::encoders::astcenc::AstcencSettings;
+use ctt::encoders::bc7f::Bc7fSettings;
+use ctt::{
+    AlphaMode, ColorSpace, Container, ConvertSettings, FormatDesc, Image, ImageRef, Quality,
+    Surface, SurfaceRef, TargetFormat, TextureKind,
+};
+use serde_json::Value;
+
+/// How textures are compressed. All GPUs of a kind have one of these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    /// Desktops.
+    Bc7,
+    /// Phones.
+    Astc,
+}
+
+#[derive(Debug)]
+pub struct Recipe {
+    pub name: &'static str,
+    colour: ctt::Format,
+    data: ctt::Format,
+    encoder: Encoder,
+    quality: Quality,
+}
+
+/// Both have blocks of 4 by 4 texels in 16 bytes. ASTC has larger ones too, but wgpu takes only textures whose sides are
+/// multiples of a block's, and few are of 6.
+const BLOCK: u32 = 4;
+
+impl Format {
+    pub fn recipe(self) -> Recipe {
+        match self {
+            Self::Bc7 => Recipe {
+                name: "bc7",
+                colour: ctt::Format::BC7_SRGB_BLOCK,
+                data: ctt::Format::BC7_UNORM_BLOCK,
+                encoder: Encoder::Bc7f(Bc7fSettings::default()),
+                // Hardly slower than the faster ones, and best at normals.
+                quality: Quality::Slow,
+            },
+            Self::Astc => Recipe {
+                name: "astc",
+                colour: ctt::Format::ASTC_4x4_SRGB_BLOCK,
+                data: ctt::Format::ASTC_4x4_UNORM_BLOCK,
+                encoder: Encoder::Astcenc(AstcencSettings::default()),
+                // The next takes three times as long for 0.2 dB.
+                quality: Quality::VeryFast,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Role {
+    /// Seen, and stored in sRGB.
+    Colour {
+        /// Where a cutout's edge is: from which alpha on it is there.
+        cutoff: Option<f32>,
+    },
+    /// Numbers.
+    Data,
+    /// Directions, of length 1.
+    Normal,
+}
+
+/// Where in a material a texture stands that is not a colour. Bevy's loader has the same list.
+const ROLES: [(&str, Role); 8] = [
+    ("/normalTexture", Role::Normal),
+    ("/occlusionTexture", Role::Data),
+    ("/pbrMetallicRoughness/metallicRoughnessTexture", Role::Data),
+    (
+        "/extensions/KHR_materials_anisotropy/anisotropyTexture",
+        Role::Data,
+    ),
+    (
+        "/extensions/KHR_materials_volume/thicknessTexture",
+        Role::Data,
+    ),
+    (
+        "/extensions/KHR_materials_clearcoat/clearcoatTexture",
+        Role::Data,
+    ),
+    (
+        "/extensions/KHR_materials_clearcoat/clearcoatRoughnessTexture",
+        Role::Data,
+    ),
+    (
+        "/extensions/KHR_materials_clearcoat/clearcoatNormalTexture",
+        Role::Normal,
+    ),
+];
+
+/// What the materials use a texture for.
+pub fn role(materials: &Value, texture: usize) -> Role {
+    let materials = || materials.as_array().into_iter().flatten();
+    let is_at = |material: &Value, place: &str| {
+        (material.pointer(place)).is_some_and(|used| used["index"] == texture)
+    };
+    let mut roles = materials().flat_map(|material| {
+        let mut rows = ROLES.iter();
+        rows.find(|(place, _)| is_at(material, place))
+    });
+    if let Some((_, role)) = roles.next() {
+        return *role;
+    }
+    let mut cutouts = materials().filter(|material| {
+        material["alphaMode"] == "MASK" && is_at(material, "/pbrMetallicRoughness/baseColorTexture")
+    });
+    Role::Colour {
+        cutoff: cutouts.next().and_then(|material| {
+            let factor = &material["pbrMetallicRoughness"]["baseColorFactor"][3];
+            let cutoff = material["alphaCutoff"].as_f64().unwrap_or(0.5);
+            let cutoff = (cutoff / factor.as_f64().unwrap_or(1.0)) as f32;
+            (cutoff > 0.0 && cutoff <= 1.0).then_some(cutoff)
+        }),
+    }
+}
+
+pub fn cook(bytes: &[u8], role: Role, format: Format) -> Result<Vec<u8>, String> {
+    let recipe = format.recipe();
+    let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
+    let image = image.into_rgba8();
+    let (width, height) = image.dimensions();
+    let (raw, target, color_space) = match role {
+        Role::Colour { .. } => (ctt::Format::R8G8B8A8_SRGB, recipe.colour, ColorSpace::Srgb),
+        Role::Data | Role::Normal => (ctt::Format::R8G8B8A8_UNORM, recipe.data, ColorSpace::Linear),
+    };
+    let mips = |alpha, mipmap_alpha_cutoff| {
+        let surface = SurfaceRef {
+            data: image.as_raw(),
+            width,
+            height,
+            depth: 1,
+            stride: width * 4,
+            slice_stride: 0,
+        };
+        let image = ImageRef {
+            surfaces: vec![vec![surface]],
+            kind: TextureKind::Texture2D,
+            desc: FormatDesc {
+                format: raw,
+                color_space,
+                alpha,
+            },
+        };
+        let settings = ConvertSettings {
+            mipmap: true,
+            mipmap_alpha_cutoff,
+            ..ConvertSettings::default()
+        };
+        ctt::convert(image, settings).map_err(|error| error.to_string())
+    };
+    // The channels by themselves: what a texture has where it is transparent may be seen at the edges, or by a material
+    // that is opaque.
+    let mut chain = mips(AlphaMode::Opaque, None)?;
+    match role {
+        Role::Colour { cutoff: Some(at) } => {
+            // Else leaves grow thin with distance, and vanish.
+            let covering = mips(AlphaMode::Straight, Some(at))?;
+            for (texel, covering) in texels(&mut chain).zip(texels(&mut covering.clone())) {
+                texel[3] = covering[3];
+            }
+        }
+        Role::Normal => texels(&mut chain).for_each(|texel| *texel = normal(*texel)),
+        Role::Colour { cutoff: None } | Role::Data => {}
+    }
+    chain.surfaces[0][0].data = image.into_raw();
+    let blocks = width.is_multiple_of(BLOCK) && height.is_multiple_of(BLOCK);
+    let settings = ConvertSettings {
+        // Others can't be compressed, and are small as a rule.
+        format: blocks.then_some(TargetFormat::Compressed {
+            format: target,
+            encoder: recipe.encoder,
+        }),
+        quality: recipe.quality,
+        ..ConvertSettings::default()
+    };
+    ctt::convert_and_encode(chain.to_ref(), settings, Container::ktx2())
+        .map_err(|error| error.to_string())
+}
+
+/// Those of all mips.
+fn texels(image: &mut Image) -> impl Iterator<Item = &mut [u8; 4]> {
+    let levels = image.surfaces.iter_mut().flatten();
+    levels.flat_map(|Surface { data, .. }| data.as_chunks_mut().0)
+}
+
+/// The mean of several directions is shorter than each, which would dim and flatten what is far away.
+fn normal([x, y, z, a]: [u8; 4]) -> [u8; 4] {
+    let axes = [x, y, z].map(|axis| f32::from(axis) / 127.5 - 1.0);
+    let length = axes.iter().map(|axis| axis * axis).sum::<f32>().sqrt();
+    let [x, y, z] = axes.map(|axis| ((axis / length.max(0.01) + 1.0) * 127.5).round() as u8);
+    [x, y, z, a]
+}

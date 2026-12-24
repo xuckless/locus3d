@@ -39,6 +39,7 @@ crates/view      frames to the editor and the pointer back; nothing an agent wou
 crates/engine    the Bevy app that carries commands out
 crates/editor    the Parallax app; starts an engine process
 crates/mcp       MCP server: one tool a command, made from the schema; and the `locus` command line
+crates/cook      turns the glTF files of a project into ones that are quick to load, in its `.locus/`. No Bevy; its README has the measurements
 crates/project   makes a new project, for `locus new` and the editor. No Bevy. Its scene and playtest are those of `examples/runner`
 spikes/    phase 0 experiments, each its own cargo workspace with a README holding its result; not production code
 ```
@@ -48,5 +49,6 @@ spikes/    phase 0 experiments, each its own cargo workspace with a README holdi
 - `tools/parallax.sh`: first, once, and when its commit changes. The editor is built with a Parallax newer than the last release, in `../parallax-locus3d`; cargo needs it there for every crate.
 - `cargo run -p locus-engine -- [mode] [scene.bsn]`: run the engine, on the demo scene when none is named. No mode opens a window; `--headless` needs no display server, and with lavapipe (`VK_DRIVER_FILES`) no GPU; `--screenshot out.png` saves one picture and exits; `--view` is for the editor only. Every mode but `--screenshot` takes commands on `$XDG_RUNTIME_DIR/locus3d/<pid>.sock`. The directory it is started in is the project, with its `assets/`.
 - `cargo run -p locus-engine -- --types`, in a project: writes `locus.d.ts`, the typings of its TypeScript scripts, and a `tsconfig.json` if it has none. `examples/runner` is such a project; `locus run playtest.jsonl` in it plays it.
+- `cargo run -p locus-engine -- --cook [target]`, in a project (`locus cook --target <target>` for its users): cooks the models that changed. The engine also does it in the background. Raise `VERSION` in `crates/cook/src/lib.rs` when the same source comes out different.
 - When a command, a script function or a component changes, change `crates/project/template` too: it is what agents learn the engine from.
 - `cargo fmt --all`, `cargo clippy --workspace --all-targets`, `cargo nextest run`

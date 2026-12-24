@@ -42,3 +42,24 @@ V8:
 > - Neither the name of Google Inc. nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
 >
 > THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+## In the engine: the cooker
+
+| What | Version | Licence |
+| --- | --- | --- |
+| meshoptimizer, https://github.com/zeux/meshoptimizer, in the `meshopt` crate | 1.3, 0.7.0 | MIT, below; the crate MIT or Apache-2.0 |
+| ctt, https://github.com/cwfitzgerald/ctt | 0.7.0 | MIT, Apache-2.0 or Zlib |
+| BC7F from Basis Universal, https://github.com/BinomialLLC/basis_universal, copyright 2019-2026 Binomial LLC, in `ctt-bc7f` | 0.7.0 | Apache-2.0 |
+| astcenc, https://github.com/ARM-software/astc-encoder, copyright 2011-2026 Arm Limited, in `ctt-astcenc` | 0.7.0 | Apache-2.0 |
+| Zstandard, https://github.com/facebook/zstd, copyright Meta Platforms, Inc. and affiliates, which ctt brings along, in `zstd-sys` | 1.6.0 | BSD-3-Clause (its other choice, GPL-2.0, is not taken) |
+| bevy_mikktspace, from https://github.com/mmikk/MikkTSpace, copyright 2011 Morten S. Mikkelsen | 1.0.0 | Zlib, and MIT or Apache-2.0 |
+
+meshoptimizer:
+
+> Copyright (c) 2016-2026 Arseny Kapoulkine
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

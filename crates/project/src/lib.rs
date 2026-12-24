@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, absolute};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 /// What the first script is written in. A project can have scripts in both.
 pub struct Language {
@@ -68,36 +68,58 @@ const FILES: [(&str, &str); 8] = [
 /// Only the engine knows its components, so it writes these itself. The actions in them are those of `INPUT`.
 const TYPINGS: [&str; 2] = ["locus.d.ts", "tsconfig.json"];
 
-/// Has the engine write `locus.d.ts` into a project, and a `tsconfig.json` if it has none.
-pub fn write_typings(engine: &Path, project: &Path) -> io::Result<()> {
-    let failed = |kind, why: String| {
-        let engine = engine.display();
-        let text = format!(
-            "{engine} {why}. It has to write locus.d.ts, the typings of its components. \
-             Build it with `cargo build -p locus-engine`, or set LOCUS_ENGINE to its path."
-        );
-        io::Error::new(kind, text)
-    };
+fn failed(engine: &Path, kind: ErrorKind, why: String) -> io::Error {
+    let engine = engine.display();
+    let text = format!(
+        "{engine} {why}. Build it with `cargo build -p locus-engine`, or set LOCUS_ENGINE to its path."
+    );
+    io::Error::new(kind, text)
+}
+
+/// Has the engine do something with a project that only it can.
+fn ask(
+    engine: &Path,
+    project: &Path,
+    arguments: &[&str],
+    said: fn() -> Stdio,
+) -> io::Result<Output> {
     // A path is meant from here, not from the project; a bare name is looked up in PATH.
     let program = match engine.components().count() {
         1 => engine.into(),
         _ => absolute(engine)?,
     };
-    let output = Command::new(program)
-        .arg("--types")
+    Command::new(program)
+        .args(arguments)
         .current_dir(project)
         .stdin(Stdio::null())
+        .stdout(said())
+        .stderr(said())
         .output()
-        .map_err(|error| failed(error.kind(), format!("can't be run: {error}")))?;
+        .map_err(|error| failed(engine, error.kind(), format!("can't be run: {error}")))
+}
+
+/// Has the engine write `locus.d.ts` into a project, and a `tsconfig.json` if it has none.
+pub fn write_typings(engine: &Path, project: &Path) -> io::Result<()> {
+    let output = ask(engine, project, &["--types"], Stdio::piped)?;
     if output.status.success() {
         return Ok(());
     }
     let said = String::from_utf8_lossy(&output.stderr);
     let last = said.lines().last().unwrap_or_default();
-    Err(failed(
-        ErrorKind::Other,
-        format!("ended with {}: {last}", output.status),
-    ))
+    let why = format!(
+        "ended with {}, and not with locus.d.ts, the typings of its components: {last}",
+        output.status
+    );
+    Err(failed(engine, ErrorKind::Other, why))
+}
+
+/// Has the engine cook a project's models, for a target or for this system. It says itself what it does; whether all went
+/// well.
+pub fn cook(engine: &Path, project: &Path, target: Option<&str>) -> io::Result<bool> {
+    let arguments: Vec<&str> = ["--cook"].into_iter().chain(target).collect();
+    Ok(ask(engine, project, &arguments, Stdio::inherit)?
+        .status
+        .success())
 }
 
 /// Makes a project in a directory that is empty or not there yet. `engine` is the `locus-engine` program.

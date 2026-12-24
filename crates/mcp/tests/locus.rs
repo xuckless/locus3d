@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command as Process, Output};
 
-use common::{linked_engine, stand_in};
+use common::{linked_engine, script, stand_in};
 use locus_protocol::Command;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -128,6 +128,21 @@ fn a_playtest_stops_at_the_first_failure_and_says_where() {
             !desk.started().exists(),
             "{line}: the engine outlived the run"
         );
+    }
+}
+
+#[test]
+fn cook_hands_on_what_the_engine_says() {
+    let mut desk = Desk::new();
+    let engine = r#"echo "$*"; [ "$*" != "--cook android" ]"#;
+    desk.engine = script(desk.dir.path(), "cooker", engine);
+    let rows: [(&[&str], bool, &str); 2] = [
+        (&["cook"], true, "--cook\n"),
+        (&["cook", "--target", "android"], false, "--cook android\n"),
+    ];
+    for (args, succeeds, said) in rows {
+        let out = desk.locus(args);
+        assert_eq!((out.status.success(), text(&out.stdout)), (succeeds, said));
     }
 }
 

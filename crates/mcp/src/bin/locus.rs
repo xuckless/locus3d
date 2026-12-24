@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 const USAGE: &str = "usage:
   locus new <directory> [--rust]       make a project, with its first script in TypeScript or in Rust
   locus types                          write the project's locus.d.ts again, after an engine update
+  locus cook [--target <system>]       make the changed models quick to load, for this system or linux, windows or android
   locus tools [command]                the commands; of one, the schema of its arguments
   locus do [--engine <socket>] <json>  send one command, for example '{\"do\": \"status\"}'
   locus start [scene]                  start a headless engine that stays until quit
@@ -112,12 +113,22 @@ fn new(directory: &str, language: &Language) -> Result<(), String> {
     Ok(())
 }
 
+fn cook(target: Option<&str>) -> Result<(), String> {
+    let done = locus_project::cook(&program()?, ".".as_ref(), target);
+    match done.map_err(|error| error.to_string())? {
+        true => Ok(()),
+        false => Err("not all was cooked".into()),
+    }
+}
+
 fn run(engines: &Engines, args: &[&str]) -> Result<(), String> {
     match args {
         ["new", directory] if !directory.starts_with('-') => new(directory, &TYPESCRIPT)?,
         ["new", directory, "--rust"] | ["new", "--rust", directory] => new(directory, &RUST)?,
         ["types"] => locus_project::write_typings(&program()?, ".".as_ref())
             .map_err(|error| error.to_string())?,
+        ["cook"] => cook(None)?,
+        ["cook", "--target", target] => cook(Some(target))?,
         ["tools"] => tools(),
         ["tools", name] => {
             let described = command::all()

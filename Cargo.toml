@@ -10,6 +10,7 @@ license = "Apache-2.0"
 repository = "https://github.com/xuckless/locus3d"
 
 [workspace.dependencies]
+locus-cook = { path = "crates/cook" }
 locus-project = { path = "crates/project" }
 locus-protocol = { path = "crates/protocol" }
 locus-view = { path = "crates/view" }
@@ -44,6 +45,18 @@ wit-parser = "=0.264.0"
 swc_common = "=28.0.0"
 swc_ts_fast_strip = "=62.0.0"
 bytemuck = "1"
+# The cooker. Bevy's own way to tangents, as its loader's results are the measure; and the glTF parser it reads with, with
+# the same extensions.
+bevy_mikktspace = "1"
+gltf = { version = "1.4", default-features = false, features = ["KHR_lights_punctual", "KHR_materials_transmission", "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_volume", "KHR_materials_unlit", "KHR_materials_emissive_strength", "KHR_texture_transform", "extras", "extensions", "names", "utils"] }
+blake3 = "1"
+# Both encoders are built from their sources. The others that ctt has are not faster or better, or come prebuilt.
+ctt = { version = "0.7", default-features = false, features = ["encoder-astcenc", "encoder-bc7f", "rayon"] }
+ktx2 = "0.5"
+meshopt = "0.7"
+rayon = "1"
+texture2ddecoder = "0.1"
+urlencoding = "2"
 # The Vulkan types wgpu-hal 30 hands out.
 ash = "0.38"
 # The wgpu Bevy 0.20 is on, for its `hal` door.
