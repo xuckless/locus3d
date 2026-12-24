@@ -198,6 +198,7 @@ enum Loading {
 }
 
 /// What others can hear of one with a `Presence`.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Noise {
     key: u64,
     tick: u64,
@@ -715,6 +716,9 @@ pub struct Kept {
     begun: u64,
     volumes: BTreeMap<Mixed, f32>,
     sounds: Vec<KeptSound>,
+    /// Else one that listens only after the load would miss what was just heard.
+    #[serde(default)]
+    noises: Vec<Noise>,
 }
 
 /// As a `Playing`.
@@ -722,6 +726,8 @@ pub struct Kept {
 struct KeptSound {
     /// Whose it is, if anybody's.
     id: Option<Id>,
+    #[serde(default)]
+    by: Option<Id>,
     sound: Value,
     /// Else it is over, or waits for its signal.
     plays: bool,
@@ -742,8 +748,10 @@ pub fn keep(world: &World) -> Kept {
     let sounds = world.resource::<Sounds>();
     let registry = world.resource::<AppTypeRegistry>().read();
     let origin = world.resource::<Origin>().0;
+    let id = |entity| world.get::<SceneId>(entity).map(|id| id.0);
     let keep = |one: &Playing| KeptSound {
-        id: (one.owner).and_then(|owner| Some(world.get::<SceneId>(owner)?.0)),
+        id: one.owner.and_then(id),
+        by: one.by.and_then(id),
         sound: author::to_json(&registry, &one.sound),
         plays: one.state == State::Plays,
         key: one.key,
@@ -765,6 +773,7 @@ pub fn keep(world: &World) -> Kept {
         sounds: (sounds.playing.iter().filter(is_somebodys))
             .map(keep)
             .collect(),
+        noises: sounds.noises.clone(),
     }
 }
 
@@ -801,6 +810,7 @@ pub fn go_on(world: &mut World, kept: Kept) {
             loudness: one.loudness,
             from: one.from,
             owner: owner.flatten(),
+            by: one.by.and_then(|by| ids.get(by)),
             sound,
         })
     });
@@ -810,6 +820,7 @@ pub fn go_on(world: &mut World, kept: Kept) {
     let mut sounds = world.resource_mut::<Sounds>();
     *sounds = Sounds {
         playing,
+        noises: kept.noises,
         begun: kept.begun,
         volumes: kept.volumes,
         tick,

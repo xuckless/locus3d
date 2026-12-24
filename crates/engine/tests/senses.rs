@@ -337,6 +337,29 @@ fn it_hears_a_step_whenever_that_is_and_whose_it_is() {
 }
 
 #[test]
+fn it_hears_after_a_load_what_was_made_heard_before_it() {
+    let other = body(json!({"Presence": {}}), [0.0, 0.0, 9.0]);
+    let (mut stage, others) = Stage::new(json!({"memory": 60}), &[other]);
+    let id = others[0].0;
+    // Saved when the sound is over, before and after it was listened for.
+    for ticks in [61, 62, 63, 64] {
+        stage
+            .engine
+            .call(json!({"do": "play_sound", "file": TONE, "at": [2, 0, 5], "with": {"by": id}}));
+        stage.step(2);
+        stage
+            .engine
+            .call(json!({"do": "save_game", "name": "step"}));
+        stage
+            .engine
+            .call(json!({"do": "load_game", "name": "step"}));
+        stage.step(ticks + 8);
+    }
+    let heard = vec![format!("heard:{id}"); 4].join(" ");
+    assert_eq!(stage.ear.heard(&mut stage.engine), heard);
+}
+
+#[test]
 fn it_goes_on_hearing_whom_it_no_longer_sees() {
     let sound = json!({"file": TONE, "looped": true});
     let other = body(json!({"Presence": {}}), [0.0, 0.0, -5.0]);
