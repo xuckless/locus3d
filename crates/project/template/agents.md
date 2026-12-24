@@ -60,6 +60,8 @@ A `Character` walks: up steps and slopes, along walls, on what moves. How fast, 
 
 `Follow` on a camera has it follow an entity and turn about it by the action `look`. Its `Orbit` has the `yaw` that a `Steer` takes as its `heading`, and the `pitch`.
 
+An `Environment`, on one entity, is what is around the scene: a sky from `sky` over `horizon` to `ground` that also gives light (`brightness`), and how the cameras take it in, with `exposure` (11 for the default sun, 7 for a room; one more is half as bright), `tone`, `contrast`, `saturation`, `occlusion` and `edges`. A picture that is burnt out or too dark needs another `exposure`, not other lights. A scene without one has the default.
+
 An `Instance` shows another scene file below its entity: `{"Instance": "scenes/coin.bsn"}`. A change of that file shows wherever it stands. `query` gives the ids of what is in it; changes you make there are kept in the scene around it.
 
 A `Model` does the same with a glTF file in `assets/`: `{"Model": "models/tree.glb"}`. Each save from Blender shows at once, also while the game runs. A mesh is `Solid` with `AsSeen`, and `animations` lists what the model can play. Bones and objects of the model move as entities: scripts read their `Transform`, and a `Solid` on one goes along. The engine has each model cooked in the background, in `.locus/`, so that it loads faster and takes less memory; nothing but that depends on it. `locus cook` does it for all models at once.
@@ -111,7 +113,7 @@ An action that walks away from its place has root motion: with `"root_motion": "
 
 Moments of an action that have names, pose markers in Blender, are signals of the entity: a marker "footstep" calls what its `Connections` say for "footstep", with `{"action": "Walk"}` as data. Of mixed actions the strongest tells its own.
 
-`{"Feet": {}}` beside the `Model` puts its feet on uneven ground: each on the `Solid` below it, up to `reach` metres above or below the entity, turned to the slope, the hips lowered as far as they have to. The entity's place is the level ground of the animations. It finds the bones of Rigify and CloudRig characters; name the `legs` of any other.
+`{"Feet": {}}` beside the `Model` puts its feet on uneven ground: each on the `Solid` below it, up to `reach` metres above or below the entity, turned to the slope, the hips lowered as far as they have to. A foot that the animation has standing is held where it stands. The entity's place is the level ground of the animations. It finds the bones of Rigify and CloudRig characters; name the `legs` of any other.
 
 ### A character that walks
 

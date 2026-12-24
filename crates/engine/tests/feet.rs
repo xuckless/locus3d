@@ -154,7 +154,7 @@ fn feet_go_where_the_ground_is() {
     ];
     for (what, grounds, heights, turned) in rows {
         let mut stage = Stage::new(json!({}), &grounds);
-        stage.step(60);
+        stage.step(90);
         let found = stage.heights();
         let off = found.iter().zip(heights).map(|(a, b)| (a - b).abs());
         assert!(off.fold(0.0, f32::max) < 0.001, "{what}: {found:?}");

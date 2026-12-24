@@ -61,6 +61,8 @@ impl Default for Feet {
 pub struct Footing {
     /// How high a character was on the ground. None in the air.
     pub place: Option<f32>,
+    /// How far the whole model goes up or down for them, more slowly than they do.
+    pub hips: f32,
     /// In the order of the legs.
     pub feet: Vec<Foothold>,
 }
@@ -99,6 +101,9 @@ const HOLD: f32 = 0.1;
 /// second. A foot that comes over an edge goes there and does not jump.
 const SHARE: f32 = 0.2;
 const PACE: f32 = 1.5;
+const HIPS: f32 = 0.15;
+/// How far a leg may be stretched where 1 is straight, if the animation doesn't do more.
+const STRETCH: f32 = 0.98;
 const TURN: f32 = 6.0;
 
 /// The legs of known rigs, without the side.
@@ -215,6 +220,7 @@ fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
         };
         let Footing {
             place: was,
+            mut hips,
             feet: mut footing,
         } = world.get(entity).cloned().unwrap_or_default();
         footing.resize_with(legs.len(), Foothold::default);
@@ -232,6 +238,7 @@ fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
         let rise = now.zip(was).map_or(0.0, |(now, was)| now - was - rides.y);
         // Farther than that it was put somewhere else.
         let rise = if rise.abs() < feet.reach { rise } else { 0.0 };
+        hips = (hips - rise).clamp(-feet.reach, feet.reach);
         for (foothold, [.., foot]) in footing.iter_mut().zip(&legs) {
             foothold.height = (foothold.height - rise).clamp(-feet.reach, feet.reach);
             let ankle = place(world, *foot).translation().xz();
@@ -246,23 +253,31 @@ fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
         let moved = std::iter::once(top).chain(legs.iter().flatten().copied());
         let before = moved.filter_map(|bone| Some((bone, *world.get(bone)?)));
         let before = Unbent(before.collect());
-        // Asked for before the model moves.
-        let feet: Vec<Affine3A> = (legs.iter())
-            .map(|[.., foot]| place(world, *foot).affine())
-            .collect();
-        let heights = footing.iter().map(|foothold| foothold.height);
-        let lowest = heights.reduce(f32::min).unwrap_or_default();
-        if let Some(mut top) = world.get_mut::<Transform>(top) {
-            top.translation += base.inverse().transform_vector3(Vec3::Y * lowest);
-        }
         let ahead = base.transform_vector3(Vec3::NEG_Z).normalize_or_zero();
-        for ((leg, foothold), foot) in legs.iter().zip(&footing).zip(feet) {
-            let ankle: Vec3 = foot.translation.into();
+        // Both before the model moves: where each foot goes, and how far up its leg lets the model go.
+        let (mut goals, mut most) = (Vec::new(), f32::INFINITY);
+        for ([thigh, shin, foot], foothold) in legs.iter().zip(&footing) {
+            let [hip, knee] = [thigh, shin].map(|bone| place(world, *bone).translation());
+            let foot = place(world, *foot);
+            let ankle = foot.translation();
             // On a slope a sole that is turned about the ankle needs more room below it.
             let sole = (ankle.y - base.translation.y).max(0.0) * (1.0 / foothold.normal.y - 1.0);
-            let slope = Quat::from_rotation_arc(Vec3::Y, foothold.normal);
-            let turned = slope * foot.to_scale_rotation_translation().1;
             let goal = ankle + vec3(foothold.held.x, foothold.height + sole, foothold.held.y);
+            let slope = Quat::from_rotation_arc(Vec3::Y, foothold.normal);
+            goals.push((goal, slope * foot.rotation()));
+            let long = (hip.distance(knee) + knee.distance(ankle)) * STRETCH;
+            let long = long.max(hip.distance(ankle));
+            let level = (goal - hip).xz().length_squared();
+            most = most.min(goal.y - hip.y + (long * long - level).max(0.0).sqrt());
+        }
+        // Over the middle of the feet, as one does on stairs, or as low as the lowest foot needs.
+        let heights = footing.iter().map(|foothold| foothold.height);
+        let middle = heights.sum::<f32>() / footing.len().max(1) as f32;
+        hips += (middle.min(most) - hips) * HIPS;
+        if let Some(mut top) = world.get_mut::<Transform>(top) {
+            top.translation += base.inverse().transform_vector3(Vec3::Y * hips);
+        }
+        for (leg, (goal, turned)) in legs.iter().zip(goals) {
             bend(world, *leg, goal, turned, ahead);
         }
         for (bone, _) in &before.0 {
@@ -270,6 +285,7 @@ fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
         }
         let footing = Footing {
             place: now,
+            hips,
             feet: footing,
         };
         world.entity_mut(entity).insert((footing, before));

@@ -34,7 +34,7 @@ type Preset = (
 
 /// What the add menu makes: a name, an icon and the components as JSON, where fields left out get the engine's defaults.
 /// A row with a type the engine lacks is not offered.
-const PRESETS: [Preset; 9] = [
+const PRESETS: [Preset; 10] = [
     ("Empty", "circle-dashed", &[]),
     (
         "Cube",
@@ -60,6 +60,7 @@ const PRESETS: [Preset; 9] = [
     ("Sun", "sun", &[("DirectionalLight", "{}")]),
     ("Point Light", "lightbulb", &[("PointLight", "{}")]),
     ("Spot Light", "lamp", &[("SpotLight", "{}")]),
+    ("Environment", "cloud-sun", &[("Environment", "{}")]),
 ];
 
 pub struct ScenePanel {

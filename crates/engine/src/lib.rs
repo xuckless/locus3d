@@ -7,6 +7,7 @@ mod cameras;
 pub mod character;
 mod cooked;
 pub mod edit;
+pub mod environment;
 pub mod execute;
 pub mod feet;
 pub mod follow;
@@ -47,6 +48,7 @@ use bevy::winit::WinitPlugin;
 use animation::{Animation, AnimationState};
 use author::{Author, Authored};
 use character::{Character, Stance, Steer};
+use environment::Environment;
 use execute::Inbox;
 use feet::{Feet, Footing};
 use follow::{Follow, Orbit};
@@ -169,7 +171,7 @@ impl Plugin for EnginePlugin {
                 action::plugin,
                 shape::plugin,
                 character::plugin,
-                cameras::plugin,
+                (cameras::plugin, environment::plugin),
                 picture::plugin,
                 gizmo::plugin,
                 pointer::plugin,
@@ -185,6 +187,7 @@ impl Plugin for EnginePlugin {
             .author::<Visibility>()
             .author::<Camera3d>()
             .author_checked::<Lens>(shape::check_lens)
+            .author_checked::<Environment>(environment::check_environment)
             .author::<DirectionalLight>()
             .author::<PointLight>()
             .author::<SpotLight>()

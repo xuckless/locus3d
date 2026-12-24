@@ -441,6 +441,10 @@ fn a_failed_command_changes_nothing() {
         ),
         (insert(json!({"Shape": "Blob"})), &bad_value),
         (insert(json!({"Lens": {"near": 10, "far": 1}})), &bad_value),
+        (
+            insert(json!({"Environment": {"brightness": -1}})),
+            &bad_value,
+        ),
         (set("Transform", "translation.x", json!("far")), &bad_value),
         (set("Transform", "translation.w", json!(1)), &bad_value),
         (set("Shape", "Cuboid", json!(1)), &bad_value),
@@ -740,6 +744,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Character",
         "Connections",
         "DirectionalLight",
+        "Environment",
         "Feet",
         "Follow",
         "Footing",
