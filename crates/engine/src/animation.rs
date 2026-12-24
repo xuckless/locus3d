@@ -590,6 +590,18 @@ fn apart(world: &World, playing: &[(Id, Entity)]) -> usize {
     first.unwrap_or(playing.len())
 }
 
+/// Does the work of these on all threads, and waits for it.
+pub fn share<T: Send>(jobs: &mut [T], work: impl Fn(&mut T) + Sync) {
+    let tasks = ComputeTaskPool::get();
+    let share = jobs.len().div_ceil(tasks.thread_num().max(1)).max(1);
+    let work = &work;
+    tasks.scope(|scope| {
+        for jobs in jobs.chunks_mut(share) {
+            scope.spawn(async move { jobs.iter_mut().for_each(work) });
+        }
+    });
+}
+
 fn play_together(world: &mut World, playing: &[(Id, Entity)]) {
     let mut jobs = Vec::new();
     for (id, entity) in playing.iter().copied() {
@@ -603,14 +615,8 @@ fn play_together(world: &mut World, playing: &[(Id, Entity)]) {
             done: None,
         });
     }
-    let tasks = ComputeTaskPool::get();
-    let share = jobs.len().div_ceil(tasks.thread_num().max(1));
     let seen = &*world;
-    tasks.scope(|scope| {
-        for jobs in jobs.chunks_mut(share) {
-            scope.spawn(async move { jobs.iter_mut().for_each(|job| job.work(seen)) });
-        }
-    });
+    share(&mut jobs, |job| job.work(seen));
     let mut places = world.query::<&mut Transform>();
     for job in jobs {
         job.finish(world, &mut places);
