@@ -49,12 +49,15 @@ pub fn bend_and_twist(turn: Quat) -> Vec3 {
     vec3(swing.x, 2.0 * twist.y.atan2(twist.w), swing.z)
 }
 
+/// The turn that does so.
+fn bent_and_twisted(by: Vec3) -> Quat {
+    Quat::from_scaled_axis(vec3(by.x, 0.0, by.z)) * Quat::from_rotation_y(by.y)
+}
+
 /// How the muscles work in a state.
 struct Tone {
     /// How fast they get to the pose, in cycles a second.
     pace: f32,
-    /// How much a joint slows down that is not driven, a second.
-    drag: f32,
     /// A share of the strength.
     force: f32,
     /// How strongly the whole is held where the animation has it, in times its weight, on top of its weight. Of that it
@@ -66,20 +69,17 @@ fn tone(state: RagdollState) -> Tone {
     match state {
         RagdollState::Driven => Tone {
             pace: 6.0,
-            drag: 0.0,
             force: 1.0,
             hold: 0.6,
         },
         RagdollState::GettingUp => Tone {
             pace: 5.0,
-            drag: 0.0,
             force: 1.0,
             hold: 2.0,
         },
         RagdollState::Limp | RagdollState::Animated => Tone {
             pace: 0.0,
-            // As dry as real joints: it holds what is slow, and gives way to a weight.
-            drag: 60.0,
+            // Only the friction of the joints: it holds what is slow, and gives way to a weight.
             force: 0.06,
             hold: 0.0,
         },
@@ -88,6 +88,8 @@ fn tone(state: RagdollState) -> Tone {
 
 /// How much a muscle can do, in newton metres for each kilogram that hangs on its joint.
 const TORQUE: f32 = 15.0;
+/// How much faster a blow makes one piece at most, in metres a second.
+const TAKES: f32 = 6.0;
 /// How fast the hold gets the hips to their place, in cycles a second, and how fast it can turn them, in radians a second
 /// each second.
 const HOLD_PACE: f32 = 1.2;
@@ -99,16 +101,16 @@ struct Member {
     /// Its centre of mass, and how it is turned, before the substeps.
     at: Vec3,
     turn: Quat,
+    mass: f32,
+    inertia: Mat3,
 }
 
 struct Muscle {
     above: usize,
     below: usize,
-    /// How it should be turned as the one above sees it, and how fast that changes.
-    pose: Quat,
+    /// How far it should bend and twist, as `bend_and_twist` has it, and how fast it turns as the one above sees it.
+    goal: Vec3,
     rate: Vec3,
-    /// What a turn between the two sides weighs.
-    inertia: Mat3,
     most: f32,
     joint: [Quat; 2],
     min: Vec3,
@@ -172,6 +174,16 @@ type Bodies<'w, 's> = Query<
     ),
 >;
 
+/// What a turn of all of these together about a point weighs.
+fn weighs<'a>(members: impl Iterator<Item = &'a Member>, about: Vec3) -> Mat3 {
+    members.fold(Mat3::ZERO, |sum, member| {
+        let out = member.at - about;
+        let far = Mat3::from_diagonal(Vec3::splat(out.length_squared()))
+            - Mat3::from_cols(out * out.x, out * out.y, out * out.z);
+        sum + member.inertia + far * member.mass
+    })
+}
+
 /// Works out once a tick what stays nearly the same in its substeps, and gives the hits.
 fn brace(
     mut puppets: Query<(&SceneId, &mut Puppet)>,
@@ -193,58 +205,52 @@ fn brace(
             continue;
         }
         let mut members = Vec::new();
-        let mut parts = Vec::new();
         for (position, rotation, index, mass, center, inertia) in found {
             let at = position.0 + rotation.0 * center.0;
             members.push(Member {
                 index: *index,
                 at,
                 turn: rotation.0,
+                mass: mass.value(),
+                inertia: inertia.rotated(rotation.0).value().to_mat3(),
             });
-            parts.push((
-                at,
-                mass.value(),
-                inertia.rotated(rotation.0).value().to_mat3(),
-            ));
-        }
-        for (piece, impulse, point) in hits {
-            let (at, mass, inertia) = parts[piece];
-            if let Some(body) = solver.get_mut(members[piece].index) {
-                body.linear_velocity += impulse / mass;
-                body.angular_velocity += inertia.inverse() * (point - at).cross(impulse);
-            }
         }
         let pieces = &puppet.body.pieces;
+        for (piece, mut impulse, mut point) in hits {
+            // What is hit takes as much as it can, and passes the rest on through its joint.
+            for piece in std::iter::successors(Some(piece), |piece| pieces[*piece].above) {
+                let member = &members[piece];
+                let most = pieces[piece]
+                    .above
+                    .map_or(f32::MAX, |_| member.mass * TAKES);
+                let taken = impulse.clamp_length_max(most);
+                if let Some(body) = solver.get_mut(member.index) {
+                    body.linear_velocity += taken / member.mass;
+                    body.angular_velocity +=
+                        member.inertia.inverse() * (point - member.at).cross(taken);
+                }
+                impulse -= taken;
+                point = puppet.shown[piece].at.translation.into();
+            }
+        }
         let hangs_on = |piece: usize, top: usize| {
             let mut line = std::iter::successors(Some(piece), |piece| pieces[*piece].above);
             line.any(|piece| piece == top)
         };
         let muscles = pieces.iter().enumerate().filter_map(|(below, piece)| {
             let above = piece.above?;
-            let pivot: Vec3 = puppet.shown[below].at.translation.into();
-            // Of one side of the joint about it.
-            let side = |lower: bool| {
-                let mut sum = Mat3::ZERO;
-                for (index, (at, mass, inertia)) in parts.iter().enumerate() {
-                    if hangs_on(index, below) == lower {
-                        let out: Vec3 = at - pivot;
-                        let far = Mat3::from_diagonal(Vec3::splat(out.length_squared()))
-                            - Mat3::from_cols(out * out.x, out * out.y, out * out.z);
-                        sum += *inertia + far * *mass;
-                    }
-                }
-                sum.inverse()
-            };
-            let hangs = (0..parts.len()).filter(|index| hangs_on(*index, below));
-            let mass: f32 = hangs.map(|index| parts[index].1).sum();
+            let hangs = (0..members.len()).filter(|index| hangs_on(*index, below));
+            let mass: f32 = hangs.map(|index| members[index].mass).sum();
             let [upper, lower] = [above, below].map(|index| &puppet.target[index]);
-            let into = Quat::from(upper.at.rotation).inverse();
+            let into = upper.at.rotation.inverse();
             Some(Muscle {
                 above,
                 below,
-                pose: into * lower.at.rotation,
+                goal: bend_and_twist(
+                    piece.joint[0].inverse() * into * lower.at.rotation * piece.joint[1],
+                )
+                .clamp(piece.min, piece.max),
                 rate: into * (lower.spin - upper.spin),
-                inertia: (side(true) + side(false)).inverse(),
                 most: mass * TORQUE,
                 joint: piece.joint,
                 min: piece.min,
@@ -267,9 +273,9 @@ fn brace(
 }
 
 /// The change of a speed that a spring makes in a step, worked out such that it can't overshoot.
-fn spring(left: Vec3, faster: Vec3, pace: f32, drag: f32, step: f32) -> Vec3 {
+fn spring(left: Vec3, faster: Vec3, pace: f32, step: f32) -> Vec3 {
     let pace = TAU * pace;
-    let drag = 2.0 * pace + drag;
+    let drag = 2.0 * pace;
     (left * pace * pace + faster * drag) * step / (1.0 + drag * step + pace * pace * step * step)
 }
 
@@ -286,33 +292,47 @@ fn pull(
     gravity: Res<Gravity>,
     mut solver: ResMut<SolverBodies>,
 ) {
+    /// So much of the way at once is as good as straight, in radians.
+    const NEAR: f32 = 0.3;
     let step = time.delta_secs();
     for team in &teams.0 {
         let Team { members, tone, .. } = team;
-        if tone.hold > 0.0
-            && let Some(hips) = solver.get(members[0].index).cloned()
-        {
-            let at = |member: &Member, body: &SolverBody| member.at + body.delta_position;
-            let center = at(&members[0], &hips);
+        if tone.hold > 0.0 {
+            let bodies: Vec<(&Member, SolverBody)> = (members.iter())
+                .filter_map(|member| Some((member, solver.get(member.index)?.clone())))
+                .collect();
+            let mass: f32 = members.iter().map(|member| member.mass).sum();
+            // It goes by how all of it moves: the hips alone twitch the other way, and it would be wound up by that.
+            let mean = |of: &dyn Fn(&Member, &SolverBody) -> Vec3| {
+                let sum: Vec3 = (bodies.iter())
+                    .map(|(one, body)| of(one, body) * one.mass)
+                    .sum();
+                sum / mass
+            };
+            let center = mean(&|one, _| one.at);
+            let velocity = mean(&|_, body| body.linear_velocity);
+            let swing: Vec3 = (bodies.iter())
+                .map(|(one, body)| {
+                    one.inertia * body.angular_velocity
+                        + (one.at - center).cross(body.linear_velocity * one.mass)
+                })
+                .sum();
+            let spin = weighs(members.iter(), center).inverse() * swing;
+            let hips = members[0].at
+                + bodies
+                    .first()
+                    .map_or(Vec3::ZERO, |hips| hips.1.delta_position);
             let weight = gravity.0.length();
-            let faster = team.velocity - hips.linear_velocity;
-            let pushed = spring(team.hips - center, faster, HOLD_PACE, 0.0, step)
+            let pushed = spring(team.hips - hips, team.velocity - velocity, HOLD_PACE, step)
                 .clamp_length_max(tone.hold * weight * team.strength * step)
                 - gravity.0 * step * (0.5 + 0.5 * team.strength).min(1.0);
             let left = between(team.turned(&solver, 0), team.turn);
-            let turn = spring(
-                left,
-                team.spin - hips.angular_velocity,
-                HOLD_PACE,
-                0.0,
-                step,
-            )
-            .clamp_length_max(HOLD_TURN * team.strength * step);
+            let turn = spring(left, team.spin - spin, HOLD_PACE, step)
+                .clamp_length_max(HOLD_TURN * team.strength * step);
             // On all of it at once, as if it were stiff: the joints have nothing to put right then.
             for member in members {
                 if let Some(body) = solver.get_mut(member.index) {
-                    let out = at(member, body) - center;
-                    body.linear_velocity += pushed + turn.cross(out);
+                    body.linear_velocity += pushed + turn.cross(member.at - center);
                     body.angular_velocity += turn;
                 }
             }
@@ -322,15 +342,31 @@ fn pull(
                 continue;
             };
             let frame = team.turned(&solver, muscle.above);
-            let left = between(team.turned(&solver, muscle.below), frame * muscle.pose);
+            let turned = team.turned(&solver, muscle.below);
+            let [upper, lower] = [frame * muscle.joint[0], turned * muscle.joint[1]];
+            // Straight on in how far it bends and twists. The shortest turn may lead through what the joint can't do, as
+            // from over the head to behind the back, and there the muscle would tear at the joint's end.
+            let now = bend_and_twist(upper.inverse() * lower);
+            let way = muscle.goal - now;
+            let part = NEAR / way.length().max(NEAR);
+            let left = between(lower, upper * bent_and_twisted(now + way * part)) / part;
             let rate = if tone.pace > 0.0 {
                 frame * muscle.rate
             } else {
                 Vec3::ZERO
             };
-            let faster = spring(left, rate - spins, tone.pace, tone.drag, step);
+            // Just what brings the two bones to the speed that they should have. An impulse meant for all that hangs on the
+            // joint would turn a bent arm about its own length, where it is light, and wind it up.
+            let should = left * TAU * tone.pace / 2.0 + rate - spins;
+            let ease = [muscle.above, muscle.below]
+                .map(|of| solver.get_inertia(team.members[of].index))
+                .into_iter()
+                .flatten()
+                .fold(Mat3::ZERO, |sum, inertia| {
+                    sum + Mat3::from(inertia.effective_inv_angular_inertia())
+                });
             let most = muscle.most * tone.force * team.strength * step;
-            let impulse = (muscle.inertia * faster).clamp_length_max(most);
+            let impulse = (ease.inverse() * should).clamp_length_max(most);
             team.twist(&mut solver, muscle, impulse);
         }
     }

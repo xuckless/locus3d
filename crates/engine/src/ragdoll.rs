@@ -37,7 +37,7 @@ pub struct Ragdoll {
     /// How far the hips can be pushed from their place, in metres, before it falls.
     pub balance: f32,
     /// Something hits it, once. It is none again when it was felt.
-    pub hit: Option<Hit>,
+    pub hit: Option<Blow>,
 }
 
 impl Default for Ragdoll {
@@ -71,8 +71,8 @@ pub enum RagdollState {
 #[derive(Reflect, Clone, Debug, Default)]
 #[reflect(Default)]
 #[type_path = "locus"]
-pub struct Hit {
-    /// By its name. Empty: the one that is the nearest to `at`.
+pub struct Blow {
+    /// The bone, by its name. Empty: the one that is the nearest to `at`.
     pub bone: String,
     /// How hard and which way, in newton seconds along the axes of the world. A punch has 20 to 60.
     pub impulse: Vec3,
@@ -95,6 +95,8 @@ pub struct Limb {
     /// The entity with the `Ragdoll`.
     pub of: Entity,
     is_core: bool,
+    /// No muscle leads it.
+    is_limp: bool,
 }
 
 /// Where a bone is and how fast it gets on.
@@ -251,6 +253,12 @@ impl CollisionHooks for Own<'_, '_> {
             (Err(_), Err(_)) => true,
         }
     }
+
+    /// While muscles lead them, limbs pass each other as they are animated, where these thicker ones would catch.
+    fn modify_contacts(&self, contacts: &mut ContactPair, _: &mut Commands) -> bool {
+        let pair = [contacts.collider1, contacts.collider2].map(|one| self.limbs.get(one));
+        !matches!(pair, [Ok(one), Ok(two)] if one.of == two.of && !one.is_limp)
+    }
 }
 
 /// Every ragdoll, lowest id first.
@@ -355,7 +363,7 @@ fn struck(
     id: Id,
     entity: Entity,
     puppet: &Puppet,
-    hit: &Hit,
+    hit: &Blow,
 ) -> Result<(usize, Vec3, Vec3), String> {
     let pieces = &puppet.body.pieces;
     let middle = |piece: usize| puppet.shown[piece].at * pieces[piece].form.center_of_mass();
@@ -442,6 +450,9 @@ fn change(
                 * *at
         })
         .collect();
+    for body in &puppet.bodies {
+        (world.get_mut::<Limb>(*body).expect("it is one")).is_limp = state == Limp;
+    }
     puppet.state = state;
     puppet.ticks = 0;
     puppet.calm = 0;
@@ -463,12 +474,16 @@ fn embody(world: &mut World, entity: Entity, puppet: &mut Puppet) {
                 bone: piece.bone,
                 of: entity,
                 is_core: piece.is_core,
+                is_limp: false,
             },
             RigidBody::Dynamic,
             piece.form.clone(),
             ColliderDensity(piece.mass / whole),
             Friction::new(0.8),
-            ActiveCollisionHooks::FILTER_PAIRS,
+            // A fast one is stopped at what it would go through. Among kinematic bodies that would be the `Character` that
+            // it is of, which `Own` has no say in.
+            SweptCcd::new().with_filter(CcdFilter::STATIC),
+            ActiveCollisionHooks::FILTER_PAIRS | ActiveCollisionHooks::MODIFY_CONTACTS,
             Transform::from_isometry(shown.at),
             Position(shown.at.translation.into()),
             Rotation(shown.at.rotation),

@@ -91,7 +91,7 @@ const ENDS: [(&str, &str, f32, f32); 4] = [
     ("DEF-upper_arm", "DEF-spine.003", 80.0, 161.0),
     ("DEF-forearm", "DEF-upper_arm", 70.0, 135.3),
     ("DEF-thigh", "DEF-spine", 40.0, 142.4),
-    ("DEF-shin", "DEF-thigh", 5.0, 135.1),
+    ("DEF-shin", "DEF-thigh", 5.0, 125.1),
 ];
 
 fn person() -> Vec<u8> {
@@ -183,7 +183,7 @@ impl Stage {
             SIGNALS.map(|name| json!({"signal": name, "target": ear, "function": name}));
         let mut parts = json!({"Model": file, "Ragdoll": ragdoll, "Connections": connections});
         let walker = walks.then(|| {
-            let solid = json!({"Of": {"Capsule": {"radius": 0.3, "length": 1.0}}});
+            let solid = json!({"Of": {"Capsule": {"radius": 0.2, "length": 1.2}}});
             engine.spawn(
                 json!({"Character": {}, "Solid": solid, "Transform": {"translation": [0, 0.8, 0]}}),
             )
@@ -331,6 +331,33 @@ fn it_follows_its_animation_and_comes_back_from_a_hit() {
     assert!(far < 1e-4 && turned < 1e-3, "{far} {turned}");
 }
 
+/// Its limbs are inside the capsule of the `Character` and go as fast as it does, and it must not hold them up.
+#[test]
+fn a_character_that_is_hit_as_it_walks_gives_way_without_a_jerk() {
+    let mut stage = Stage::new("person.glb", json!({}), true);
+    let walker = stage.walker.unwrap();
+    stage
+        .engine
+        .call(json!({"do": "insert", "id": walker, "components": {"Steer": {"go": [0, 1]}}}));
+    stage.step(60);
+    let chest = "DEF-spine.003";
+    let (front, mut before) = (stage.turn(chest), stage.pose());
+    stage.hit("DEF-upper_arm.L", [50.0, 0.0, -15.0]);
+    let (mut most, mut turned) = ((0.0, 0.0), 0.0_f32);
+    for _ in 0..90 {
+        stage.step(1);
+        let now = stage.pose();
+        let (far, by) = apart(&before, &now);
+        most = (f32::max(most.0, far), f32::max(most.1, by));
+        turned = turned.max(stage.turn(chest).angle_between(front));
+        before = now;
+    }
+    // It walks 8 cm a tick.
+    assert!(most.0 < 0.15 && most.1 < 0.3, "{most:?}");
+    assert!((0.02..0.7).contains(&turned), "{turned}");
+    assert_eq!(stage.heard(), "recovered");
+}
+
 #[test]
 fn no_joint_goes_past_its_end() {
     // The arm over the head and turned about, which Avian's own limits let go past their ends (`spikes/ragdoll`).
@@ -345,8 +372,8 @@ fn no_joint_goes_past_its_end() {
         ("DEF-spine.003", [0.0, 0.0, 120.0]),
         ("DEF-spine", [-90.0, 60.0, 0.0]),
     ];
-    // At the moment of a hit a little more, as only the speed is stopped.
-    const SLACK: f32 = 15.0;
+    // Under the weight of the whole body a knee goes this much farther, for a moment.
+    const SLACK: f32 = 24.0;
     for (bone, impulse) in hits {
         let mut stage = Stage::new("person.glb", json!({}), false);
         stage.step(1);

@@ -104,7 +104,7 @@ The engine runs 12 only while a ragdoll is awake, and else Avian's 6. One that i
 
 ## In the engine
 
-`crates/engine/src/ragdoll.rs` is what became of this. Its muscles, and the ends of its joints, are its own and work on speeds in every substep; Avian's joints only hold the bones together, without limits. So the two faults above need no patch of Avian. A joint goes at most 13 degrees past its end, for a moment, under the weight of the whole body. Hands have no body of their own: no joint held them under that weight.
+`crates/engine/src/ragdoll.rs` is what became of this. Its muscles, and the ends of its joints, are its own and work on speeds in every substep; Avian's joints only hold the bones together, without limits. So the two faults above need no patch of Avian. A joint can go past its end for a moment under the weight of the whole body: a knee by up to 24 degrees in the tests, which is why its end is set at 125, and the others less. A blow makes one piece at most 6 m/s faster and passes the rest on to the piece above. Avian's continuous collision is only against what is `Static`: among kinematic bodies it stopped the limbs at the capsule of their own `Character`, and the muscles shook against it. Hands have no body of their own: no joint held them under that weight.
 
 ## Next, as it was after the spike
 

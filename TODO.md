@@ -54,8 +54,6 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 
 ## Phase 3: Character
 
-Begun: the ragdoll (branch `ragdoll`).
-
 - [x] Kinematic controller (`Character`, steered by `Steer`, its state in `Stance`): slopes, steps, platforms, pushing, crouching; `Trigger` volumes
 - [x] Playing an action by its name, the same pose at the same tick in every run
 - [x] Third-person camera (`Follow`, `Orbit`): turned by mouse and stick, stays out of walls
