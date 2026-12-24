@@ -8,4 +8,5 @@ repository.workspace = true
 
 # No Bevy here: the command line and the editor use it.
 [dependencies]
+serde_json.workspace = true
 tempfile.workspace = true

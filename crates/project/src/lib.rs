@@ -1,6 +1,8 @@
 //! Makes a new project: a directory with a scene, a script, a playtest and what an agent has to know. The scenes, the
 //! input, the TypeScript scripts and the playtest are those of `examples/runner`; the rest is in `template`.
 
+pub mod trust;
+
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, absolute};
@@ -174,5 +176,6 @@ pub fn create(project: &Path, language: &Language, engine: &Path) -> io::Result<
     for file in TYPINGS {
         put(file, &fs::read_to_string(typings.path().join(file))?)?;
     }
-    Ok(())
+    // What is in it is from here.
+    trust::Trusted::own().allow(&project)
 }
