@@ -49,6 +49,12 @@ impl Plugin for RaysPlugin {
                     .after(TransformSystems::Propagate)
                     .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             );
+        // It was stiff until the game began.
+        app.add_observer(|worn: On<Insert<cloth::Worn>>, mut commands: Commands| {
+            commands
+                .entity(worn.entity)
+                .try_remove::<RaytracingMesh3d>();
+        });
         draw::build(app);
     }
 
