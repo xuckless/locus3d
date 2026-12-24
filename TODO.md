@@ -120,7 +120,7 @@ Begun: terrain and sky (branch `world`).
 - [x] Senses: sight by cone and ray, touch; what was noticed is remembered and fades
 - [ ] Hearing, from the sounds that play
 - [x] Behaviour as files: trees and utility scores, with actions and conditions in scripts; what an NPC thinks can be read by a command and seen in the editor; the same in every run
-- [ ] Local models, in a process of their own, never waited for by a tick: dialogue as a stream, choosing among actions that exist, vision; answers recorded, so that a playtest repeats without a model; works without any model, and none is shipped or fetched unasked
+- [ ] Local models, in a process of their own, never waited for by a tick: dialogue as a stream, choosing among actions that exist, vision; answers recorded, so that a playtest repeats without a model; works without any model, and none is shipped or fetched unasked. Built and tested with a stand-in that answers from a file, and llama.cpp's server as far as it goes without a model (b13683: it starts, takes our key only, and says why a file is no model). Not tested, as no model is there: that a real one loads and streams, keeps to the grammar of its choices, takes a picture, stops when nobody listens, and what it takes of memory beside a game. On Android there are only recorded answers yet
 - [ ] Staging tools from ArtCraft: posing, kitbashing, camera blocking
 - [ ] Text or image to 3D mesh and textures through the cooker, behind a provider interface
 
@@ -131,6 +131,7 @@ A game made on the engine is not part of this for now. Each feature is proved by
 - [ ] Game UI and HUD, localisation (Fluent), controller focus
 - [ ] Saves, versioned serialisation, replays
 - [ ] Profiler: CPU flamegraph, GPU pass timers, memory, physics wireframes
+- [ ] Ask before a project that came from elsewhere may build or start anything, in the editor and for `locus`: cargo runs the `build.rs` and the macros of its Rust scripts as soon as it is opened
 - [ ] Packaging for Linux, Windows and Android; asset bundles, pipeline precompilation; the licence notices of everything built in, made by a tool (V8 brings libraries of its own)
 - [ ] Performance pass; docs and script templates
 

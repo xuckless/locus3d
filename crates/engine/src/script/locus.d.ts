@@ -73,6 +73,20 @@ declare module "locus" {
    */
   export function emit(entity: Id, signal: string, data?: unknown): void;
 
+  /**
+   * Asks the language model that speaks for an entity with a `Persona`. Its answer comes in its `Dialogue`, word by word,
+   * over the ticks to come; then it emits "answered" with the text, "chose" with the choice, or "speechless" with why: so
+   * without a model too. A new question takes the place of one that is open.
+   *
+   * With `by`, such as "player", the text is a line of the `Dialogue`; without, an instruction. With `choices` it answers
+   * with one of them. With `sees` it gets a picture of what is before its eyes. `words`: about so many at most, 40 if not
+   * given.
+   */
+  export function ask(
+    entity: Id,
+    question: { text: string; by?: string; choices?: string[]; sees?: boolean; words?: number },
+  ): void;
+
   export interface Velocity {
     /** Metres a second. */
     linear: Vec3;

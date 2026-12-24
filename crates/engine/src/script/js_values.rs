@@ -60,6 +60,9 @@ imports! {
     signals {
         emit(entity, signal, data)
     }
+    minds {
+        ask(entity, question)
+    }
     logging {
         log(level, text)
     }

@@ -5,13 +5,13 @@
 //! in it takes over as soon as its conditions hold, and whoever is no longer asked has stopped. Chance goes by the id and the
 //! tick, so that a game repeats. What was asked and answered is in `Thoughts`, for people and agents to read.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use bevy::math::ops::powf;
 use bevy::prelude::*;
-use locus_protocol::{Components, Id, ScriptError};
+use locus_protocol::{Ask, Components, Id, ScriptError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -23,7 +23,7 @@ use crate::mode::Game;
 use crate::nav::walk::{Goal, Navigator, PATIENCE, Route, RouteState};
 use crate::origin::true_place;
 use crate::senses::{Notice, NoticeState, Noticed};
-use crate::{TICK_HZ, execute, script, signal};
+use crate::{TICK_HZ, execute, mind, script, signal};
 
 /// What the files are called, so that they are told from other JSON.
 pub const ENDING: &str = ".behaviour.json";
@@ -140,6 +140,12 @@ struct Node {
     /// Parameters of its AnimationGraph or that of its model.
     animate: Option<BTreeMap<String, f32>>,
     set: Option<BTreeMap<String, f32>>,
+    /// What the language model is asked that speaks for it. Alone, it says something.
+    ask: Option<String>,
+    /// That of these whose name the model answers to `ask`.
+    choose: Option<Vec<Node>>,
+    /// The model gets a picture of what is before its eyes.
+    sees: bool,
 
     /// Its place in the tree, from the top down.
     #[serde(skip)]
@@ -256,12 +262,14 @@ impl Node {
                 ("emit", self.emit.is_some()),
                 ("animate", self.animate.is_some()),
                 ("set", self.set.is_some()),
+                ("ask", self.ask.is_some() && self.choose.is_none()),
+                ("choose", self.choose.is_some()),
             ],
         )
     }
 
     fn children(&self) -> &[Node] {
-        let all = [&self.first, &self.all, &self.best, &self.any];
+        let all = [&self.first, &self.all, &self.best, &self.any, &self.choose];
         all.into_iter().flatten().next().map_or(&[], Vec::as_slice)
     }
 
@@ -271,6 +279,7 @@ impl Node {
             &mut self.all,
             &mut self.best,
             &mut self.any,
+            &mut self.choose,
         ];
         all.into_iter()
             .flatten()
@@ -329,6 +338,14 @@ impl Node {
                 "rest is not below 0, and limit is above",
             ),
             (
+                self.ask.is_some() || self.choose.is_none() && !self.sees,
+                "choose and sees go with \"ask\", what the model is asked",
+            ),
+            (
+                (self.choose.as_ref()).is_none_or(|all| all.len() > 1 && !has_twice(all)),
+                "a \"choose\" has two or more to choose from, each with another name",
+            ),
+            (
                 self.go.is_some() || self.speed.is_none() && self.near.is_none(),
                 "speed and near go with \"go\"",
             ),
@@ -363,6 +380,12 @@ impl Node {
         to(self);
         self.children().iter().for_each(|child| child.each(to));
     }
+}
+
+/// Whether two of them are called the same.
+fn has_twice(all: &[Node]) -> bool {
+    let names: BTreeSet<String> = all.iter().map(Node::title).collect();
+    names.len() < all.len()
 }
 
 impl Test {
@@ -466,6 +489,10 @@ impl DataFile for Tree {
                 "has no Senses to notice anybody".into(),
             );
             say(
+                node.ask.is_none() || has("Persona"),
+                "has no Persona for a model to speak for".into(),
+            );
+            say(
                 node.go.is_none() || has("Navigator"),
                 "has no Navigator to go by".into(),
             );
@@ -512,6 +539,8 @@ struct Run {
     asked: u64,
     /// Which child it is at.
     at: usize,
+    /// To the model, while there is no answer.
+    question: Option<u64>,
     /// When a wait is over, or its Navigator surely has the goal and no longer tells of the last one.
     until: u64,
     goal: Goal,
@@ -764,6 +793,7 @@ impl Thinking<'_> {
             at: 0,
             until: 0,
             goal: Goal::None,
+            question: None,
         });
         run.asked = now;
         match node.limit {
@@ -776,7 +806,13 @@ impl Thinking<'_> {
 
     /// It is over, or something else has taken over.
     fn end(&mut self, node: &Node) {
-        if self.mind.running.remove(&node.number).is_some() && node.rest > 0.0 {
+        let Some(run) = self.mind.running.remove(&node.number) else {
+            return;
+        };
+        if let Some(question) = run.question {
+            mind::stop(self.world, question);
+        }
+        if node.rest > 0.0 {
             let until = self.now + ticks(node.rest);
             self.mind.rests.insert(node.number, until);
         }
@@ -882,6 +918,8 @@ impl Thinking<'_> {
                     Err(text)
                 }
             }
+        } else if let Some(text) = &node.ask {
+            self.ask_model(node, text, below, fresh)
         } else if let Some(name) = &node.emit {
             let about = self.noticed.as_ref().map(|one| one.entity);
             signal::emit(self.world, self.id, name, |_| json!(about))
@@ -906,6 +944,40 @@ impl Thinking<'_> {
                 }
             }
             plain(Answer::Done)
+        }
+    }
+
+    fn ask_model(
+        &mut self,
+        node: &Node,
+        text: &str,
+        below: u32,
+        fresh: bool,
+    ) -> Result<(Answer, String), String> {
+        let children = node.children();
+        if fresh {
+            let ask = Ask {
+                text: text.into(),
+                by: String::new(),
+                choices: children.iter().map(Node::title).collect(),
+                sees: node.sees,
+                words: 40,
+            };
+            let number = mind::ask(self.world, self.id, ask).map_err(|error| error.to_string())?;
+            self.run(node).question = Some(number);
+        }
+        if let Some(number) = self.run(node).question {
+            let Some(answer) = mind::outcome(self.world, number) else {
+                return Ok((Answer::Running, "the model has not answered yet".into()));
+            };
+            self.run(node).question = None;
+            let answer = answer?;
+            let chosen = children.iter().position(|child| child.title() == answer);
+            self.run(node).at = chosen.unwrap_or_default();
+        }
+        match children.get(self.run(node).at) {
+            Some(child) => Ok((self.ask(child, below, None), String::new())),
+            None => Ok((Answer::Done, String::new())),
         }
     }
 
