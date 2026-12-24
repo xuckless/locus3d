@@ -28,7 +28,7 @@ use crate::terrain::{Along, patches};
 use crate::{
     TICK_HZ, action, brush, cameras, cells, data_file, effect, environment, gizmo, input, instance,
     interface, kit, material, mind, model, nav, pointer, preview, replay, saves, script, signal,
-    sound, terrain, words,
+    sound, terrain, trust, words,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -687,6 +687,7 @@ pub fn status(world: &World) -> Status {
         brush: world.resource::<brush::Held>().0,
         steps: world.resource::<kit::Stepping>().0,
         through: shots::through(world),
+        trusted: trust::is_given(world),
     }
 }
 

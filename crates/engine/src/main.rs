@@ -12,7 +12,8 @@ use locus_engine::mind::worker;
 use locus_engine::script::{Project, typings};
 use locus_engine::server::{self, Server};
 use locus_engine::view::Editor;
-use locus_engine::{EnginePlugin, Screen, material, preview, scene, script, terrain};
+use locus_engine::{EnginePlugin, Screen, material, preview, scene, script, terrain, trust};
+use locus_project::trust::Trusted;
 use locus_protocol::{Command, engine_socket, find_engines};
 
 const USAGE: &str = "usage: locus-engine [--headless | --view | --screenshot <file.png>] [scene.bsn]
@@ -144,6 +145,13 @@ fn cook(target: Option<OsString>) -> AppExit {
         eprintln!("there is no target {}, only: {known}", name.display());
         return AppExit::from_code(2);
     };
+    // No cargo there, so its scripts are compiled here.
+    let compiles = target.name == "android";
+    let is_trusted = || std::env::current_dir().is_ok_and(|project| Trusted::own().has(&project));
+    if compiles && !is_trusted() {
+        eprintln!("{}", trust::REFUSED);
+        return AppExit::from_code(1);
+    }
     let mut failed = 0;
     let mut tell = |report: Report| {
         failed += usize::from(matches!(report.did, Did::Failed { .. }));
@@ -155,8 +163,7 @@ fn cook(target: Option<OsString>) -> AppExit {
         // Scenes are read by the components that an engine knows.
         let engine = without_gpu();
         terrain::cook_all(engine.world(), &project, target.format, &mut tell)?;
-        if target.name == "android" {
-            // No cargo there.
+        if compiles {
             for (file, error) in script::compile_all(&project)? {
                 let error = error.text;
                 tell(Report {
@@ -191,6 +198,7 @@ fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
             }
         },
     });
+    trust::await_it(&mut app);
     if let Some(editor) = &editor {
         editor.attach(&mut app);
     }

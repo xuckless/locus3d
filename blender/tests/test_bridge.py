@@ -60,9 +60,14 @@ class Bridge(unittest.TestCase):
         self.project = self.root / "game"
         for part in ("game/assets", "game/art", "blender", "runtime", "temporary"):
             (self.root / part).mkdir(parents=True)
+        # The engine builds and starts nothing of a project that nobody has allowed.
+        trusted = self.root / "data/locus3d/trusted.json"
+        trusted.parent.mkdir(parents=True)
+        trusted.write_text(json.dumps([str(self.root.resolve())]))
         self.env = os.environ | {
             "BLENDER_USER_RESOURCES": str(self.root / "blender"),
             "XDG_RUNTIME_DIR": str(self.root / "runtime"),
+            "XDG_DATA_HOME": str(self.root / "data"),
             # Where Blender puts the files of its session.
             "TMPDIR": str(self.root / "temporary"),
         }
