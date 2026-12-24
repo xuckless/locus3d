@@ -13,6 +13,7 @@ repository = "https://github.com/xuckless/locus3d"
 locus-cook = { path = "crates/cook" }
 locus-project = { path = "crates/project" }
 locus-protocol = { path = "crates/protocol" }
+locus-soft = { path = "crates/soft" }
 locus-view = { path = "crates/view" }
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }

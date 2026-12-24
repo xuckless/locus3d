@@ -36,7 +36,10 @@ One Blender unit is a metre. Z up becomes Y up, and the front (-Y, what the Fron
 | Shape keys | all, with their values and their animation, by actions or by drivers |
 | Stretched bones | the joints are where they are in Blender. A skin next to a joint may be some millimetres off, as a bone below another can't be skewed |
 | Limit Rotation constraints | in the poses they are part of, and as a `Joint` of the bone |
-| Other physics of Blender: rigid bodies, cloth, soft bodies | no: `RigidBody` and `Solid` in the panel |
+| Cloth modifier | as a `Cloth` of the engine, with its pin group as the mask of what it hangs by; the settings and the baked motion stay behind |
+| Vertex group `Pin` | the same mask, for an object with a `Cloth` in the panel |
+| Attributes of vertices whose names begin with `_` | yes, for shaders of your own |
+| Other physics of Blender: rigid bodies, soft bodies | no: `RigidBody` and `Solid` in the panel |
 | Bendy bones | as straight ones: a curved limb is a little less round at the elbow |
 | More than four bones on one vertex | the strongest four |
 | Principled BSDF: values, pictures, normal maps, a picture times a colour | yes |
@@ -108,6 +111,7 @@ Put the file on an entity: `{"Model": "models/tree.glb"}`. Its objects and bones
 - An `AnimationGraph` in its place mixes actions and goes from one to another, by a file of the project; the project's `AGENTS.md` shows one. Actions that are mixed, such as a walk and a run, should begin with the same foot.
 - An action that gets on, instead of walking on the spot: `"root_motion": "Entity"` on the `Animation` moves the entity by its topmost bone. In a Rigify rig animate the control `root`, and tick Deform on that bone once the mesh is bound, or it stays behind and the hips stand in for it, sway and all.
 - `{"Jiggle": {"chains": [{"bone": "Tail1"}]}}` beside the `Model` has that bone and those below it swing by themselves. Leave them without keys, or key them for the pose they swing about.
+- A cape is an object of its own, bound to the bones it hangs on, with a Cloth modifier whose pin group holds its upper edge. Make its faces about 3 cm wide: they are the grain of its folds. Model it 1 or 2 cm outside of the body.
 - `{"Feet": {}}` beside the `Model` puts the feet of a Rigify or CloudRig character on uneven ground.
 - Each bone's joint is where Blender has it, to a tenth of a millimetre; a test measures it.
 

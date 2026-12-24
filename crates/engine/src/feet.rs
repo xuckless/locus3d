@@ -397,7 +397,7 @@ fn ground(
 }
 
 /// Turns a bone where it is, by a turn told in the axes of the world.
-pub fn turn(world: &mut World, bone: Entity, by: impl FnOnce(Quat) -> Quat) {
+fn turn(world: &mut World, bone: Entity, by: impl FnOnce(Quat) -> Quat) {
     let now = place(world, bone).rotation();
     if let Some(mut local) = world.get_mut::<Transform>(bone) {
         let above = now * local.rotation.inverse();

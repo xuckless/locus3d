@@ -42,6 +42,11 @@ def everything():
     round_.modifiers.new("Subdivision", "SUBSURF").levels = 2
     round_["locus"] = json.dumps({"Script": {"file": "scripts/coin.ts"}})
 
+    flag = mesh("Flag")
+    flag.vertex_groups.new(name="Pole").add(range(4), 0.5, "REPLACE")
+    flag["locus"] = json.dumps({"Mass": 1})
+    flag.modifiers.new("Cloth", "CLOTH").settings.vertex_group_mass = "Pole"
+
     data = bpy.data.armatures.new("Rig")
     rig = bpy.data.objects.new("Rig", data)
     context.scene.collection.objects.link(rig)

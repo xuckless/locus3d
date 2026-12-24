@@ -12,6 +12,7 @@ mod cameras;
 mod catch;
 pub mod cells;
 pub mod character;
+pub mod cloth;
 mod cooked;
 pub mod data_file;
 pub mod edit;
@@ -61,6 +62,7 @@ mod touch;
 pub mod trust;
 #[cfg(any(test, target_os = "android"))]
 mod unpack;
+mod upscale;
 pub mod view;
 mod words;
 
@@ -85,6 +87,7 @@ use author::{Author, Authored};
 use behaviour::{Behaviour, Thoughts};
 use cells::{Cell, Cells};
 use character::{Character, Stance, Steer};
+use cloth::Cloth;
 use effect::Effect;
 use environment::Environment;
 use execute::Inbox;
@@ -192,6 +195,15 @@ impl Plugin for EnginePlugin {
         if self.screen == Screen::Editor {
             app.insert_resource(view::vulkan_settings());
         }
+        #[cfg(all(feature = "dlss", not(feature = "force_disable_dlss")))]
+        let plugins = {
+            app.insert_resource(upscale::project());
+            match self.screen {
+                // It looks for the renderer, which is not there.
+                Screen::NoGpu => plugins.disable::<bevy::anti_alias::AntiAliasPlugin>(),
+                _ => plugins,
+            }
+        };
         app.insert_resource(self.screen)
             .add_plugins(plugins)
             .add_plugins(
@@ -233,6 +245,7 @@ impl Plugin for EnginePlugin {
                     cameras::plugin,
                     (shots::plugin, timeline::plugin),
                     environment::plugin,
+                    upscale::UpscalePlugin,
                     terrain::plugin,
                 ),
                 picture::plugin,
@@ -255,7 +268,7 @@ impl Plugin for EnginePlugin {
                     (animation::pose::plugin, animation::posing::plugin),
                     feet::plugin,
                     preview::plugin,
-                    (ragdoll::plugin, jiggle::plugin),
+                    (ragdoll::plugin, jiggle::plugin, cloth::plugin),
                     (effect::plugin, sound::plugin),
                 ),
                 server::plugin,
@@ -295,6 +308,7 @@ impl Plugin for EnginePlugin {
             .author_checked::<Feet>(feet::check_feet)
             .author::<Footing>()
             .author_checked::<Jiggle>(jiggle::check_jiggle)
+            .author_checked::<Cloth>(cloth::check_cloth)
             .author_checked::<Ragdoll>(ragdoll::check_ragdoll)
             .author_checked::<Character>(character::check_character)
             .author::<Steer>()

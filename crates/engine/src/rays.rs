@@ -18,7 +18,8 @@ use bevy::solari::scene::{RaytracingMesh3d, RaytracingScenePlugin};
 
 use crate::Screen;
 use crate::afar::Painted;
-use crate::environment::{Rays, Traces};
+use crate::cloth;
+use crate::environment::{Can, Rays};
 use crate::levels::{Far, Levels};
 use crate::terrain::{self, GroundMaterial};
 
@@ -48,6 +49,12 @@ impl Plugin for RaysPlugin {
                     .after(TransformSystems::Propagate)
                     .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             );
+        // It was stiff until the game began.
+        app.add_observer(|worn: On<Insert<cloth::Worn>>, mut commands: Commands| {
+            commands
+                .entity(worn.entity)
+                .try_remove::<RaytracingMesh3d>();
+        });
         draw::build(app);
     }
 
@@ -57,7 +64,7 @@ impl Plugin for RaysPlugin {
             gpu.features()
                 .contains(SolariPlugins::required_wgpu_features())
         });
-        app.insert_resource(Traces(can));
+        app.world_mut().resource_mut::<Can>().rays = can;
         if can {
             draw::finish(app);
         }
@@ -135,7 +142,12 @@ type OfThing<'a> = (
     Option<&'a RaytracingMesh3d>,
 );
 /// What moves its corners, or stands for others, is met by none.
-type IsStiff = (Without<SkinnedMesh>, Without<Painted>, Without<Far>);
+type IsStiff = (
+    Without<SkinnedMesh>,
+    Without<Painted>,
+    Without<Far>,
+    (Without<cloth::Worn>, Without<cloth::Shown>),
+);
 
 /// Says what the rays can meet: all that is near, solid and stiff.
 fn gather(

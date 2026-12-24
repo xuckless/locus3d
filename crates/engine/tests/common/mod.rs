@@ -36,13 +36,19 @@ impl Engine {
     }
 
     /// In an app that has something already which has to be there before the engine.
-    pub fn over(mut app: App, game: impl FnOnce(&mut App)) -> Self {
-        app.add_plugins(EnginePlugin {
-            screen: Screen::NoGpu,
-        })
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-            1.0 / TICK_HZ,
-        )));
+    pub fn over(app: App, game: impl FnOnce(&mut App)) -> Self {
+        Self::on(Screen::NoGpu, app, game)
+    }
+
+    /// With a GPU, or a Vulkan driver that stands in for one, such as lavapipe.
+    pub fn with_gpu() -> Self {
+        Self::on(Screen::Headless, App::new(), |_| {})
+    }
+
+    fn on(screen: Screen, mut app: App, game: impl FnOnce(&mut App)) -> Self {
+        app.add_plugins(EnginePlugin { screen }).insert_resource(
+            TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / TICK_HZ)),
+        );
         game(&mut app);
         locus_engine::finish(&mut app);
         app.update();
