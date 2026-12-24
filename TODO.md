@@ -80,25 +80,38 @@ Begun: terrain and sky (branch `world`).
 - [x] Brushes in the editor's view for sculpting and painting, with a ring on the ground
 - [x] `Scatter`: copies of a `Model` by density, slope, height and seed, which follow the ground
 - [ ] Terrain, further: scatter only where a surface is painted, and from Geometry Nodes; brushes/CSG ported from Jackdaw
-- [ ] Streaming: spatial grid, async I/O, HLOD, virtual textures
-- [ ] Desktop: meshlets, Solari ray tracing. Android: plain raster. One material source for both
+- [ ] Streaming: a world cut into cells by a grid, in files of their own; loaded and let go around whoever looks or plays, off the main thread, without a stutter; ids, references, signals and saves hold across cells; terrain in tiles
+- [ ] Far things: levels of detail for every model, made by the cooker; whole cells as one far mesh (HLOD); far trees as pictures
+- [ ] Large coordinates: no shaking 100 km from the middle, in physics and picture
+- [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget
+- [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles
+- [ ] Ray tracing on the desktop (Solari): light that bounces, soft shadows, reflections, with a denoiser of a permissive licence; a choice in `Environment`, and the plain picture wherever the GPU can't
+- [ ] Android: plain raster. One material source for both
 
 ## Phase 5: Simulation and effects
 
-- [ ] GPU XPBD solver: cloth, strand hair, jiggle, against bone colliders
+- [ ] GPU solver (XPBD), in ticks, with the CPU as its measure in tests: distance, bend, volume and pins; the same input settles in the same way
+- [ ] Cloth: capes, skirts, flags; pinned by a vertex mask from Blender; against bone colliders, the world and itself; wind; torn when asked
+- [ ] Hair: strands from Blender's hair curves, guides simulated and the rest following; drawn as strands with their own light, as cards or a mesh far away and on Android
+- [ ] Jiggle: chains of bones for ponytails, tails and straps, on the CPU, for any rig
+- [ ] All three: set up in the editor and by commands, asleep when still or unseen, whole after a teleport, and together with the ragdoll
 - [ ] Particles, ribbons, smoke (Hanabi) with collision and lighting
 - [ ] Spatial audio: HRTF, occlusion and reverb raycasts, mixing buses (bevy_seedling)
 
 ## Phase 6: NPCs and AI creation
 
-- [ ] Navmesh (Rerecast) and avoidance (Landmass); behaviour trees, utility AI
-- [ ] Local model worker (ort, llama.cpp) off the main loop: dialogue, planning, vision
+- [ ] Navmesh (Rerecast): made in the background from what is solid and from terrain, by tile, and anew where the world changed; areas with a cost, links for jumps and doors, several sizes of walker; shown in the editor
+- [ ] Finding a way and avoiding each other (Landmass), steering the same `Steer` as a player; crowds
+- [ ] Senses: sight by cone and ray, hearing from the sounds that play, touch; what was noticed is remembered and fades
+- [ ] Behaviour as files: trees and utility scores, with actions and conditions in scripts; what an NPC thinks can be read by a command and seen in the editor; the same in every run
+- [ ] Local models, in a process of their own, never waited for by a tick: dialogue as a stream, choosing among actions that exist, vision; answers recorded, so that a playtest repeats without a model; works without any model, and none is shipped or fetched unasked
 - [ ] Staging tools from ArtCraft: posing, kitbashing, camera blocking
 - [ ] Text or image to 3D mesh and textures through the cooker, behind a provider interface
 
-## Phase 7: Ship the slice (1.0)
+## Phase 7: Ship 1.0
 
-- [ ] The third-person action slice, start to finish
+A game made on the engine is not part of this for now. Each feature is proved by a test and an example instead.
+
 - [ ] Game UI and HUD, localisation (Fluent), controller focus
 - [ ] Saves, versioned serialisation, replays
 - [ ] Profiler: CPU flamegraph, GPU pass timers, memory, physics wireframes

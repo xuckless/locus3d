@@ -1,6 +1,6 @@
 # locus3d
 
-A 3D and game engine in Rust on Bevy, with an editor built on Parallax. AI-native: people, scripts and agents drive it through the same typed commands. Proof of the engine: a third-person action slice. Roadmap and status: `TODO.md`.
+A 3D and game engine in Rust on Bevy, with an editor built on Parallax. AI-native: people, scripts and agents drive it through the same typed commands. The engine comes first; no game is made on it yet. Roadmap and status: `TODO.md`.
 
 The earlier Odin Three.js replacement is on branch `archive/threejs-odin`, tag `threejs-odin-final`. Three.js compatibility is no longer a goal.
 
