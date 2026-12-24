@@ -17,8 +17,8 @@ use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
 use crate::{
-    TICK_HZ, action, environment, gizmo, graph, input, instance, model, pointer, preview, script,
-    signal, terrain,
+    TICK_HZ, action, environment, gizmo, graph, input, instance, material, model, pointer, preview,
+    script, signal, terrain,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -226,8 +226,10 @@ fn step(world: &mut World, ticks: u32) -> Progress {
 /// Answers a command that depends on where things are seen, once that is settled.
 fn observe(world: &mut World, command: Command) -> Progress {
     let settled = world.resource::<Desk>().settled == Some(moment(world));
-    let is_there =
-        model::settle(world) && terrain::settle(world) && environment::is_there(world.resource());
+    let is_there = model::settle(world)
+        && material::settle(world)
+        && terrain::settle(world)
+        && environment::is_there(world.resource());
     if !is_there || !settled {
         return Progress::Later(Job::Settling(command));
     }
@@ -269,6 +271,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             seconds,
         } => done(pose::show(world, id, animation, seconds)),
         Command::Graphs {} => Ok(Reply::Graphs(graph::list(world))),
+        Command::Materials { id } => material::list(world, id).map(Reply::Materials),
         Command::Preview { file } => preview::take(world, &file).map(Reply::Picture),
         Command::Emit { .. } if mode == Mode::Edit => Err(CommandError::WrongMode(mode)),
         Command::Emit { id, signal, data } => done(signal::emit(world, id, &signal, |_| data)),
@@ -351,6 +354,7 @@ fn only_looks(command: &Command) -> bool {
             | Command::Animations { .. }
             | Command::Pose { .. }
             | Command::Graphs {}
+            | Command::Materials { .. }
             | Command::Preview { .. }
             | Command::Emit { .. }
             | Command::Actions {}

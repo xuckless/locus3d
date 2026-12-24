@@ -35,7 +35,8 @@ fn a_picture_is_made_when_what_it_shows_is_new() {
         .insert_resource(Program(program));
     let before = engine.status();
 
-    const YARD: &str = r#"locus::Model("tree.glb") locus::Instance("shed.bsn") heights: "hills.png", Picture("sky.hdr")"#;
+    const YARD: &str = r#"locus::Model("tree.glb") locus::Instance("shed.bsn") heights: "hills.png", Picture("sky.hdr"), file: "brick.material.json""#;
+    const BRICK: &str = r#"{"pictures": {"color": "brick.png"}}"#;
     // What is written, the file asked for, and how many were drawn by then.
     let rows = [
         (("yard.bsn", YARD), "yard.bsn", 1),
@@ -46,8 +47,20 @@ fn a_picture_is_made_when_what_it_shows_is_new() {
         (("assets/tree.glb", "a tree"), "assets/tree.glb", 4),
         (("assets/hills.png", "hills"), "yard.bsn", 5),
         (("assets/sky.hdr", "a sky"), "yard.bsn", 6),
-        (("yard.bsn", "an empty yard"), "yard.bsn", 7),
-        (("shed.bsn", "another shed"), "yard.bsn", 7),
+        (("assets/brick.material.json", BRICK), "yard.bsn", 7),
+        (("assets/brick.png", "a brick"), "yard.bsn", 8),
+        (
+            ("assets/brick.png", "a brick"),
+            "assets/brick.material.json",
+            9,
+        ),
+        (
+            ("assets/brick.png", "a new brick"),
+            "assets/brick.material.json",
+            10,
+        ),
+        (("yard.bsn", "an empty yard"), "yard.bsn", 11),
+        (("shed.bsn", "another shed"), "yard.bsn", 11),
     ];
     for ((written, text), file, count) in rows {
         fs::write(project.join(written), text).unwrap();
@@ -70,8 +83,8 @@ fn a_picture_is_made_when_what_it_shows_is_new() {
     let rows = [
         ("shed.bsn", "shed.bsn: it is broken"),
         ("gone.bsn", "No such file"),
-        ("readme.md", "of scenes and models"),
-        (outside.to_str().unwrap(), "of scenes and models"),
+        ("readme.md", "of scenes, models and materials"),
+        (outside.to_str().unwrap(), "of scenes, models and materials"),
     ];
     for (file, reason) in rows {
         let error = engine.refused(json!({"do": "preview", "file": file}));

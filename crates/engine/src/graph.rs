@@ -342,24 +342,28 @@ pub fn read(project: &Path, file: &str) -> Result<Arc<Graph>, String> {
         fs::read_to_string(project.join(file)).map_err(|error| format!("{file}: {error}"))?;
     match parse(&text) {
         Ok(graph) => Ok(Arc::new(graph)),
-        // As the scripts say it.
-        Err(ScriptError { line, column, text }) => {
-            let place = [line, column].into_iter().flatten();
-            let place: String = place.map(|number| format!(":{number}")).collect();
-            Err(format!("{file}{place}: {text}"))
-        }
+        Err(error) => Err(told(file, &error)),
+    }
+}
+
+/// What is wrong with a file and where, as the scripts say it.
+pub fn told(file: &str, ScriptError { line, column, text }: &ScriptError) -> String {
+    let place = [line, column].into_iter().flatten();
+    let place: String = place.map(|number| format!(":{number}")).collect();
+    format!("{file}{place}: {text}")
+}
+
+pub fn misread(error: &serde_json::Error) -> ScriptError {
+    let place = format!(" at line {} column {}", error.line(), error.column());
+    ScriptError {
+        line: Some(error.line() as u32),
+        column: Some(error.column().max(1) as u32),
+        text: error.to_string().replace(&place, ""),
     }
 }
 
 fn parse(text: &str) -> Result<Graph, ScriptError> {
-    let graph: Graph = serde_json::from_str(text).map_err(|error| {
-        let place = format!(" at line {} column {}", error.line(), error.column());
-        ScriptError {
-            line: Some(error.line() as u32),
-            column: Some(error.column().max(1) as u32),
-            text: error.to_string().replace(&place, ""),
-        }
-    })?;
+    let graph: Graph = serde_json::from_str(text).map_err(|error| misread(&error))?;
     graph.check().map_err(|error| placed(text, error))?;
     Ok(graph)
 }

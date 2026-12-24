@@ -7,6 +7,7 @@ use ctt::{
     AlphaMode, ColorSpace, Container, ConvertSettings, FormatDesc, Image, ImageRef, Quality,
     Surface, SurfaceRef, TargetFormat, TextureKind,
 };
+use image::RgbaImage;
 use serde_json::Value;
 
 /// How textures are compressed. All GPUs of a kind have one of these.
@@ -120,14 +121,12 @@ pub fn role(materials: &Value, texture: usize) -> Role {
     }
 }
 
-pub fn cook(bytes: &[u8], role: Role, format: Format) -> Result<Vec<u8>, String> {
-    let recipe = format.recipe();
-    let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
-    let image = image.into_rgba8();
+/// A picture with all its mips as KTX2. Without a format its texels stay as they are.
+pub fn cook(image: RgbaImage, role: Role, format: Option<Format>) -> Result<Vec<u8>, String> {
     let (width, height) = image.dimensions();
-    let (raw, target, color_space) = match role {
-        Role::Colour { .. } => (ctt::Format::R8G8B8A8_SRGB, recipe.colour, ColorSpace::Srgb),
-        Role::Data | Role::Normal => (ctt::Format::R8G8B8A8_UNORM, recipe.data, ColorSpace::Linear),
+    let (raw, color_space) = match role {
+        Role::Colour { .. } => (ctt::Format::R8G8B8A8_SRGB, ColorSpace::Srgb),
+        Role::Data | Role::Normal => (ctt::Format::R8G8B8A8_UNORM, ColorSpace::Linear),
     };
     let mips = |alpha, mipmap_alpha_cutoff| {
         let surface = SurfaceRef {
@@ -170,14 +169,20 @@ pub fn cook(bytes: &[u8], role: Role, format: Format) -> Result<Vec<u8>, String>
     }
     chain.surfaces[0][0].data = image.into_raw();
     let blocks = width.is_multiple_of(BLOCK) && height.is_multiple_of(BLOCK);
-    let settings = ConvertSettings {
-        // Others can't be compressed, and are small as a rule.
-        format: blocks.then_some(TargetFormat::Compressed {
-            format: target,
-            encoder: recipe.encoder,
-        }),
-        quality: recipe.quality,
-        ..ConvertSettings::default()
+    // Others can't be compressed, and are small as a rule.
+    let settings = match format.map(Format::recipe).filter(|_| blocks) {
+        Some(recipe) => ConvertSettings {
+            format: Some(TargetFormat::Compressed {
+                format: match role {
+                    Role::Colour { .. } => recipe.colour,
+                    Role::Data | Role::Normal => recipe.data,
+                },
+                encoder: recipe.encoder,
+            }),
+            quality: recipe.quality,
+            ..ConvertSettings::default()
+        },
+        None => ConvertSettings::default(),
     };
     ctt::convert_and_encode(chain.to_ref(), settings, Container::ktx2())
         .map_err(|error| error.to_string())

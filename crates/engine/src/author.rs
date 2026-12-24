@@ -11,7 +11,7 @@ use bevy::reflect::{
     TypeRegistry,
 };
 use locus_protocol::{CommandError, Components};
-use serde::de::DeserializeSeed;
+use serde::de::{DeserializeSeed, Error};
 use serde_json::Value;
 
 type Check = Box<dyn Fn(&mut dyn Reflect) -> Result<(), String> + Send + Sync>;
@@ -212,7 +212,7 @@ fn default_of(registry: &TypeRegistry, kind: &Kind) -> Box<dyn Reflect> {
         .default()
 }
 
-fn to_json(registry: &TypeRegistry, value: &dyn PartialReflect) -> Value {
+pub fn to_json(registry: &TypeRegistry, value: &dyn PartialReflect) -> Value {
     let mut json = serde_json::to_value(TypedReflectSerializer::new(value, registry))
         .expect("a reflected type that can't be written as JSON was registered as authored");
     shorten(&mut json);
@@ -257,6 +257,26 @@ fn from_json(
     let given = TypedReflectDeserializer::new(registration, registry)
         .deserialize(json)
         .map_err(|error| error.to_string())?;
+    whole(registration, given)
+}
+
+/// A value from a file, in the form that components have in commands. What it leaves out has its default.
+pub fn from_text<T: Reflect>(registry: &TypeRegistry, text: &str) -> serde_json::Result<T> {
+    let registration = registry
+        .get(TypeId::of::<T>())
+        .expect("asked for by the one who registered it");
+    let mut json = serde_json::Deserializer::from_str(text);
+    let given = TypedReflectDeserializer::new(registration, registry).deserialize(&mut json)?;
+    json.end()?;
+    let value = whole(registration, given).map_err(serde_json::Error::custom)?;
+    Ok(*value.downcast().expect("its own type"))
+}
+
+/// What was given, with its defaults for the rest.
+fn whole(
+    registration: &TypeRegistration,
+    given: Box<dyn PartialReflect>,
+) -> Result<Box<dyn Reflect>, String> {
     let given = match given.try_into_reflect() {
         Ok(whole) => return Ok(whole),
         Err(partial) => partial,
@@ -267,7 +287,7 @@ fn from_json(
         given.reflect_ref(),
         ReflectRef::Struct(_) | ReflectRef::TupleStruct(_) | ReflectRef::Enum(_)
     );
-    if in_part && let Some(default) = default {
+    if in_part && let Some(default) = registration.data::<ReflectDefault>() {
         let mut value = default.default();
         value
             .try_apply(&*given)

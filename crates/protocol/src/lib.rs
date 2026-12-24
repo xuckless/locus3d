@@ -73,6 +73,13 @@ pub enum Command {
     /// List the animation graphs that entities use, by file, with what is wrong with each, and where. One that is wrong
     /// goes on as it was before, or does nothing.
     Graphs {},
+    /// List the project's material files, with who uses each and what is wrong with it. With them comes the JSON schema of
+    /// such a file, and its default: write one, and name it in the `Material` of a Shape, a Model or a part of a Model.
+    Materials {
+        /// Also say what the materials in the file of this entity's Model are called.
+        #[serde(default)]
+        id: Option<Id>,
+    },
     /// Find entities that have every component in `with` and none in `without`. Values of the types in `fetch` come back.
     /// With empty lists: every entity in the scene.
     Query {
@@ -248,9 +255,10 @@ pub enum Command {
         #[serde(default)]
         from: Option<Viewpoint>,
     },
-    /// Have a small picture made of a file of the project, a scene or a model, to see what is in it. The open scene is not
-    /// touched: a process of its own draws it, one after the other, which takes a few seconds. Answers with the path of
-    /// the PNG, which is kept in the project's .locus until the file changes.
+    /// Have a small picture made of a file of the project, a scene, a model or a material, to see what is in it. A material
+    /// is drawn on a sphere a metre wide. The open scene is not touched: a process of its own draws it, one after the
+    /// other, which takes a few seconds. Answers with the path of the PNG, which is kept in the project's .locus until the
+    /// file changes.
     Preview {
         /// Its path in the project, such as "assets/models/tree.glb" or "scenes/main.bsn".
         file: String,
@@ -520,7 +528,29 @@ pub struct Graph {
     pub error: Option<ScriptError>,
 }
 
-/// Why a script or a graph does not run, and where in its file, counted from 1.
+/// The answer to `materials`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Materials {
+    pub files: Vec<Material>,
+    /// What the file of the Model that was asked about calls its own, for the `named` of a `Material`.
+    pub named: Vec<String>,
+    /// That of a material file.
+    pub schema: Value,
+    pub default: Value,
+}
+
+/// A material file of the project.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Material {
+    /// By its path in `assets/`, as a `Material` names it.
+    pub file: String,
+    /// Those whose Material component names it.
+    pub entities: Vec<Id>,
+    /// What is wrong with it as it is on the disk.
+    pub error: Option<ScriptError>,
+}
+
+/// Why a script, a graph or a material is not used, and where in its file, counted from 1.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ScriptError {
     pub line: Option<u32>,
@@ -560,6 +590,7 @@ pub enum Reply {
     Connections(Vec<Connection>),
     Animations(Vec<Animation>),
     Graphs(Vec<Graph>),
+    Materials(Materials),
     Entities(Vec<Entity>),
     Entity(Entity),
     Spawned(Id),

@@ -17,6 +17,7 @@ mod ids;
 mod input;
 pub mod instance;
 mod look;
+pub mod material;
 mod mode;
 pub mod model;
 mod picture;
@@ -56,6 +57,7 @@ use feet::{Feet, Footing};
 use follow::{Follow, Orbit};
 use graph::AnimationGraph;
 use instance::Instance;
+use material::Material;
 use model::Model;
 use script::{Project, Script};
 use shape::{Joint, Lens, Mass, Shape, Solid, Surface, Trigger};
@@ -185,6 +187,7 @@ impl Plugin for EnginePlugin {
                 instance::plugin,
                 (
                     model::plugin,
+                    material::plugin,
                     animation::plugin,
                     animation::pose::plugin,
                     feet::plugin,
@@ -210,6 +213,7 @@ impl Plugin for EnginePlugin {
             .author::<Surface>()
             .author_checked::<Terrain>(terrain::check_terrain)
             .author_checked::<Scatter>(scatter::check_scatter)
+            .author_checked::<Material>(material::check_component)
             .author_checked::<Model>(model::check_model)
             .author_checked::<Animation>(animation::check_animation)
             .author_checked::<AnimationGraph>(graph::check_component)

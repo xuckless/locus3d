@@ -108,6 +108,7 @@ declare module "locus" {
     "Joint": Joint;
     "Lens": Lens;
     "Mass": number;
+    "Material": Material;
     "Model": string;
     "Name": string;
     "Orbit": Orbit;
@@ -127,6 +128,7 @@ declare module "locus" {
     "Visibility": Visibility;
   }
 
+  export type Alpha = "Opaque" | { CutOut: number } | "SeeThrough";
   export type Animation = { name: string; speed: number; looped: boolean; fade: number; root_motion: RootMotion };
   export type AnimationGraph = { file: string; parameters: { [name: string]: number } };
   export type AnimationState = { layers: Array<LayerState>; velocity: Vec3; turn: number };
@@ -156,12 +158,15 @@ declare module "locus" {
   export type Leg = { thigh: string; shin: string; foot: string };
   export type Lens = { fov: number; near: number; far: number };
   export type LinearRgba = { red: number; green: number; blue: number; alpha: number };
+  export type Material = { file: string; named: { [name: string]: string } };
+  export type MaterialFile = { pictures: Pictures; base_color: Color; metallic: null | number; roughness: null | number; emissive: null | LinearRgba; bumps: number; directx: boolean; occlusion: number; depth: number; tile: Vec2; offset: Vec2; turn: number; alpha: Alpha; both_sides: boolean };
   export type Okhsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Okhsva = { hue: number; saturation: number; value: number; alpha: number };
   export type Okhwba = { hue: number; whiteness: number; blackness: number; alpha: number };
   export type Oklaba = { lightness: number; a: number; b: number; alpha: number };
   export type Oklcha = { lightness: number; chroma: number; hue: number; alpha: number };
   export type Orbit = { yaw: number; pitch: number; at: null | Vec3; reach: number };
+  export type Pictures = { color: string; normal: string; packed: string; occlusion: string; roughness: string; metallic: string; emission: string; height: string };
   export type Playing = { state: string; over: number; since: number; fade: number; in_step: boolean; speed: number; looped: boolean; root_motion: RootMotion };
   export type PointLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number };
   export type Quat = [number, number, number, number];

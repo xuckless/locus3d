@@ -69,6 +69,7 @@ fn every_command_in_every_mode() {
         (json!({"do": "animations", "id": 0}), ALWAYS),
         (json!({"do": "pose", "id": 0}), EDIT),
         (json!({"do": "graphs"}), ALWAYS),
+        (json!({"do": "materials"}), ALWAYS),
         (
             json!({"do": "query", "with": ["Shape"], "fetch": ["Shape"]}),
             ALWAYS,
@@ -777,6 +778,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Joint",
         "Lens",
         "Mass",
+        "Material",
         "Model",
         "Name",
         "Orbit",

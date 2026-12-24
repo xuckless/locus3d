@@ -61,6 +61,24 @@ A `Character` walks: up steps and slopes, along walls, on what moves. How fast, 
 
 `Follow` on a camera has it follow an entity and turn about it by the action `look`. Its `Orbit` has the `yaw` that a `Steer` takes as its `heading`, and the `pitch`.
 
+A `Surface` gives a `Shape` a plain colour. A `Material` gives it pictures: `{"Shape": {"Cuboid": {"size": [6, 3, 0.3]}}, "Material": {"file": "materials/brick.material.json"}}`. Write that file in `assets/`, for as many entities as you like; a change of it or its pictures shows at once:
+
+```json
+{
+  "pictures": { "color": "bricks/color.png", "normal": "bricks/normal.png", "roughness": "bricks/rough.png" },
+  "tile": [1.5, 1.5]
+}
+```
+
+- `tile` is how many metres one picture covers on a `Shape`, so a long wall does not stretch it; `offset` and `turn` move and turn it.
+- The other pictures are `metallic`, `occlusion`, `emission`, `height` (with `depth`, 0.02 say, gaps look deep) and `packed`: occlusion, roughness and metallic in red, green and blue. All are PNG or JPEG files in `assets/`.
+- `base_color`, `metallic`, `roughness` and `emissive` are multiplied with their pictures, or stand alone. `bumps` makes the normal picture stronger or weaker.
+- Bumps that look like dents: the normal picture was made for DirectX, so set `"directx": true`.
+- `"alpha": {"CutOut": 0.5}` is for leaves and fences, `"SeeThrough"` for glass; `both_sides` shows the back.
+- `{"do": "materials"}` lists them with what is wrong with each, and has the schema and the defaults of such a file. `preview` draws one on a sphere.
+
+On a `Model` a `Material` takes the place of what its file says; `"named": {"Bark": "materials/bark.material.json"}` does so for the material of that name alone (`{"do": "materials", "id": 7}` has the names), and one on a node of the model for that node. There a `tile` of 1 is as the model was made.
+
 An `Environment`, on one entity, is what is around the scene, and how the cameras take it in: `exposure` (11 for the default sun, 7 for a room; one more is half as bright), `tone`, `contrast`, `saturation`, `occlusion`, `edges`, `bloom`, `shadows` (how far the sun's reach) and `sight`, how far one sees through the haze. Its `sky` also gives light: `{"Gradient": {"top": …, "horizon": …, "ground": …}}` as bright as `brightness`; `{"Picture": "sky.hdr"}`, a picture of all directions in `assets/`, HDR or EXR; or `"Atmosphere"`, where the height of the DirectionalLight makes noon, evening (set `exposure` to 9 or so) and night. A picture that is burnt out or too dark needs another `exposure`, not other lights. A scene without one has the default.
 
 A `Terrain` is ground with hills, its middle at the entity: `heights` is a square grey picture in `assets/` (PNG of 16 bits, or .raw/.r16; white is `height` metres high, the upper edge is at the back), `size` its metres along X and Z. Best are 1025, 2049 or 4097 pixels to a side. Up to four `surfaces` (`{"color": "land/grass.png", "normal": …, "roughness": …, "tile": 3}`, `tile` being the metres one picture covers) are mixed by `weights`, a picture whose red, green, blue and alpha are how much there is of the first to the fourth. `"Solid": "AsSeen"` with `"RigidBody": "Static"` makes it ground to walk on. To put something on it, ask for the height and the slope with `cast` from above. A change of its files shows at once. For a wide view give the `Environment` large `shadows`, 3000 say.

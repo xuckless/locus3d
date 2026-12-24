@@ -14,10 +14,10 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 pub use source::{Source, beside};
-pub use texture::Format;
+pub use texture::{Format, Role, cook as cook_picture};
 
 /// To be raised with every change to what comes out for the same source.
-const VERSION: u32 = 1;
+pub const VERSION: u32 = 1;
 
 /// What a game is cooked for.
 pub struct Target {
@@ -69,7 +69,7 @@ pub enum Did {
 }
 
 /// Where the project keeps what is cooked in one format.
-fn kitchen(project: &Path, format: Format) -> PathBuf {
+pub fn kitchen(project: &Path, format: Format) -> PathBuf {
     project.join(".locus/cooked").join(format.recipe().name)
 }
 
@@ -94,18 +94,10 @@ fn try_cook(project: &Path, file: &str, format: Format) -> Result<Did, String> {
         return Ok(Did::Fresh { cooked: name });
     }
     let made = glb::cook(&source, format)?;
-    let failed = |error: io::Error| format!("{}: {error}", cooked.display());
-    let directory = cooked.parent().expect("it is in one");
-    fs::create_dir_all(directory).map_err(failed)?;
-    // Whole or not at all, as an engine may be about to read it.
-    let mut new = tempfile::Builder::new()
-        .suffix(".new")
-        .tempfile_in(directory)
-        .map_err(failed)?;
-    new.write_all(&made.bytes).map_err(failed)?;
-    new.persist(&cooked).map_err(|error| failed(error.error))?;
+    keep(&cooked, &made.bytes)?;
     // What was made of the file's earlier versions.
-    for old in files(directory, &["glb"]).map_err(failed)? {
+    let directory = cooked.parent().expect("it is in one");
+    for old in files(directory, &["glb"]).map_err(|error| error.to_string())? {
         if old != cooked {
             // Someone else may have, or be reading it.
             let _ = fs::remove_file(old);
@@ -117,6 +109,22 @@ fn try_cook(project: &Path, file: &str, format: Format) -> Result<Did, String> {
         meshes: made.meshes,
         bytes: made.bytes.len(),
     })
+}
+
+/// Puts what is cooked in its place: whole or not at all, as an engine may be about to read it.
+pub fn keep(place: &Path, bytes: &[u8]) -> Result<(), String> {
+    let write = || {
+        let directory = place.parent().expect("it is in one");
+        fs::create_dir_all(directory)?;
+        let mut new = tempfile::Builder::new()
+            .suffix(".new")
+            .tempfile_in(directory)?;
+        new.write_all(bytes)?;
+        new.persist(place).map_err(|error| error.error)
+    };
+    let kept: io::Result<fs::File> = write();
+    kept.map_err(|error| format!("{}: {error}", place.display()))?;
+    Ok(())
 }
 
 /// Cooks every model in the project's `assets`, tells of each, and forgets those that are gone.
@@ -134,19 +142,23 @@ pub fn cook_all(project: &Path, format: Format, mut tell: impl FnMut(Report)) ->
         });
     }
     let kitchen = kitchen(project, format);
-    for cooked in files(&kitchen, &["glb"])? {
-        // Named after the source, with a file for its version in it.
+    for cooked in files(&kitchen, &["glb", "ktx2"])? {
+        // Named after the source, with a file for each of its versions, or the pictures of a material, in it.
         let of = cooked.parent().expect("it is in one");
         let source = of.strip_prefix(&kitchen).expect("it is in there");
         if !project.join(source).exists() {
-            fs::remove_dir_all(of)?;
+            match fs::remove_dir_all(of) {
+                // With the one before.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                other => other?,
+            }
         }
     }
     Ok(())
 }
 
 /// The files with one of these extensions in a directory, if it is there, and those below it, in the order of their names.
-fn files(directory: &Path, extensions: &[&str]) -> io::Result<Vec<PathBuf>> {
+pub fn files(directory: &Path, extensions: &[&str]) -> io::Result<Vec<PathBuf>> {
     let mut found = Vec::new();
     let mut left: Vec<PathBuf> = directory
         .exists()

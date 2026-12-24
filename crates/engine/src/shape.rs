@@ -1,14 +1,17 @@
 //! What people and agents say about an entity's look and body, and the Bevy and Avian components derived from it.
 
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
 use avian3d::prelude::{Collider, Mass as BodyMass, RigidBody, Sensor, TrimeshFlags};
+use bevy::mesh::{MeshVertexAttribute, VertexAttributeValues};
 use bevy::prelude::*;
 
 use crate::character::{self, Character, Stance};
 use crate::ids::owner;
 use crate::instance::Inner;
 use crate::model::{self, Model, Part};
-use crate::terrain;
 use crate::terrain::scatter::{self, Scatter};
+use crate::{material, terrain};
 
 /// The form of an entity, seen and, with a `Solid`, felt. Sizes are in metres.
 #[derive(Component, Reflect, Clone, Debug)]
@@ -43,7 +46,7 @@ impl Default for Shape {
     }
 }
 
-/// The material of a `Shape`.
+/// What a `Shape` is made of, in numbers. A `Material` takes its place.
 #[derive(Component, Reflect, Clone, Debug)]
 #[reflect(Component, Default)]
 #[type_path = "locus"]
@@ -214,55 +217,62 @@ pub fn check_lens(lens: &mut Lens) -> Result<(), String> {
 }
 
 pub fn plugin(app: &mut App) {
-    app.add_observer(show_shape)
-        .add_observer(hide_shape)
-        .add_observer(show_surface)
-        .add_observer(hide_surface)
-        .add_observer(|solid: On<Insert<Solid>>, mut commands: Commands| {
-            commands.entity(solid.entity).queue_silenced(harden);
-        })
-        .add_observer(|trigger: On<Insert<Trigger>>, mut commands: Commands| {
-            commands.entity(trigger.entity).queue_silenced(harden);
-        })
-        // The body it is of says which form a mesh gets.
-        .add_observer(|body: On<Insert<RigidBody>>, mut commands: Commands| {
-            commands.entity(body.entity).queue_silenced(harden_meshes);
-        })
-        .add_observer(|body: On<Remove<RigidBody>>, mut commands: Commands| {
-            commands.entity(body.entity).queue_silenced(harden_meshes);
-        })
-        .add_observer(
-            |child: On<Insert<ChildOf>>, parts: Query<(), With<Part>>, mut commands: Commands| {
-                if !parts.contains(child.entity) {
-                    commands.entity(child.entity).queue_silenced(harden_meshes);
-                }
-            },
-        )
-        .add_observer(|solid: On<Remove<Solid>>, mut commands: Commands| {
-            commands.entity(solid.entity).queue_silenced(soften);
-        })
-        .add_observer(|trigger: On<Remove<Trigger>>, mut commands: Commands| {
-            commands.entity(trigger.entity).queue_silenced(soften);
-        })
-        .add_observer(
-            |insert: On<Insert<Mass>>, masses: Query<&Mass>, mut commands: Commands| {
-                if let Ok(Mass(mass)) = masses.get(insert.entity) {
-                    (commands.entity(insert.entity)).try_insert(BodyMass(*mass));
-                }
-            },
-        )
-        .add_observer(|mass: On<Remove<Mass>>, mut commands: Commands| {
-            commands.entity(mass.entity).try_remove::<BodyMass>();
-        })
-        .add_observer(
-            |insert: On<Insert<Lens>>, lenses: Query<&Lens>, mut commands: Commands| {
-                if let Ok(lens) = lenses.get(insert.entity) {
-                    commands
-                        .entity(insert.entity)
-                        .try_insert(Projection::from(lens));
-                }
-            },
-        );
+    app.add_observer(|shape: On<Insert<Shape>>, mut commands: Commands| {
+        let mut entity = commands.entity(shape.entity);
+        entity.queue_silenced(show).queue_silenced(harden);
+    })
+    .add_observer(hide_shape)
+    .add_observer(|surface: On<Insert<Surface>>, mut commands: Commands| {
+        commands.entity(surface.entity).queue_silenced(paint);
+    })
+    .add_observer(|surface: On<Remove<Surface>>, mut commands: Commands| {
+        commands.entity(surface.entity).queue_silenced(paint);
+    })
+    .add_observer(|solid: On<Insert<Solid>>, mut commands: Commands| {
+        commands.entity(solid.entity).queue_silenced(harden);
+    })
+    .add_observer(|trigger: On<Insert<Trigger>>, mut commands: Commands| {
+        commands.entity(trigger.entity).queue_silenced(harden);
+    })
+    // The body it is of says which form a mesh gets.
+    .add_observer(|body: On<Insert<RigidBody>>, mut commands: Commands| {
+        commands.entity(body.entity).queue_silenced(harden_meshes);
+    })
+    .add_observer(|body: On<Remove<RigidBody>>, mut commands: Commands| {
+        commands.entity(body.entity).queue_silenced(harden_meshes);
+    })
+    .add_observer(
+        |child: On<Insert<ChildOf>>, parts: Query<(), With<Part>>, mut commands: Commands| {
+            if !parts.contains(child.entity) {
+                commands.entity(child.entity).queue_silenced(harden_meshes);
+            }
+        },
+    )
+    .add_observer(|solid: On<Remove<Solid>>, mut commands: Commands| {
+        commands.entity(solid.entity).queue_silenced(soften);
+    })
+    .add_observer(|trigger: On<Remove<Trigger>>, mut commands: Commands| {
+        commands.entity(trigger.entity).queue_silenced(soften);
+    })
+    .add_observer(
+        |insert: On<Insert<Mass>>, masses: Query<&Mass>, mut commands: Commands| {
+            if let Ok(Mass(mass)) = masses.get(insert.entity) {
+                (commands.entity(insert.entity)).try_insert(BodyMass(*mass));
+            }
+        },
+    )
+    .add_observer(|mass: On<Remove<Mass>>, mut commands: Commands| {
+        commands.entity(mass.entity).try_remove::<BodyMass>();
+    })
+    .add_observer(
+        |insert: On<Insert<Lens>>, lenses: Query<&Lens>, mut commands: Commands| {
+            if let Ok(lens) = lenses.get(insert.entity) {
+                commands
+                    .entity(insert.entity)
+                    .try_insert(Projection::from(lens));
+            }
+        },
+    );
 }
 
 fn material(surface: Option<&Surface>) -> StandardMaterial {
@@ -284,6 +294,60 @@ fn mesh(shape: &Shape) -> Mesh {
         Shape::Cylinder { radius, height } => Cylinder::new(radius, height).into(),
         Shape::Plane { size } => Plane3d::default().mesh().size(size.x, size.y).into(),
     }
+}
+
+/// The mesh for a material with pictures. They lie on it in metres, upright and unturned, from the upper left corner of
+/// each flat face. Around a round one a whole number of them goes, so that no seam is seen: `tile` metres are then a little
+/// more or less.
+pub fn unrolled(shape: &Shape, tile: f32) -> Mesh {
+    let mut mesh = match *shape {
+        // One made of equal triangles has no place where a picture could begin and end.
+        Shape::Sphere { radius } => {
+            // Bevy has its poles along Z.
+            let upright = Quat::from_rotation_x(-FRAC_PI_2);
+            Sphere::new(radius).mesh().uv(64, 32).rotated_by(upright)
+        }
+        _ => mesh(shape),
+    };
+    let around = |radius: f32| (TAU * radius / tile).round().max(1.0) * tile;
+    let flat = |place: Vec3, normal: Vec3, half: Vec3| {
+        let (right, down) = match normal.y {
+            y if y > 0.5 => (Vec3::X, Vec3::Z),
+            y if y < -0.5 => (Vec3::X, Vec3::NEG_Z),
+            _ => (Vec3::Y.cross(normal), Vec3::NEG_Y),
+        };
+        let from_edge = |along: Vec3| place.dot(along) + half.dot(along.abs());
+        vec2(from_edge(right), from_edge(down))
+    };
+    let on = |place: Vec3, normal: Vec3, made: Vec2| match *shape {
+        Shape::Cuboid { size } => flat(place, normal, size / 2.0),
+        Shape::Plane { size } => flat(place, normal, vec3(size.x, 0.0, size.y) / 2.0),
+        Shape::Cylinder { radius, height } => match normal.y.abs() > 0.5 {
+            true => flat(place, normal, vec3(radius, 0.0, radius)),
+            false => vec2((1.0 - made.x) * around(radius), height / 2.0 - place.y),
+        },
+        Shape::Sphere { radius } => vec2(made.x * around(radius), made.y * PI * radius),
+        Shape::Capsule { radius, length } => {
+            let bow = normal.y.clamp(-1.0, 1.0).acos() * radius;
+            let straight = (length / 2.0 - place.y).clamp(0.0, length);
+            vec2((1.0 - made.x) * around(radius), bow + straight)
+        }
+    };
+    let read = |attribute: MeshVertexAttribute| {
+        let values = mesh
+            .attribute(attribute)
+            .and_then(|values| values.as_float3());
+        values.expect("Bevy's shapes have it").to_vec()
+    };
+    let (places, normals) = (read(Mesh::ATTRIBUTE_POSITION), read(Mesh::ATTRIBUTE_NORMAL));
+    let Some(VertexAttributeValues::Float32x2(made)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0)
+    else {
+        unreachable!("Bevy's shapes have it");
+    };
+    for ((made, place), normal) in made.iter_mut().zip(places).zip(normals) {
+        *made = on(place.into(), normal.into(), (*made).into()).into();
+    }
+    mesh
 }
 
 fn collider(shape: &Shape, center: Vec3) -> Collider {
@@ -433,53 +497,43 @@ fn of_meshes(world: &World, entity: Entity) -> Option<Collider> {
     .ok()
 }
 
-fn show_shape(
-    shape: On<Insert<Shape>>,
-    shapes: Query<(&Shape, Option<&Surface>)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut commands: Commands,
-) {
-    if let Ok((form, surface)) = shapes.get(shape.entity) {
-        (commands.entity(shape.entity))
-            .try_insert((
-                Mesh3d(meshes.add(mesh(form))),
-                MeshMaterial3d(materials.add(material(surface))),
-            ))
-            .queue_silenced(harden);
+/// Gives a Shape its mesh, and its material.
+pub fn show(mut entity: EntityWorldMut) {
+    let Some(shape) = entity.get::<Shape>().cloned() else {
+        return;
+    };
+    let id = entity.id();
+    let mesh = entity.world_scope(|world| {
+        let mesh = match material::of_shape(world, id) {
+            Some((_, look)) => {
+                let mut mesh = unrolled(&shape, look.tile.x);
+                material::lay_on(&look, &mut mesh);
+                mesh
+            }
+            None => mesh(&shape),
+        };
+        world.resource_mut::<Assets<Mesh>>().add(mesh)
+    });
+    entity.insert(Mesh3d(mesh));
+    paint(entity);
+}
+
+/// Gives a Shape the material of its `Material` or, without one, its `Surface`.
+fn paint(mut entity: EntityWorldMut) {
+    if !entity.contains::<Shape>() {
+        return;
     }
+    let id = entity.id();
+    let plain = material(entity.get::<Surface>());
+    let look = entity.world_scope(|world| match material::of_shape(world, id) {
+        Some((look, _)) => look,
+        None => world.resource_mut::<Assets<StandardMaterial>>().add(plain),
+    });
+    entity.insert(MeshMaterial3d(look));
 }
 
 fn hide_shape(shape: On<Remove<Shape>>, mut commands: Commands) {
     (commands.entity(shape.entity))
         .try_remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>()
         .queue_silenced(harden);
-}
-
-fn show_surface(
-    surface: On<Insert<Surface>>,
-    surfaces: Query<&Surface, With<Shape>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut commands: Commands,
-) {
-    if let Ok(look) = surfaces.get(surface.entity) {
-        let material = materials.add(material(Some(look)));
-        commands
-            .entity(surface.entity)
-            .try_insert(MeshMaterial3d(material));
-    }
-}
-
-fn hide_surface(
-    surface: On<Remove<Surface>>,
-    shapes: Query<(), With<Shape>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut commands: Commands,
-) {
-    if shapes.contains(surface.entity) {
-        let material = materials.add(material(None));
-        commands
-            .entity(surface.entity)
-            .try_insert(MeshMaterial3d(material));
-    }
 }

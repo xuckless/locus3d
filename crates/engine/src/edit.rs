@@ -13,6 +13,7 @@ use crate::author::{Authored, component_of};
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Placed, Source, Templates};
 use crate::look::Selection;
+use crate::material;
 use crate::mode::Game;
 use crate::scene::SceneFile;
 use crate::script::Project;
@@ -244,6 +245,14 @@ impl Draft<'_> {
         if was.as_ref().map(plays) != Some(plays(&record)) {
             let Project(project) = self.world.resource();
             animation::check(self.templates, project, &record.components)
+                .map_err(CommandError::BadValue)?;
+        }
+        let looks = |record: &Record| {
+            ["Material", "Model"].map(|name| record.components.get(name).cloned())
+        };
+        if was.as_ref().map(looks) != Some(looks(&record)) {
+            let Project(project) = self.world.resource();
+            material::check(self.registry, self.templates, project, &record.components)
                 .map_err(CommandError::BadValue)?;
         }
         self.changed.insert(id, Some(record));

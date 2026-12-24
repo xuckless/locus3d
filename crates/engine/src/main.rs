@@ -6,12 +6,12 @@ use std::path::PathBuf;
 use std::process;
 
 use bevy::prelude::*;
-use locus_cook::{Did, TARGETS};
+use locus_cook::{Did, Report, TARGETS};
 use locus_engine::execute::Inbox;
 use locus_engine::script::{Project, typings};
 use locus_engine::server::{self, Server};
 use locus_engine::view::Editor;
-use locus_engine::{EnginePlugin, Screen, preview, scene};
+use locus_engine::{EnginePlugin, Screen, material, preview, scene};
 use locus_protocol::{Command, engine_socket, find_engines};
 
 const USAGE: &str = "usage: locus-engine [--headless | --view | --screenshot <file.png>] [scene.bsn]
@@ -122,7 +122,7 @@ fn write_types() -> AppExit {
     }
 }
 
-/// One line of JSON for each model, and an error if any can't be cooked.
+/// One line of JSON for each model and each material, and an error if any can't be cooked.
 fn cook(target: Option<OsString>) -> AppExit {
     let name = target.as_deref().unwrap_or(OS.as_ref());
     let Some(target) = TARGETS.iter().find(|target| name == target.name) else {
@@ -131,11 +131,13 @@ fn cook(target: Option<OsString>) -> AppExit {
         return AppExit::from_code(2);
     };
     let mut failed = 0;
+    let mut tell = |report: Report| {
+        failed += usize::from(matches!(report.did, Did::Failed { .. }));
+        println!("{}", serde_json::to_string(&report).expect("plain data"));
+    };
     let done = std::env::current_dir().and_then(|project| {
-        locus_cook::cook_all(&project, target.format, |report| {
-            failed += usize::from(matches!(report.did, Did::Failed { .. }));
-            println!("{}", serde_json::to_string(&report).expect("plain data"));
-        })
+        material::cook_all(&project, target.format, &mut tell);
+        locus_cook::cook_all(&project, target.format, tell)
     });
     match done {
         Ok(()) if failed == 0 => return AppExit::Success,

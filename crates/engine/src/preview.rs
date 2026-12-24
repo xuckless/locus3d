@@ -21,7 +21,7 @@ use crate::execute::{Answer, Inbox};
 use crate::ids::owner;
 use crate::script::{Project, Script, inside};
 use crate::shape::Lens;
-use crate::{cameras, look, model};
+use crate::{cameras, look, material, model};
 
 /// How wide and high a picture is.
 const SIZE: u32 = 256;
@@ -115,22 +115,30 @@ fn is_scene(file: &str) -> bool {
     file.ends_with(".bsn")
 }
 
-/// The files that a scene or a model shows beside itself, by their paths in the project.
+/// The files that a scene, a model or a material shows beside itself, by their paths in the project.
 fn beside(file: &str, bytes: &[u8]) -> Vec<String> {
-    if !is_scene(file) {
+    if model::is_gltf(file) {
         return locus_cook::beside(file, bytes).unwrap_or_default();
     }
     let text = String::from_utf8_lossy(bytes);
     let quoted = text.split('"').skip(1).step_by(2);
     let named = quoted.filter_map(|path| {
         let path = path.split_once('#').map_or(path, |(path, _)| path);
-        let is_model = path.ends_with(".glb") || path.ends_with(".gltf");
-        // What a terrain and a sky are made of.
-        const PICTURES: [&str; 7] = [".png", ".raw", ".r16", ".jpg", ".jpeg", ".hdr", ".exr"];
-        if PICTURES.iter().any(|end| path.ends_with(end)) && inside(Path::new(path)) {
+        // What materials, terrains and skies are made of.
+        const PARTS: [&str; 8] = [
+            material::ENDING,
+            ".png",
+            ".raw",
+            ".r16",
+            ".jpg",
+            ".jpeg",
+            ".hdr",
+            ".exr",
+        ];
+        if PARTS.iter().any(|end| path.ends_with(end)) && inside(Path::new(path)) {
             return Some(format!("{}{path}", model::ASSETS));
         }
-        match is_model {
+        match model::is_gltf(path) {
             true => Some(model::name_of(path)),
             false => is_scene(path).then(|| path.to_owned()),
         }
@@ -145,11 +153,9 @@ fn picture_of(order: &Order) -> Made {
         project,
         file,
     } = order;
-    let drawable = [".bsn", ".glb", ".gltf"]
-        .iter()
-        .any(|end| file.ends_with(end));
+    let drawable = is_scene(file) || model::is_gltf(file) || file.ends_with(material::ENDING);
     if !drawable || !inside(Path::new(file)) {
-        return Err("there are pictures of scenes and models, by their path in the project, such as \"assets/models/tree.glb\"".into());
+        return Err("there are pictures of scenes, models and materials (.material.json), by their path in the project, such as \"assets/models/tree.glb\"".into());
     }
     let mut hash = blake3::Hasher::new();
     hash.update(&[VERSION, SIZE].map(u32::to_le_bytes).concat());
@@ -209,6 +215,8 @@ fn picture_of(order: &Order) -> Made {
 #[derive(Resource)]
 pub struct Drawing {
     path: PathBuf,
+    /// It shows a single sphere, which leaves the corners of its box empty.
+    is_ball: bool,
     /// The file is open, and every place in it worked out.
     settled: Arc<AtomicBool>,
 }
@@ -232,6 +240,7 @@ pub fn draw(app: &mut App, path: PathBuf, file: &str) {
     let settled = Arc::new(AtomicBool::new(false));
     app.insert_resource(Drawing {
         path,
+        is_ball: file.ends_with(material::ENDING),
         settled: settled.clone(),
     });
     let world = app.world_mut();
@@ -244,11 +253,16 @@ pub fn draw(app: &mut App, path: PathBuf, file: &str) {
         commands.entity(script.entity).try_remove::<Script>();
     });
     let inbox = app.world().resource::<Inbox>().clone();
+    let spawn = |components| Ask::Spawn {
+        components: Components::from(components),
+        parent: None,
+    };
     let show = match file.strip_prefix(model::ASSETS) {
-        Some(model) if !is_scene(file) => Ask::Spawn {
-            components: Components::from([("Model".into(), json!(model))]),
-            parent: None,
-        },
+        Some(model) if model::is_gltf(file) => spawn([("Model".into(), json!(model))].into()),
+        Some(material) if !is_scene(file) => spawn(BTreeMap::from([
+            ("Shape".into(), json!({"Sphere": {"radius": 0.5}})),
+            ("Material".into(), json!({"file": material})),
+        ])),
         _ => Ask::Open { path: file.into() },
     };
     inbox.push(0, show, None, Box::new(or_end));
@@ -284,7 +298,7 @@ fn aim(world: &mut World) {
     }
     let from = match cameras::scene_camera(world) {
         Some(_) => None,
-        None => Some(whole(world)),
+        None => Some(whole(world, drawing.is_ball)),
     };
     let inbox = world.resource::<Inbox>().clone();
     let path = drawing.path;
@@ -293,7 +307,7 @@ fn aim(world: &mut World) {
 }
 
 /// From where all that is there to see is seen, from its front, which is -Z, and a little from above.
-fn whole(world: &mut World) -> Viewpoint {
+fn whole(world: &mut World, is_ball: bool) -> Viewpoint {
     const FROM: Vec3 = Vec3::new(0.5, 0.4, -1.0);
     let mut meshes = world.query_filtered::<Entity, With<Mesh3d>>();
     let meshes: Vec<Entity> = meshes.iter(world).collect();
@@ -304,7 +318,11 @@ fn whole(world: &mut World) -> Viewpoint {
     let Ok((min, max)) = look::bounds(world, &ids) else {
         end("there is nothing to see in it");
     };
-    let (middle, radius) = (min.midpoint(max), min.distance(max) / 2.0);
+    let middle = min.midpoint(max);
+    let radius = match is_ball {
+        true => (max - min).max_element() / 2.0,
+        false => min.distance(max) / 2.0,
+    };
     let half = Lens::default().fov.to_radians() / 2.0;
     let eye = middle + FROM.normalize() * radius.max(0.05) / half.sin();
     Viewpoint {

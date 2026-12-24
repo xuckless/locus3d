@@ -28,7 +28,7 @@ use crate::edit::{Record, Records, Saved, complete};
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Source, Templates};
 use crate::script::{Project, inside};
-use crate::{cooked, execute, shape};
+use crate::{cooked, execute, material, shape};
 
 /// A glTF file shown below this entity, by its path in the project's `assets` directory, such as "models/tree.glb". Its
 /// first scene, unless the path names another: "models/tree.glb#Scene1".
@@ -111,9 +111,7 @@ fn split(path: &str) -> Option<(&str, usize)> {
 }
 
 pub fn check_model(Model(path): &mut Model) -> Result<(), String> {
-    let fits = split(path).is_some_and(|(file, _)| {
-        inside(Path::new(file)) && (file.ends_with(".glb") || file.ends_with(".gltf"))
-    });
+    let fits = split(path).is_some_and(|(file, _)| inside(Path::new(file)) && is_gltf(file));
     // None yet: someone is about to choose it.
     if path.is_empty() || fits {
         return Ok(());
@@ -126,6 +124,11 @@ pub fn name_of(path: &str) -> String {
     format!("{ASSETS}{path}")
 }
 
+/// Whether this is the name of a model's file.
+pub fn is_gltf(file: &str) -> bool {
+    file.ends_with(".glb") || file.ends_with(".gltf")
+}
+
 /// Whether `instance` calls a model by this name, and not a scene.
 pub fn is_model(name: &str) -> bool {
     !name.ends_with(".bsn")
@@ -135,6 +138,8 @@ pub fn is_model(name: &str) -> bool {
 pub struct Read {
     pub records: Records,
     pub clips: Vec<Arc<Clip>>,
+    /// What it calls its materials.
+    pub materials: Vec<String>,
     /// The files it needs beside it, by their paths in the project.
     pub beside: Vec<String>,
     pub look: Handle<Gltf>,
@@ -206,6 +211,9 @@ pub fn read(name: &str, source: Source) -> Result<Read, String> {
     Ok(Read {
         records,
         clips: animation::read(source.project, file, &bytes, &gltf, key)?,
+        materials: (gltf.materials().filter_map(|material| material.name()))
+            .map(str::to_owned)
+            .collect(),
         beside: locus_cook::beside(file, &bytes)?,
         look: load(source.assets, source.project, file),
     })
@@ -545,6 +553,7 @@ fn dress(world: &mut World, model: Id, entity: Entity, look: &Handle<Gltf>) {
         }
     });
     world.flush();
+    material::lay(world, entity);
 }
 
 /// In the loader's world: the index of a node, then its id in the file.

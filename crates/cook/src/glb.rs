@@ -370,8 +370,9 @@ pub fn cook(source: &Source, format: Format) -> Result<Made, String> {
             Value::Null => format!("the image {index}: {error}"),
             name => format!("the image {name}: {error}"),
         };
-        let cooked = texture::cook(&bytes, role, format).map_err(failed)?;
+        let image = image::load_from_memory(&bytes).map_err(|error| failed(error.to_string()))?;
         drop(bytes);
+        let cooked = texture::cook(image.into_rgba8(), role, Some(format)).map_err(failed)?;
         let view = kitchen.add_view(&cooked, json!({}));
         images.push(json!({"mimeType": "image/ktx2", "bufferView": view}));
     }

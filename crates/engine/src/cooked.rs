@@ -28,6 +28,14 @@ const FORMATS: [(CompressedImageFormats, Format); 2] = [
     (CompressedImageFormats::ASTC_LDR, Format::Astc),
 ];
 
+/// How the pictures for a GPU are to be cooked, if it takes any cooked ones.
+pub fn format(support: CompressedImageFormats) -> Option<Format> {
+    let mut formats = FORMATS.iter();
+    formats
+        .find(|(needs, _)| support.contains(*needs))
+        .map(|(_, format)| *format)
+}
+
 /// Stands in for Bevy's own plugin, with a loader that knows of cooked files.
 pub struct CookedPlugin;
 
@@ -60,16 +68,14 @@ impl Plugin for CookedPlugin {
         };
         let project = world.resource::<Project>().0.clone();
         let draws = world.contains_resource::<Drawing>();
-        let format = FORMATS.iter().find(|(needs, _)| support.contains(*needs));
-        let kitchen = format.map(|(_, format)| {
+        let kitchen = format(support).map(|format| {
             let (orders, asked) = channel();
             let (tell, done) = channel();
             let kitchen = Kitchen {
                 project: project.clone(),
-                format: *format,
+                format,
                 orders,
             };
-            let format = *format;
             // One that is there for a single picture would end before a model is cooked.
             if !draws {
                 thread::spawn(move || work(project, format, asked, tell));

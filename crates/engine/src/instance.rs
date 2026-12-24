@@ -156,6 +156,8 @@ struct Template {
     files: BTreeSet<String>,
     /// A model's animations.
     clips: Vec<Arc<Clip>>,
+    /// What a model calls its materials.
+    materials: Vec<String>,
     /// Keeps what a model looks like loaded while the scene may need it.
     _look: Option<Handle<Gltf>>,
     /// Why its newest version can't be read. What stands in the scene is still the last good one.
@@ -182,6 +184,11 @@ impl Templates {
     /// The animations of a file, if it is in use.
     pub fn clips(&self, file: &str) -> Option<&[Arc<Clip>]> {
         Some(&self.read.get(file)?.clips)
+    }
+
+    /// What a model's file calls its materials, if it is in use.
+    pub fn materials(&self, file: &str) -> Option<&[String]> {
+        Some(&self.read.get(file)?.materials)
     }
 
     pub fn has_node(&self, file: &str, key: Id) -> bool {
@@ -250,20 +257,25 @@ impl Templates {
             self.stamps.insert(file.into(), stamp(source.project, file));
             let within = |error| format!("{}: {error}", above.join(" > "));
             let mut files = BTreeSet::from([file.to_owned()]);
-            let (records, clips, look) = if model::is_model(file) {
+            let (records, clips, materials, look) = if model::is_model(file) {
                 let model = model::read(file, source).map_err(within)?;
                 for beside in model.beside {
                     let stamp = stamp(source.project, &beside);
                     self.stamps.insert(beside.clone(), stamp);
                     files.insert(beside);
                 }
-                (model.records, model.clips, Some(model.look))
+                (
+                    model.records,
+                    model.clips,
+                    model.materials,
+                    Some(model.look),
+                )
             } else {
                 let text = fs::read_to_string(source.project.join(file));
                 let records = (text.map_err(|error| error.to_string()))
                     .and_then(|text| scene::from_text(&text, source.kinds, source.registry, 0))
                     .map_err(within)?;
-                (records, Vec::new(), None)
+                (records, Vec::new(), Vec::new(), None)
             };
             for saved in records.values() {
                 if let Some(Saved::Own(record)) = saved
@@ -288,6 +300,7 @@ impl Templates {
                 records: placed.map(part).collect(),
                 files,
                 clips,
+                materials,
                 _look: look.clone(),
                 trouble: None,
             };
