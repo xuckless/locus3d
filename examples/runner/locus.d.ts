@@ -145,6 +145,7 @@ declare module "locus" {
     "Follow": Follow;
     "Footing": Footing;
     "Instance": string;
+    "Jiggle": Jiggle;
     "Joint": Joint;
     "Lens": Lens;
     "Mass": number;
@@ -192,6 +193,7 @@ declare module "locus" {
   export type Camera3dDepthLoadOp = { Clear: number } | "Load";
   export type Cell = { x: number; z: number };
   export type Cells = { size: number; reach: number };
+  export type Chain = { bone: string; swings: number; damping: number; gravity: number; bend: number; radius: number };
   export type Character = { speed: number; crouch_speed: number; air_speed: number; acceleration: number; air_acceleration: number; jump_height: number; steepest_slope: number; step_height: number; ground_hold: number; crouch_height: number; push_force: number; turn_speed: number; coyote_time: number; jump_buffer: number };
   export type Color = { Srgba: Srgba } | { LinearRgba: LinearRgba } | { Hsla: Hsla } | { Hsva: Hsva } | { Hwba: Hwba } | { Laba: Laba } | { Lcha: Lcha } | { Oklaba: Oklaba } | { Oklcha: Oklcha } | { Xyza: Xyza } | { Okhsla: Okhsla } | { Okhsva: Okhsva } | { Okhwba: Okhwba };
   export type Connection = { signal: string; target: number; function: string };
@@ -219,6 +221,7 @@ declare module "locus" {
   export type Hsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Hsva = { hue: number; saturation: number; value: number; alpha: number };
   export type Hwba = { hue: number; whiteness: number; blackness: number; alpha: number };
+  export type Jiggle = { chains: Array<Chain> };
   export type Joint = { min: Vec3; max: Vec3 };
   export type Laba = { lightness: number; a: number; b: number; alpha: number };
   export type Layer = { material: string; color: string; normal: string; roughness: string; tint: Color; rough: number; tile: number };
