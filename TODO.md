@@ -39,7 +39,9 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 ## Phase 2: Blender bridge and asset cooker
 
 - [x] Blender add-on (`blender/`): export on save and headless, the engine's components edited on objects
-- [ ] The engine's half: `assets/` watched, components read from models, a model's nodes as entities, `Solid` from a mesh
+- [x] The engine's half: a new version of a model shows at once, also mid-game; components read from models, a model's nodes as entities, `Solid` from a mesh, animations by name
+- [ ] Models in the editor: their nodes in the tree, their animations in the inspector
+- [ ] Which way a node faces: only the whole model is turned to the engine's forward (-Z); a script on a node goes forward along +Z
 - [ ] Live link: an object dragged in Blender moves in the running game
 - [ ] Cooker daemon: file watching, glTF to zero-copy blobs (interleaved vertices, meshlets, bone matrices, BVH), BC7 and ASTC textures, hot reload
 - [ ] Principled BSDF to OpenPBR/MaterialX; unsupported nodes baked to textures
