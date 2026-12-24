@@ -165,7 +165,8 @@ pub enum Command {
         file: String,
         #[serde(default)]
         at: Option<[f32; 3]>,
-        /// Fields of a `Sound`, such as {"volume": 0.5, "chance": 0.1}. What is left out has its default.
+        /// Fields of a `Sound`, such as {"volume": 0.5, "chance": 0.1}. What is left out has its default. And in `by` the id
+        /// of who makes it, so that those with `Senses` hear that one.
         #[serde(default)]
         with: Value,
     },

@@ -87,7 +87,7 @@ pub fn animate(entity: Id, parameters: &[(&str, f32)]) -> Result<()> {
 /// Plays an effect file once, such as "effects/sparks.effect.json", at a place and with its Y along a direction.
 pub use effects::burst;
 /// Plays a sound file once, such as "sounds/hit.wav": at a place, or without one everywhere alike. `with` has fields of a
-/// Sound, such as `json!({"volume": 0.5})`.
+/// Sound, such as `json!({"volume": 0.5})`, and in `by` the id of who makes it, so that those with Senses hear that one.
 pub fn play_sound(file: &str, at: Option<Vec3>, with: impl Serialize) -> Result<()> {
     sounds::play(file, at, &text(with)?)
 }

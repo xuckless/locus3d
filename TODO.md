@@ -118,8 +118,7 @@ Begun: terrain and sky (branch `world`).
 
 - [x] Navmesh (navmesh-rs, Recast and Detour in Rust): made in the background from what is solid and from terrain, by tile, and anew where the world changed; areas with a cost, links for jumps and doors, several sizes of walker; shown in the editor
 - [x] Finding a way and avoiding each other (after DetourCrowd), steering the same `Steer` as a player; crowds
-- [x] Senses: sight by cone and ray, touch; what was noticed is remembered and fades
-- [ ] Hearing, from the sounds that play
+- [x] Senses: sight by cone and ray, touch, and hearing, from the sounds that play; what was noticed is remembered and fades
 - [x] Behaviour as files: trees and utility scores, with actions and conditions in scripts; what an NPC thinks can be read by a command and seen in the editor; the same in every run
 - [ ] Local models, in a process of their own, never waited for by a tick: dialogue as a stream, choosing among actions that exist, vision; answers recorded, so that a playtest repeats without a model; works without any model, and none is shipped or fetched unasked. Built and tested with a stand-in that answers from a file, and llama.cpp's server as far as it goes without a model (b13683: it starts, takes our key only, and says why a file is no model). Not tested, as no model is there: that a real one loads and streams, keeps to the grammar of its choices, takes a picture, stops when nobody listens, and what it takes of memory beside a game. On Android there are only recorded answers yet
 - [x] Staging, after ArtCraft's idea and without its code, which is for Three.js: limbs that reach, poses as files, mirrored and in part; sockets where the pieces of a kit meet, steps for the gizmo, things put down on what is below, a scene file made of what was put together; looking through a camera, framing by the kind of shot, and `Shots` that cut between cameras. In the editor and by commands

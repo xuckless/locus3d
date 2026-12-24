@@ -1,5 +1,5 @@
-//! What one notices of others: by sight, through a cone that nothing solid is in the way of, and by touch. It remembers
-//! where they were, and forgets.
+//! What one notices of others: by sight, through a cone that nothing solid is in the way of, by touch, and by the sounds that
+//! they make. It remembers where they were, and forgets.
 //!
 //! Each one looks a few times a second, in the ticks that its id gives it, all side by side from how things are at the end
 //! of the tick, so that the same game notices the same. Places are in the world, which is where the engine's zero can't
@@ -26,13 +26,15 @@ use crate::mode::Game;
 use crate::nav::Lines;
 use crate::origin::{Origin, true_place};
 use crate::signal;
+use crate::sound::{self, Noise, Sounds};
 
 /// Ticks between two looks.
-const EVERY: u64 = 4;
+pub const EVERY: u64 = 4;
 const PAUSE: f32 = EVERY as f32 / TICK_HZ as f32;
 
 /// Notices those with a `Presence`, and writes into `Noticed` who and where. Its signals, with the other's id: "noticed",
-/// "unseen" when it neither sees nor touches one any more that it had noticed, "forgotten".
+/// "unseen" when it neither sees nor touches one any more that it had noticed, "forgotten", and "heard" when it hears one of
+/// whom it knew nothing new for a second.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
 #[type_path = "locus"]
@@ -44,9 +46,12 @@ pub struct Senses {
     pub cone: f32,
     /// Where its eyes are, as seen from this entity. They look along its -Z.
     pub eyes: Vec3,
+    /// From which part of its `reach` it hears a sound that one with a `Presence` makes; behind a wall from less. 0 is deaf. It
+    /// then knows the place, but is not sure of it before it sees or touches it.
+    pub hearing: f32,
     /// Seconds until it notices what is near and in full view. Far away or half hidden it takes longer.
     pub reaction: f32,
-    /// Seconds until it has forgotten one that it neither sees nor touches.
+    /// Seconds until it has forgotten one that it neither sees, hears nor touches.
     pub memory: f32,
     /// The sides that it notices. None: all.
     pub sides: Vec<String>,
@@ -58,6 +63,7 @@ impl Default for Senses {
             sight: 20.0,
             cone: 110.0,
             eyes: vec3(0.0, 0.7, 0.0),
+            hearing: 1.0,
             reaction: 0.3,
             memory: 10.0,
             sides: Vec::new(),
@@ -103,7 +109,7 @@ pub struct Notice {
     pub state: NoticeState,
     /// The last sense that told of it.
     pub by: Sense,
-    /// From 0 to 1. It grows while it is seen and goes down again after that.
+    /// From 0 to 1. It grows while it is seen and goes down again after that. By hearing alone it is at most 0.9.
     pub certainty: f32,
     /// Where in the world it was last.
     pub place: Vec3,
@@ -133,6 +139,7 @@ pub enum Sense {
     #[default]
     Sight,
     Touch,
+    Hearing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,13 +164,17 @@ pub fn check_senses(senses: &mut Senses) -> Result<(), String> {
     let Senses {
         sight,
         cone,
+        hearing,
         reaction,
         memory,
         ..
     } = *senses;
-    (sight >= 0.0 && (0.0..=360.0).contains(&cone) && reaction >= 0.0 && memory > 0.0)
-        .then_some(())
-        .ok_or("sight and reaction are not below zero, memory is above, cone is 0 to 360".into())
+    let is_right = [sight, hearing, reaction].iter().all(|value| *value >= 0.0)
+        && (0.0..=360.0).contains(&cone)
+        && memory > 0.0;
+    (is_right.then_some(())).ok_or(
+        "sight, hearing and reaction are not below zero, memory is above, cone is 0 to 360".into(),
+    )
 }
 
 pub fn check_presence(presence: &mut Presence) -> Result<(), String> {
@@ -275,6 +286,8 @@ fn present(world: &mut World) -> Vec<Seen> {
 
 /// One look around.
 fn sense(world: &World, space: &SpatialQuery, watcher: &Watcher, all: &[Seen]) -> News {
+    /// Steps follow each other: only what comes after so many seconds without news is told of as heard.
+    const NEWS: f32 = 1.0;
     let senses = &watcher.senses;
     let mut notices = watcher.noticed.0.clone();
     let mut told = Vec::new();
@@ -288,21 +301,24 @@ fn sense(world: &World, space: &SpatialQuery, watcher: &Watcher, all: &[Seen]) -
     };
     for seen in all.iter().filter(wanted) {
         let pair = (watcher.id.min(seen.id), watcher.id.max(seen.id));
-        let (by, gain) = match signal::touching(world).binary_search(&pair) {
-            Ok(_) => (Sense::Touch, 1.0),
-            Err(_) => {
-                let part = sees(world, space, watcher, &own, seen);
-                let far = watcher.eyes.distance(seen.middle) as f32;
-                let near = 1.0 - 0.8 * far / senses.sight.max(0.01);
-                (
-                    Sense::Sight,
-                    part * near * PAUSE / senses.reaction.max(0.001),
-                )
-            }
+        let touches = signal::touching(world).binary_search(&pair).is_ok();
+        let gain = if touches {
+            1.0
+        } else {
+            let part = sees(world, space, watcher, &own, seen);
+            let far = watcher.eyes.distance(seen.middle) as f32;
+            let near = 1.0 - 0.8 * far / senses.sight.max(0.01);
+            part * near * PAUSE / senses.reaction.max(0.001)
         };
-        if gain <= 0.0 {
+        let (by, gain, place) = if touches {
+            (Sense::Touch, gain, seen.middle)
+        } else if gain > 0.0 {
+            (Sense::Sight, gain, seen.middle)
+        } else if let Some((certainty, place)) = hears(world, space, watcher, &own, seen.id) {
+            (Sense::Hearing, certainty, place)
+        } else {
             continue;
-        }
+        };
         let known = notices.iter().position(|notice| notice.entity == seen.id.0);
         let at = known.unwrap_or_else(|| {
             notices.push(Notice {
@@ -312,18 +328,29 @@ fn sense(world: &World, space: &SpatialQuery, watcher: &Watcher, all: &[Seen]) -
             notices.len() - 1
         });
         let notice = &mut notices[at];
-        notice.certainty = match notice.state {
+        if by == Sense::Hearing && (known.is_none() || notice.age >= NEWS) {
+            told.push(("heard", notice.entity));
+        }
+        notice.certainty = match (by, notice.state) {
+            (Sense::Hearing, _) => notice.certainty.max(gain),
             // It knows it again at once.
-            NoticeState::Remembered => 1.0,
+            (_, NoticeState::Remembered) => 1.0,
             _ => (notice.certainty + gain).min(1.0),
         };
         notice.by = by;
         notice.side.clone_from(&seen.presence.side);
-        notice.place = seen.middle.as_vec3();
-        notice.velocity = seen.velocity;
+        notice.place = place.as_vec3();
+        notice.velocity = match by {
+            Sense::Hearing => Vec3::ZERO,
+            _ => seen.velocity,
+        };
         notice.age = 0.0;
-        if notice.certainty >= 1.0 {
-            let (state, signal) = next(notice.state, Step::Sure);
+        let step = match by {
+            Sense::Hearing => Some(Step::Gone),
+            _ => (notice.certainty >= 1.0).then_some(Step::Sure),
+        };
+        if let Some(step) = step {
+            let (state, signal) = next(notice.state, step);
             notice.state = state;
             told.extend(signal.map(|signal| (signal, notice.entity)));
         }
@@ -346,6 +373,36 @@ fn sense(world: &World, space: &SpatialQuery, watcher: &Watcher, all: &[Seen]) -
         order.then(a.entity.cmp(&b.entity))
     });
     (Noticed(notices), told)
+}
+
+/// How certain the sounds that one makes let it be, and from where the clearest comes.
+fn hears(
+    world: &World,
+    space: &SpatialQuery,
+    watcher: &Watcher,
+    own: &SpatialQueryFilter,
+    maker: Id,
+) -> Option<(f32, DVec3)> {
+    /// How certain it is of the faintest and the clearest.
+    const CERTAIN: [f32; 2] = [0.3, 0.9];
+    let origin = world.resource::<Origin>().0.as_dvec3();
+    let clear = |noise: &Noise| {
+        let far = watcher.eyes.distance(noise.at) as f32;
+        let reach = noise.reach * watcher.senses.hearing;
+        let clear = |reach: f32| (far < reach).then(|| 1.0 - far / reach);
+        let way = [watcher.eyes, noise.at].map(|place| (place - origin).as_vec3());
+        clear(reach)?;
+        match noise.muffles && sound::is_wall_between(world, space, own, way, Some(maker)) {
+            true => clear(reach * sound::THROUGH),
+            false => clear(reach),
+        }
+    };
+    let noises = world.resource::<Sounds>().noises().iter();
+    noises
+        .filter(|noise| noise.maker == maker)
+        .filter_map(|noise| Some((clear(noise)?, noise.at)))
+        .max_by(|(a, _), (b, _)| a.total_cmp(b))
+        .map(|(clear, at)| (CERTAIN[0].lerp(CERTAIN[1], clear), at))
 }
 
 /// How much of it is in view, from 0 to 1.

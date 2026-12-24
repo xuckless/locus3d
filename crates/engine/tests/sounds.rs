@@ -2,38 +2,19 @@
 //! Nothing here plays aloud.
 
 mod common;
+#[path = "common/tone.rs"]
+mod tone;
 
 use std::fs;
 use std::path::Path;
 
 use common::Engine;
-use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
+use hound::WavReader;
 use locus_engine::script::Project;
 use locus_protocol::{Bus, CommandError, Id, Mode, Reply, Sounds};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-
-/// Half a second of a tone with many overtones, so that a wall has something to take.
-const TONE: &str = "sounds/tone.wav";
-const HERTZ: f32 = 300.0;
-
-fn put(project: &Path, file: &str, seconds: f32) {
-    let file = project.join("assets").join(file);
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let spec = WavSpec {
-        channels: 1,
-        sample_rate: 24_000,
-        bits_per_sample: 16,
-        sample_format: SampleFormat::Int,
-    };
-    let mut wav = WavWriter::create(file, spec).unwrap();
-    for sample in 0..(seconds * 24_000.0) as u32 {
-        let turn = (sample as f32 * HERTZ / 24_000.0).fract();
-        wav.write_sample(if turn < 0.5 { 12_000_i16 } else { -12_000 })
-            .unwrap();
-    }
-    wav.finalize().unwrap();
-}
+use tone::{HERTZ, TONE, put};
 
 /// With a camera in the middle that looks along -Z.
 fn engine() -> (Engine, TempDir) {

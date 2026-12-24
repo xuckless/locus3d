@@ -1,16 +1,20 @@
-//! What one notices: in its cone and not behind something solid, sooner when near and in full view, by touch from behind;
-//! how it remembers and forgets, and what it tells.
+//! What one notices: in its cone and not behind something solid, sooner when near and in full view, by touch from behind, by
+//! the sounds that others make; how it remembers and forgets, and what it tells.
 
 mod common;
 #[path = "common/ear.rs"]
 mod ear;
+#[path = "common/tone.rs"]
+mod tone;
 
 use common::Engine;
 use ear::Ear;
-use locus_protocol::Id;
+use locus_engine::script::Project;
+use locus_protocol::{CommandError, Id};
 use serde_json::{Value, json};
+use tone::{TONE, put};
 
-static SIGNALS: [&str; 3] = ["noticed", "unseen", "forgotten"];
+static SIGNALS: [&str; 4] = ["noticed", "unseen", "forgotten", "heard"];
 
 fn body(components: Value, at: [f32; 3]) -> Value {
     let mut body = json!({
@@ -34,6 +38,8 @@ impl Stage {
     fn new(senses: Value, others: &[Value]) -> (Self, Vec<Id>) {
         let mut engine = Engine::new();
         let ear = Ear::new(&mut engine, &SIGNALS);
+        // Shorter than the time between two looks.
+        put(&engine.0.world().resource::<Project>().0, TONE, 0.02);
         let watcher = body(
             json!({"Senses": senses, "Connections": ear.connections()}),
             [0.0; 3],
@@ -217,6 +223,153 @@ fn it_feels_who_touches_it() {
 }
 
 #[test]
+fn it_hears_the_sounds_of_others() {
+    let behind = [0.0, 0.0, 8.0];
+    let loud = |sound: Value| {
+        let mut all = json!({"file": TONE, "looped": true, "reach": 20});
+        let fields = all.as_object_mut().unwrap();
+        fields.extend(sound.as_object().unwrap().clone());
+        body(
+            json!({"Presence": {"side": "player"}, "Sound": all}),
+            behind,
+        )
+    };
+    let wall = json!({"Solid": {"Of": {"Cuboid": {"size": [9, 9, 0.5]}}}, "RigidBody": "Static", "Transform": {"translation": [0, 0, 4]}});
+    let mut fire = loud(json!({}));
+    fire.as_object_mut().unwrap().remove("Presence");
+    // Who sounds, with what else is there, the senses, and how certain it is of it then, in hundredths.
+    let rows = [
+        ("near", vec![loud(json!({}))], json!({}), Some(65..67)),
+        (
+            "far",
+            vec![loud(json!({"reach": 8.2}))],
+            json!({}),
+            Some(30..32),
+        ),
+        ("too far", vec![loud(json!({"reach": 7}))], json!({}), None),
+        (
+            "too quiet",
+            vec![loud(json!({"volume": 0.3}))],
+            json!({}),
+            None,
+        ),
+        ("music", vec![loud(json!({"reach": 0}))], json!({}), None),
+        ("off", vec![loud(json!({"on": false}))], json!({}), None),
+        (
+            "sharp ears",
+            vec![loud(json!({"reach": 7}))],
+            json!({"hearing": 2}),
+            Some(55..57),
+        ),
+        ("deaf", vec![loud(json!({}))], json!({"hearing": 0}), None),
+        (
+            "of another side",
+            vec![loud(json!({}))],
+            json!({"sides": ["guards"]}),
+            None,
+        ),
+        ("a fire", vec![fire], json!({}), None),
+        (
+            "behind a wall",
+            vec![loud(json!({"reach": 16})), wall.clone()],
+            json!({}),
+            None,
+        ),
+        (
+            "loud behind it",
+            vec![loud(json!({"reach": 60})), wall.clone()],
+            json!({}),
+            Some(70..73),
+        ),
+        (
+            "through it",
+            vec![loud(json!({"reach": 16, "muffles": false})), wall],
+            json!({}),
+            Some(59..61),
+        ),
+    ];
+    for (what, others, senses, expected) in rows {
+        let (mut stage, others) = Stage::new(senses, &others);
+        stage.step(90);
+        let heard = stage.ear.heard(&mut stage.engine);
+        let noticed = stage.noticed();
+        let Some(expected) = expected else {
+            assert_eq!((heard.as_str(), noticed.len()), ("", 0), "{what}");
+            continue;
+        };
+        assert_eq!(heard, format!("heard:{}", others[0].0), "{what}");
+        let certainty = noticed[0]["certainty"].as_f64().unwrap() * 100.0;
+        assert!(
+            expected.contains(&(certainty as i32)),
+            "{what}: {certainty}"
+        );
+        assert_eq!(
+            [
+                &noticed[0]["state"],
+                &noticed[0]["by"],
+                &noticed[0]["place"]
+            ],
+            [&json!("Suspected"), &json!("Hearing"), &json!(behind)],
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn it_hears_a_step_whenever_that_is_and_whose_it_is() {
+    let other = body(json!({"Presence": {}}), [0.0, 0.0, 9.0]);
+    let (mut stage, others) = Stage::new(json!({"memory": 60}), &[other]);
+    let id = others[0].0;
+    let play =
+        |with: Value| json!({"do": "play_sound", "file": TONE, "at": [2, 0, 5], "with": with});
+    stage.engine.call(play(json!({})));
+    stage.step(8);
+    assert_eq!(stage.noticed(), Vec::<Value>::new(), "nobody made it");
+    for ticks in [61, 62, 63, 64] {
+        stage.engine.call(play(json!({"by": id})));
+        stage.step(ticks + 8);
+    }
+    let heard = vec![format!("heard:{id}"); 4].join(" ");
+    assert_eq!(stage.ear.heard(&mut stage.engine), heard);
+    assert_eq!(stage.noticed()[0]["place"], json!([2.0, 0.0, 5.0]));
+    let nobody = stage.engine.refused(play(json!({"by": 999})));
+    assert_eq!(nobody, CommandError::NoEntity(Id(999)));
+}
+
+#[test]
+fn it_goes_on_hearing_whom_it_no_longer_sees() {
+    let sound = json!({"file": TONE, "looped": true});
+    let other = body(json!({"Presence": {}}), [0.0, 0.0, -5.0]);
+    let (mut stage, others) = Stage::new(json!({"memory": 1}), &[other]);
+    // Hung below it, as steps are below a character.
+    stage
+        .engine
+        .call(json!({"do": "spawn", "parent": others[0], "components": {"Sound": sound}}));
+    stage.step(60);
+    assert_eq!(stage.noticed()[0]["by"], "Sight");
+    stage.put(others[0], [0.0, 0.0, 9.0]);
+    stage.step(120);
+    let noticed = stage.noticed();
+    assert_eq!(
+        [
+            &noticed[0]["state"],
+            &noticed[0]["by"],
+            &noticed[0]["place"]
+        ],
+        [
+            &json!("Remembered"),
+            &json!("Hearing"),
+            &json!([0.0, 0.0, 9.0])
+        ]
+    );
+    let id = others[0].0;
+    assert_eq!(
+        stage.ear.heard(&mut stage.engine),
+        format!("noticed:{id} unseen:{id}")
+    );
+}
+
+#[test]
 fn it_repeats_to_the_tick() {
     let others: Vec<Value> = (0..12)
         .map(|at| {
@@ -324,6 +477,7 @@ fn what_no_senses_can_be_is_refused() {
     for wrong in [
         json!({"Senses": {"cone": 361}}),
         json!({"Senses": {"sight": -1}}),
+        json!({"Senses": {"hearing": -1}}),
         json!({"Senses": {"memory": 0}}),
         json!({"Presence": {"visible": 1.5}}),
     ] {
