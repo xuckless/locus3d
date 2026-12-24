@@ -60,7 +60,7 @@ pub fn is_under_pointer(world: &World) -> bool {
         .is_some()
 }
 
-fn follow(world: &mut World) {
+pub fn follow(world: &mut World) {
     let active = world.resource::<TransformGizmoState>().active;
     let Ok(grip) = world.query_filtered::<Entity, With<Grip>>().single(world) else {
         return;

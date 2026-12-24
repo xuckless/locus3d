@@ -8,6 +8,7 @@ use std::f32::consts::FRAC_1_SQRT_2;
 use std::fs;
 
 use bevy::mesh::morph::MorphWeights;
+use bevy::prelude::{GlobalTransform, Name};
 use common::Engine;
 use locus_engine::script::Project;
 use locus_protocol::{CommandError, Id, Reply};
@@ -299,6 +300,49 @@ fn the_pose_follows_from_the_tick() {
             assert_eq!(stage.pose(), REST, "{animation} stopped");
         }
     }
+}
+
+#[test]
+fn a_pose_to_look_at_is_seen_and_changes_nothing() {
+    let mut stage = Stage::new(json!({}));
+    let puppet = stage.puppet;
+    let look = json!({"do": "look", "from": {"eye": [0, 0, 9], "at": [0, 0, 0]}});
+    stage.engine.call(look.clone());
+    let (scene, status) = (stage.engine.scene(), stage.engine.status());
+    let rows = [
+        (json!({"animation": "Slide"}), -1.0, 0.25),
+        (json!({"animation": "Slide", "seconds": 0.75}), 0.0, 0.25),
+        (json!({"animation": "Slide", "seconds": 9}), 1.0, 0.25),
+        (json!({"animation": "Smile", "seconds": 0.75}), 5.0, 0.75),
+        (json!({}), 5.0, 0.25),
+    ];
+    let mut arms = (stage.engine.0.world_mut()).query::<(&Name, &GlobalTransform)>();
+    let mut weights = stage.engine.0.world_mut().query::<&MorphWeights>();
+    for (mut row, x, weight) in rows {
+        (row["do"], row["id"]) = (json!("pose"), json!(puppet));
+        stage.engine.call(row.clone());
+        // It waits until every place is worked out.
+        stage.engine.call(look.clone());
+        stage.engine.0.update();
+        let world = stage.engine.0.world();
+        let arm = arms.iter(world).find(|(name, _)| name.as_str() == "Arm");
+        // The engine looks the other way than glTF.
+        let seen = -arm.unwrap().1.translation().x;
+        assert!((seen - x).abs() < 1e-5, "{row}: {seen}");
+        assert_eq!(weights.single(world).unwrap().weights()[0], weight, "{row}");
+        assert_eq!(stage.engine.scene(), scene, "{row}");
+        assert_eq!(stage.engine.status(), status, "{row}");
+    }
+    let pose = |animation: &str| json!({"do": "pose", "id": puppet, "animation": animation});
+    let error = stage.engine.refused(pose("Jump")).to_string();
+    assert!(error.contains(r#"there are ["Slide", "Smile"]"#), "{error}");
+    // A game begins from the scene.
+    stage.engine.call(pose("Slide"));
+    stage.engine.call(json!({"do": "pause"}));
+    assert_eq!(stage.pose(), REST);
+    stage.engine.call(json!({"do": "stop"}));
+    stage.engine.0.update();
+    assert_eq!(stage.pose(), REST);
 }
 
 #[test]
@@ -642,6 +686,42 @@ fn a_graph_that_makes_no_sense_is_refused() {
     }
     fs::write(&file, moves().to_string()).unwrap();
     stage.engine.call(plays);
+    let mut wrong = |text: String| {
+        fs::write(&file, text).unwrap();
+        let Reply::Graphs(graphs) = stage.engine.call(json!({"do": "graphs"})) else {
+            panic!("a list of graphs");
+        };
+        assert_eq!(graphs.len(), 1);
+        assert_eq!(
+            (graphs[0].file.as_str(), &graphs[0].entities[..]),
+            ("graph.json", &[puppet][..])
+        );
+        (graphs[0].error.clone()).map(|error| (error.line, error.column, error.text))
+    };
+    let lines = |state: &str| {
+        format!("{{\"layers\": [\n  {{\"name\": \"a\", \"states\": [\n    {state}\n  ]}}\n]}}")
+    };
+    let rows = [
+        (
+            lines(r#"{"name": "Go", "lop": true}"#),
+            3,
+            24,
+            "unknown field",
+        ),
+        (lines(r#"{"name": "Go", "speed": -1}"#), 3, 14, "0 or more"),
+        (
+            lines(r#"{"name": "Go", "actions": [{"action": "Hop"}]}"#),
+            3,
+            43,
+            "no animation \"Hop\"",
+        ),
+    ];
+    for (text, line, column, reason) in rows {
+        let (at, across, said) = wrong(text).expect(reason);
+        assert_eq!((at, across), (Some(line), Some(column)), "{said}");
+        assert!(said.contains(reason), "{said}");
+    }
+    assert_eq!(wrong(moves().to_string()), None);
     let animate =
         |parameters: Value| json!({"do": "animate", "id": puppet, "parameters": parameters});
     let error = stage

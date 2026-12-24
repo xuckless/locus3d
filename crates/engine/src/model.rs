@@ -37,7 +37,7 @@ use crate::{cooked, execute, shape};
 pub struct Model(pub String);
 
 /// Where models are, in the project.
-const ASSETS: &str = "assets/";
+pub const ASSETS: &str = "assets/";
 /// The object in a node's extras that holds the engine's components, as the Blender add-on writes it.
 const COMPONENTS: &str = "locus";
 /// What a node says by itself.

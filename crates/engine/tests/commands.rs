@@ -64,6 +64,8 @@ fn every_command_in_every_mode() {
         (json!({"do": "scripts"}), ALWAYS),
         (json!({"do": "connections"}), ALWAYS),
         (json!({"do": "animations", "id": 0}), ALWAYS),
+        (json!({"do": "pose", "id": 0}), EDIT),
+        (json!({"do": "graphs"}), ALWAYS),
         (
             json!({"do": "query", "with": ["Shape"], "fetch": ["Shape"]}),
             ALWAYS,
@@ -85,6 +87,8 @@ fn every_command_in_every_mode() {
         ),
         (json!({"do": "animate", "id": 0, "parameters": {}}), ALWAYS),
         (json!({"do": "reparent", "id": 1}), ALWAYS),
+        // The entity is the scene's own, which has no file to go back to.
+        (json!({"do": "revert", "id": 0}), ALWAYS),
         (json!({"do": "batch", "edits": [{"do": "spawn"}]}), ALWAYS),
         (json!({"do": "undo"}), EDIT),
         (json!({"do": "redo"}), EDIT),
@@ -124,8 +128,11 @@ fn every_command_in_every_mode() {
             json!({"do": "screenshot", "path": dir.path().join("a.png")}),
             ALWAYS,
         ),
+        (json!({"do": "preview", "file": "scenes/none.bsn"}), ALWAYS),
         (json!({"do": "quit"}), ALWAYS),
     ];
+    // These are refused in every mode, for reasons of their own.
+    const REFUSED: [&str; 4] = ["screenshot", "focus", "revert", "preview"];
     let schema = schema_for!(Command).to_value();
     let all: BTreeSet<&str> = (schema["oneOf"].as_array().unwrap().iter())
         .map(|of| of["properties"]["do"]["const"].as_str().unwrap())
@@ -161,9 +168,15 @@ fn every_command_in_every_mode() {
             engine.call(json!({"do": "undo"}));
             engine.enter(mode);
             let answer = engine.ask(command(row.clone()));
-            match (row["do"] == "screenshot" || row["do"] == "focus", works) {
+            let refused = REFUSED.contains(&row["do"].as_str().unwrap());
+            match (refused, works) {
                 (true, _) => assert!(
-                    matches!(answer, Err(CommandError::NoView(_))),
+                    matches!(
+                        answer,
+                        Err(CommandError::NoView(_)
+                            | CommandError::BadValue(_)
+                            | CommandError::File(_))
+                    ),
                     "{row} in {mode:?}: {answer:?}"
                 ),
                 (_, true) => assert!(answer.is_ok(), "{row} in {mode:?}: {answer:?}"),

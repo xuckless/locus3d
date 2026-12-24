@@ -196,6 +196,7 @@ pub mod tests {
                     parent: parent.map(Id),
                     name: None,
                     components: Components::new(),
+                    changed: Vec::new(),
                 })
                 .collect(),
             ..Known::default()

@@ -11,6 +11,7 @@ locus start scenes/main.bsn                # an engine that stays; prints its so
 locus do '{"do": "query", "fetch": ["Transform"]}'    # every entity: id, name, place
 locus do '{"do": "look"}'                  # what the camera sees, in words
 locus do '{"do": "screenshot", "path": "view.png", "from": {"eye": [6, 4, 8], "at": [0, 0, 0]}}'
+locus do '{"do": "preview", "file": "scenes/coin.bsn"}'     # a small picture of a scene or model file
 locus do '{"do": "spawn", "components": {"Name": "Crate", "Shape": {}, "Solid": "AsSeen", "RigidBody": "Dynamic", "Transform": {"translation": [3, 2, 0]}}}'
 locus do '{"do": "set", "id": 2, "component": "Transform", "path": "translation.z", "value": -2.5}'
 locus do '{"do": "undo"}'
@@ -62,9 +63,9 @@ A `Character` walks: up steps and slopes, along walls, on what moves. How fast, 
 
 An `Environment`, on one entity, is what is around the scene: a sky from `sky` over `horizon` to `ground` that also gives light (`brightness`), and how the cameras take it in, with `exposure` (11 for the default sun, 7 for a room; one more is half as bright), `tone`, `contrast`, `saturation`, `occlusion` and `edges`. A picture that is burnt out or too dark needs another `exposure`, not other lights. A scene without one has the default.
 
-An `Instance` shows another scene file below its entity: `{"Instance": "scenes/coin.bsn"}`. A change of that file shows wherever it stands. `query` gives the ids of what is in it; changes you make there are kept in the scene around it.
+An `Instance` shows another scene file below its entity: `{"Instance": "scenes/coin.bsn"}`. A change of that file shows wherever it stands. `query` gives the ids of what is in it; changes you make there are kept in the scene around it. `get` says in `changed` which components differ from the file, and `revert` takes them back to it.
 
-A `Model` does the same with a glTF file in `assets/`: `{"Model": "models/tree.glb"}`. Each save from Blender shows at once, also while the game runs. A mesh is `Solid` with `AsSeen`, and `animations` lists what the model can play. Bones and objects of the model move as entities: scripts read their `Transform`, and a `Solid` on one goes along. The engine has each model cooked in the background, in `.locus/`, so that it loads faster and takes less memory; nothing but that depends on it. `locus cook` does it for all models at once.
+A `Model` does the same with a glTF file in `assets/`: `{"Model": "models/tree.glb"}`. Each save from Blender shows at once, also while the game runs. A mesh is `Solid` with `AsSeen`, and `animations` lists what the model can play; `{"do": "pose", "id": 7, "animation": "Walk", "seconds": 0.4}` shows it at that moment, for a `screenshot`, while you edit, and changes nothing. Bones and objects of the model move as entities: scripts read their `Transform`, and a `Solid` on one goes along. The engine has each model cooked in the background, in `.locus/`, so that it loads faster and takes less memory; nothing but that depends on it. `locus cook` does it for all models at once.
 
 ## Animation
 
@@ -107,6 +108,7 @@ For a character, use an `AnimationGraph` in its place, `{"AnimationGraph": {"fil
 - A state plays one action, or mixes several by where the one or two parameters in `along` are between them. Mixed actions are stretched to one length: begin each with the same foot.
 - The first transition that fits is taken; without `from` it leads there from every other state. `when` takes `above` and `below`; all of it has to be so. `after` waits until that part of an action that is not `looped` is over. `in_step` goes on at the same part of the way.
 - A layer covers those before it, on its `bones` and all below them. A state without actions lets them through.
+- What is wrong with it, and where: `{"do": "graphs"}`. A graph that is broken goes on as it was before.
 - Where it is: `AnimationState`, whose `layers[0].playing[0].state` is the state of the first layer.
 
 An action that walks away from its place has root motion: with `"root_motion": "Entity"`, on an `Animation` or a state of the first layer, the entity goes that way instead of the mesh, and with `"Told"` only `velocity` and `turn` in `AnimationState` say it, for a script to use. The root is the topmost bone that the action moves.

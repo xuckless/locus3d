@@ -21,6 +21,7 @@ mod mode;
 pub mod model;
 mod picture;
 mod pointer;
+pub mod preview;
 pub mod scene;
 mod schema;
 pub mod script;
@@ -179,7 +180,13 @@ impl Plugin for EnginePlugin {
                 script::plugin,
                 signal::plugin,
                 instance::plugin,
-                (model::plugin, animation::plugin, feet::plugin),
+                (
+                    model::plugin,
+                    animation::plugin,
+                    animation::pose::plugin,
+                    feet::plugin,
+                    preview::plugin,
+                ),
                 server::plugin,
             ));
         app.author::<Name>()

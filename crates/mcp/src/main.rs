@@ -7,7 +7,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use image::{ImageFormat, ImageReader};
-use locus_protocol::Command;
+use locus_protocol::{Command, Reply};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, JsonObject,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
@@ -80,7 +80,12 @@ fn command(
         Command::Screenshot { path, .. } => Some(path.clone()),
         _ => None,
     };
-    let mut reply = json!(engines.send(command)?);
+    let reply = engines.send(command)?;
+    let shot = shot.or_else(|| match &reply {
+        Reply::Picture(path) => Some(path.clone()),
+        _ => None,
+    });
+    let mut reply = json!(reply);
     let Some(path) = shot else {
         return Ok(CallToolResult::structured(reply));
     };

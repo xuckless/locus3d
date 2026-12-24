@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use locus_protocol::{Command, CommandError, Id, Mode, Reply, Status, Tool, Type};
 
+use crate::animation::pose::{self, Posed};
 use crate::author::Authored;
 use crate::edit::{self, Gesture, History};
 use crate::look::{self, Selection};
@@ -15,7 +16,9 @@ use crate::mode::{self, Game, Order};
 use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
-use crate::{TICK_HZ, action, gizmo, input, instance, model, pointer, script, signal};
+use crate::{
+    TICK_HZ, action, gizmo, graph, input, instance, model, pointer, preview, script, signal,
+};
 
 pub type Answer = Result<Reply, CommandError>;
 /// Where an answer goes.
@@ -107,7 +110,7 @@ enum Progress {
 struct Desk {
     job: Option<(Job, u64, Caller)>,
     /// The `moment` of the world for which Bevy has worked out what follows from it. It does that late in each frame.
-    settled: Option<(u64, u64, u64)>,
+    settled: Option<Moment>,
 }
 
 pub fn plugin(app: &mut App) {
@@ -161,24 +164,28 @@ pub fn work(world: &mut World) {
     }
 }
 
-/// Whether a command has to wait for scripts that are being built, or models that are being loaded.
+/// Whether a command has to wait for what is made in the background: scripts, or the picture of a file.
 fn waits(world: &mut World, command: &Command) -> bool {
     match command {
         Command::Step { .. } => {
             world.resource::<Game>().mode() == Mode::Paused && !script::ready(world)
         }
         Command::Scripts {} | Command::Connections {} => !script::checked(world),
+        Command::Preview { file } => !preview::ready(world, file),
         _ => false,
     }
 }
 
 /// Differs whenever the scene does, or what its models look like.
-fn moment(world: &World) -> (u64, u64, u64) {
-    (
+type Moment = [u64; 4];
+
+fn moment(world: &World) -> Moment {
+    [
         world.resource::<History>().revision,
         world.resource::<Game>().tick(),
         world.resource::<model::Looks>().given,
-    )
+        world.resource::<Posed>().changes,
+    ]
 }
 
 fn go_on(world: &mut World, job: Job) -> Progress {
@@ -252,6 +259,13 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         Command::Scripts {} => Ok(Reply::Scripts(script::list(world))),
         Command::Connections {} => Ok(Reply::Connections(script::connections(world))),
         Command::Animations { id } => instance::animations(world, id).map(Reply::Animations),
+        Command::Pose {
+            id,
+            animation,
+            seconds,
+        } => done(pose::show(world, id, animation, seconds)),
+        Command::Graphs {} => Ok(Reply::Graphs(graph::list(world))),
+        Command::Preview { file } => preview::take(world, &file).map(Reply::Picture),
         Command::Emit { .. } if mode == Mode::Edit => Err(CommandError::WrongMode(mode)),
         Command::Emit { id, signal, data } => done(signal::emit(world, id, &signal, |_| data)),
         Command::Query {
@@ -261,7 +275,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         } => query(world, &with, &without, &fetch),
         Command::Get { id } => {
             let found = edit::read(world, id).ok_or(CommandError::NoEntity(id));
-            found.map(|record| Reply::Entity(edit::show(id, record, |_| true)))
+            found.map(|record| Reply::Entity(edit::show(world, id, record, |_| true)))
         }
         Command::Spawn { .. }
         | Command::Despawn { .. }
@@ -269,6 +283,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         | Command::Remove { .. }
         | Command::Set { .. }
         | Command::Animate { .. }
+        | Command::Revert { .. }
         | Command::Reparent { .. }
         | Command::Batch { .. } => edit::perform(world, &command, gesture),
         Command::Undo {} => edit::undo(world),
@@ -323,6 +338,9 @@ fn only_looks(command: &Command) -> bool {
             | Command::Scripts {}
             | Command::Connections {}
             | Command::Animations { .. }
+            | Command::Pose { .. }
+            | Command::Graphs {}
+            | Command::Preview { .. }
             | Command::Emit { .. }
             | Command::Actions {}
             | Command::UseContext { .. }
@@ -397,7 +415,7 @@ fn query(world: &World, with: &[String], without: &[String], fetch: &[String]) -
         .collect::<Result<Vec<_>, CommandError>>()?;
     let found = edit::find(world, with, without)?.into_iter().map(|id: Id| {
         let record = edit::read(world, id).expect("just found");
-        edit::show(id, record, |name| fetch.contains(&name))
+        edit::show(world, id, record, |name| fetch.contains(&name))
     });
     Ok(Reply::Entities(found.collect()))
 }

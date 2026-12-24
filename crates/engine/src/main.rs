@@ -11,7 +11,7 @@ use locus_engine::execute::Inbox;
 use locus_engine::script::{Project, typings};
 use locus_engine::server::{self, Server};
 use locus_engine::view::Editor;
-use locus_engine::{EnginePlugin, Screen, scene};
+use locus_engine::{EnginePlugin, Screen, preview, scene};
 use locus_protocol::{Command, engine_socket, find_engines};
 
 const USAGE: &str = "usage: locus-engine [--headless | --view | --screenshot <file.png>] [scene.bsn]
@@ -41,6 +41,8 @@ enum Run {
     Types,
     /// For a target by its name.
     Cook(Option<OsString>),
+    /// Where the picture goes, and of what: for the engine that has the Preview command.
+    Preview(PathBuf, String),
 }
 
 fn parse(args: impl Iterator<Item = OsString>) -> Option<(Run, Option<PathBuf>)> {
@@ -56,6 +58,11 @@ fn parse(args: impl Iterator<Item = OsString>) -> Option<(Run, Option<PathBuf>)>
             args.next();
             let target = args.next();
             return args.next().is_none().then_some((Run::Cook(target), None));
+        }
+        Some(preview::ARGUMENT) => {
+            args.next();
+            let run = Run::Preview(args.next()?.into(), args.next()?.into_string().ok()?);
+            return args.next().is_none().then_some((run, None));
         }
         Some("--screenshot") => {
             args.next();
@@ -149,11 +156,17 @@ fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
         screen: match run {
             Run::Window => Screen::Window,
             Run::View => Screen::Editor,
-            Run::Headless | Run::Picture(_) | Run::Types | Run::Cook(_) => Screen::Headless,
+            Run::Headless | Run::Picture(_) | Run::Types | Run::Cook(_) | Run::Preview(..) => {
+                Screen::Headless
+            }
         },
     });
     if let Some(editor) = &editor {
         editor.attach(&mut app);
+    }
+    if let Run::Preview(path, file) = run {
+        preview::draw(&mut app, path, &file);
+        return Ok(app);
     }
     let inbox = app.world().resource::<Inbox>().clone();
     // Before any client's commands.

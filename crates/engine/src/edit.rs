@@ -334,6 +334,28 @@ impl Draft<'_> {
                 );
                 self.put(*id, record)?;
             }
+            Command::Revert { id, components } => {
+                let mut record = self.record(*id)?;
+                let Some(inner) = self.inner(*id) else {
+                    return Err(CommandError::BadValue(format!(
+                        "entity {} is this scene's own: only one that an instance or a model brings has a file to go back to",
+                        id.0
+                    )));
+                };
+                let names = match components.is_empty() {
+                    true => inner.changed(&record.components),
+                    false => components.clone(),
+                };
+                let file = inner.components.clone();
+                for name in names {
+                    let name = self.kinds.find(&name)?.name;
+                    match file.get(name) {
+                        Some(value) => record.components.insert(name.into(), value.clone()),
+                        None => record.components.remove(name),
+                    };
+                }
+                self.put(*id, record)?;
+            }
             Command::Reparent { id, parent } => {
                 let mut record = self.record(*id)?;
                 let mut above = *parent;
@@ -676,8 +698,10 @@ pub fn replace_all(world: &mut World, records: &Records) {
 }
 
 /// An entity as a reply shows it, with the values of the components that `wanted` lets through.
-pub fn show(id: Id, record: Record, wanted: impl Fn(&str) -> bool) -> Shown {
+pub fn show(world: &World, id: Id, record: Record, wanted: impl Fn(&str) -> bool) -> Shown {
+    let inner = (world.resource::<Ids>().get(id)).and_then(|entity| world.get::<Inner>(entity));
     let mut components = record.components;
+    let changed = inner.map_or(Vec::new(), |inner| inner.changed(&components));
     let name = components
         .get("Name")
         .and_then(Value::as_str)
@@ -688,5 +712,6 @@ pub fn show(id: Id, record: Record, wanted: impl Fn(&str) -> bool) -> Shown {
         parent: record.parent,
         name,
         components,
+        changed,
     }
 }

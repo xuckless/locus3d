@@ -57,6 +57,22 @@ pub enum Command {
     Connections {},
     /// List what an entity's model can play: the animations in its glTF file, by name, with their length.
     Animations { id: Id },
+    /// Show an entity's model as one of its animations has it at a time, to look at while the scene is being edited.
+    /// Nothing is changed by it: pictures, `look` and the editor's view show the pose, and `get`, `query`, undo
+    /// and `save` don't know of it. One model at a time, until the next `pose` or the
+    /// beginning of the game.
+    Pose {
+        id: Id,
+        /// None: the model is again as it stands in the scene.
+        #[serde(default)]
+        animation: Option<String>,
+        /// Past its end, its last pose.
+        #[serde(default)]
+        seconds: f32,
+    },
+    /// List the animation graphs that entities use, by file, with what is wrong with each, and where. One that is wrong
+    /// goes on as it was before, or does nothing.
+    Graphs {},
     /// Find entities that have every component in `with` and none in `without`. Values of the types in `fetch` come back.
     /// With empty lists: every entity in the scene.
     Query {
@@ -105,6 +121,14 @@ pub enum Command {
         id: Id,
         parameters: BTreeMap<String, f32>,
     },
+    /// Take back what this scene changed on an entity that an instance or a model brings: it is again as its own file has
+    /// it. `get` says which components that are, in `changed`. Can be undone.
+    Revert {
+        id: Id,
+        /// None: all of them.
+        #[serde(default)]
+        components: Vec<String>,
+    },
     /// Move an entity under another, or to the top with no parent. Its local Transform stays. Can be undone. What an
     /// instance or a model brings stays where its own file has it while editing.
     Reparent {
@@ -113,7 +137,7 @@ pub enum Command {
         parent: Option<Id>,
     },
     /// Do several edits as one: all of them or, if one fails, none; one undo step. Takes spawn, despawn, insert, remove,
-    /// set, animate and reparent.
+    /// set, animate, revert and reparent.
     Batch { edits: Vec<Command> },
     /// Take back the last edit.
     Undo {},
@@ -208,6 +232,13 @@ pub enum Command {
         path: PathBuf,
         #[serde(default)]
         from: Option<Viewpoint>,
+    },
+    /// Have a small picture made of a file of the project, a scene or a model, to see what is in it. The open scene is not
+    /// touched: a process of its own draws it, one after the other, which takes a few seconds. Answers with the path of
+    /// the PNG, which is kept in the project's .locus until the file changes.
+    Preview {
+        /// Its path in the project, such as "assets/models/tree.glb" or "scenes/main.bsn".
+        file: String,
     },
     /// End the engine process.
     Quit {},
@@ -418,6 +449,9 @@ pub struct Entity {
     /// Its Name component, if it has one.
     pub name: Option<String>,
     pub components: Components,
+    /// The components that an entity of an instance or a model has otherwise than its file, or no longer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -439,7 +473,18 @@ pub enum ScriptState {
     Failed,
 }
 
-/// Why a script does not run, and where in its file, counted from 1.
+/// An animation graph's file that entities use.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Graph {
+    /// By its path in the project.
+    pub file: String,
+    /// Those whose AnimationGraph component names it.
+    pub entities: Vec<Id>,
+    /// What is wrong with it as it is on the disk, or what the model of one of the entities does not have.
+    pub error: Option<ScriptError>,
+}
+
+/// Why a script or a graph does not run, and where in its file, counted from 1.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ScriptError {
     pub line: Option<u32>,
@@ -478,6 +523,7 @@ pub enum Reply {
     Scripts(Vec<Script>),
     Connections(Vec<Connection>),
     Animations(Vec<Animation>),
+    Graphs(Vec<Graph>),
     Entities(Vec<Entity>),
     Entity(Entity),
     Spawned(Id),
@@ -487,6 +533,8 @@ pub enum Reply {
     Seen(Vec<Seen>),
     Hit(Option<Hit>),
     Actions(Actions),
+    /// The path of a picture.
+    Picture(PathBuf),
 }
 
 /// Why a command did nothing. A failed command never leaves a half-made change.
