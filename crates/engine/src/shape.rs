@@ -1,7 +1,11 @@
 //! What people and agents say about an entity's look and body, and the Bevy and Avian components derived from it.
 
-use avian3d::prelude::Collider;
+use avian3d::prelude::{Collider, RigidBody, TrimeshFlags};
 use bevy::prelude::*;
+
+use crate::ids::owner;
+use crate::instance::Inner;
+use crate::model::{self, Model, Part};
 
 /// The form of an entity, seen and, with a `Solid`, felt. Sizes are in metres.
 #[derive(Component, Reflect, Clone, Debug)]
@@ -64,7 +68,8 @@ impl Default for Surface {
 #[type_path = "locus"]
 #[require(Transform)]
 pub enum Solid {
-    /// The entity's own `Shape`.
+    /// The entity's own `Shape`. Without one, the meshes of its `Model`, or those it has as a node of one: their triangles
+    /// for a body that is Static, and their convex hull for one that moves.
     #[default]
     AsSeen,
     /// Another form than the one seen.
@@ -153,6 +158,20 @@ pub fn plugin(app: &mut App) {
         .add_observer(|solid: On<Insert<Solid>>, mut commands: Commands| {
             commands.entity(solid.entity).queue_silenced(harden);
         })
+        // The body it is of says which form a mesh gets.
+        .add_observer(|body: On<Insert<RigidBody>>, mut commands: Commands| {
+            commands.entity(body.entity).queue_silenced(harden_meshes);
+        })
+        .add_observer(|body: On<Remove<RigidBody>>, mut commands: Commands| {
+            commands.entity(body.entity).queue_silenced(harden_meshes);
+        })
+        .add_observer(
+            |child: On<Insert<ChildOf>>, parts: Query<(), With<Part>>, mut commands: Commands| {
+                if !parts.contains(child.entity) {
+                    commands.entity(child.entity).queue_silenced(harden_meshes);
+                }
+            },
+        )
         .add_observer(|solid: On<Remove<Solid>>, mut commands: Commands| {
             commands.entity(solid.entity).try_remove::<Collider>();
         })
@@ -204,17 +223,81 @@ fn collider(shape: &Shape) -> Collider {
     }
 }
 
-/// Derives the collider from Solid and Shape.
+/// Derives the collider from Solid and Shape or, without a Shape, from the meshes.
 fn harden(mut entity: EntityWorldMut) {
     let shape = match entity.get::<Solid>() {
         Some(Solid::Of(shape)) => Some(shape),
         Some(Solid::AsSeen) => entity.get::<Shape>(),
         None => return,
     };
-    match shape.map(collider) {
+    let collider = match shape {
+        Some(shape) => Some(collider(shape)),
+        None => {
+            let id = entity.id();
+            of_meshes(entity.world(), id)
+        }
+    };
+    match collider {
         Some(collider) => entity.insert(collider),
         None => entity.remove::<Collider>(),
     };
+}
+
+/// Anew for an entity and all below it that are as solid as their meshes.
+fn harden_meshes(entity: EntityWorldMut) {
+    let entity_id = entity.id();
+    harden_below(entity.into_world_mut(), entity_id);
+}
+
+pub fn harden_below(world: &mut World, entity: Entity) {
+    let mut below = vec![entity];
+    while let Some(entity) = below.pop() {
+        below.extend(world.get::<Children>(entity).into_iter().flatten());
+        if matches!(world.get(entity), Some(Solid::AsSeen)) && world.get::<Shape>(entity).is_none()
+        {
+            harden(world.entity_mut(entity));
+        }
+    }
+}
+
+/// The form of the meshes that an entity shows. Says why there is none, if it is a model or of one.
+fn of_meshes(world: &World, entity: Entity) -> Option<Collider> {
+    let is_node = (world.get::<Inner>(entity)).is_some_and(|inner| inner.node.is_some());
+    if !is_node && world.get::<Model>(entity).is_none() || model::is_loading(world, entity) {
+        return None;
+    }
+    let line = std::iter::successors(Some(entity), |entity| {
+        world.get::<ChildOf>(*entity).map(ChildOf::parent)
+    });
+    let body = line
+        .into_iter()
+        .find_map(|entity| world.get::<RigidBody>(entity));
+    let triangles = model::triangles(world, entity);
+    let form = match body {
+        _ if triangles.is_empty() => Err("it shows no mesh"),
+        // Triangles have no inside: a body made of them would fall through others.
+        Some(RigidBody::Dynamic | RigidBody::Kinematic) => {
+            Collider::convex_hull(triangles.as_flattened())
+                .ok_or("its mesh is flat, and a body that moves needs some thickness")
+        }
+        Some(RigidBody::Static) | None => {
+            let corners = triangles.len() as u32 * 3;
+            let indices = (0..corners).step_by(3).map(|at| [at, at + 1, at + 2]);
+            // Else a body that slides over it stumbles at the edges between its triangles.
+            let flags = TrimeshFlags::FIX_INTERNAL_EDGES;
+            let corners = triangles.into_flattened();
+            Collider::try_trimesh_with_config(corners, indices.collect(), flags)
+                .map_err(|_| "its mesh has no whole triangle")
+        }
+    };
+    form.map_err(|reason| {
+        error!(
+            "entity {} ({}) can't be solid as it is seen: {reason}; give its Solid a form, such as {{\"Of\": {{\"Cuboid\": {{\"size\": [1, 1, 1]}}}}}}",
+            owner(world, entity).map_or(0, |id| id.0),
+            world.get::<Name>(entity).map_or("nameless", Name::as_str),
+        );
+    })
+    .ok()
 }
 
 fn show_shape(

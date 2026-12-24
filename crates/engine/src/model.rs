@@ -12,16 +12,18 @@ use bevy::gltf::extensions::{
     ErasedGltfExtensionHandler, GltfExtensionHandler, GltfExtensionHandlers,
 };
 use bevy::gltf::{Gltf, GltfLoaderSettings, gltf};
+use bevy::math::Affine3A;
+use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAsset;
 use locus_protocol::{Components, Id};
 use serde_json::{Value, json};
 
 use crate::edit::{Record, Records, Saved, complete};
-use crate::execute;
-use crate::ids::SceneId;
+use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Source};
 use crate::script::{Project, inside};
+use crate::{execute, shape};
 
 /// A glTF file shown below this entity, by its path in the project's `assets` directory, such as "models/tree.glb". Its
 /// first scene, unless the path names another: "models/tree.glb#Scene1".
@@ -47,7 +49,7 @@ struct Look(Handle<Gltf>);
 
 /// Something a node looks like: a mesh with one material, or a light.
 #[derive(Component)]
-struct Part;
+pub struct Part;
 
 #[derive(Resource, Default)]
 pub struct Looks {
@@ -366,6 +368,7 @@ pub fn settle(world: &mut World) -> bool {
     for (id, entity, look) in loading {
         dress(world, id, entity, &look);
         world.entity_mut(entity).remove::<Loading>();
+        shape::harden_below(world, entity);
         world.resource_mut::<Looks>().given += 1;
     }
     true
@@ -507,4 +510,63 @@ impl GltfExtensionHandler for Keys {
         }
         world.despawn(root);
     }
+}
+
+/// The triangles that an entity's meshes show, as seen from it: a node's own or, for one with a `Model`, those of all its
+/// nodes but the ones that are solid themselves.
+pub fn triangles(world: &World, entity: Entity) -> Vec<[Vec3; 3]> {
+    let meshes = world.resource::<Assets<Mesh>>();
+    let mut found = Vec::new();
+    let mut below = vec![(entity, Affine3A::IDENTITY)];
+    let whole = world.get::<Model>(entity).and(world.get::<SceneId>(entity));
+    while let Some((entity, place)) = below.pop() {
+        for child in world.get::<Children>(entity).into_iter().flatten() {
+            let of_model = world
+                .get::<Inner>(*child)
+                .and_then(|inner| inner.node?.model);
+            let in_whole = whole.is_some_and(|id| of_model == Some(id.0))
+                && world.get::<shape::Solid>(*child).is_none();
+            let is_part = world.get::<Part>(*child).is_some();
+            if !in_whole && !is_part {
+                continue;
+            }
+            let local = world.get::<Transform>(*child).copied().unwrap_or_default();
+            let place = place * local.compute_affine();
+            below.push((*child, place));
+            let mesh = world.get::<Mesh3d>(*child).filter(|_| is_part);
+            let corners = mesh.and_then(|mesh| meshes.get(&mesh.0)).map(corners);
+            let placed =
+                |triangle: [Vec3; 3]| triangle.map(|corner| place.transform_point3(corner));
+            found.extend(corners.into_iter().flatten().map(placed));
+        }
+    }
+    found
+}
+
+fn corners(mesh: &Mesh) -> Vec<[Vec3; 3]> {
+    if let Ok(triangles) = mesh.triangles() {
+        return triangles.map(|triangle| triangle.vertices).collect();
+    }
+    // The loader takes the indices off a mesh without normals, to give each triangle its own.
+    let positions = (mesh.primitive_topology() == PrimitiveTopology::TriangleList)
+        .then(|| mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3())
+        .flatten();
+    let (triangles, _) = positions.unwrap_or_default().as_chunks();
+    triangles
+        .iter()
+        .map(|triangle| triangle.map(Vec3::from))
+        .collect()
+}
+
+/// Whether the entity is a model that has no look yet, or a node of one.
+pub fn is_loading(world: &World, entity: Entity) -> bool {
+    let of = (world.get::<Inner>(entity)).and_then(|inner| inner.node?.model);
+    let model = match of {
+        // Nodes may be put into the world before their model.
+        Some(model) => world.resource::<Ids>().get(model),
+        None => Some(entity),
+    };
+    model.is_none_or(|model| {
+        world.get::<Loading>(model).is_some() || world.get::<Look>(model).is_none()
+    })
 }

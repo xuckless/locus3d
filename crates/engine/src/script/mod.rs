@@ -325,7 +325,7 @@ fn all(world: &mut World, fits: fn(&File) -> bool) -> bool {
     (used.keys()).all(|file| scripts.files.get(file).is_some_and(fits))
 }
 
-/// Whether the next tick can run: it needs the scripts, and the models that rays may hit.
+/// Whether the next tick can run: it needs the scripts, and the models for the bodies made of their meshes.
 pub fn ready(world: &mut World) -> bool {
     model::settle(world) && all(world, |file| !file.is_awaited())
 }

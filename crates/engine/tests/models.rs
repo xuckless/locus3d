@@ -9,7 +9,7 @@ use std::fs;
 use bevy::prelude::*;
 use common::Engine;
 use locus_engine::script::Project;
-use locus_protocol::{Id, Mode, Reply};
+use locus_protocol::{CommandError, Id, Mode, Reply};
 use model::{glb, put};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -228,6 +228,90 @@ fn a_new_version_shows_in_every_mode_and_a_broken_one_does_not() {
             );
         }
     }
+}
+
+#[test]
+fn a_running_game_keeps_what_it_did_to_a_model() {
+    let (mut engine, dir, _) = project(yard(9.0));
+    let [crate_, lid, floor] = ["Crate", "Lid", "Floor"].map(|name| find(&mut engine, name));
+    engine.call(json!({"do": "pause"}));
+    engine.call(json!({"do": "step", "ticks": 30}));
+    engine.call(json!({"do": "despawn", "id": lid}));
+    let fallen = height(&mut engine, crate_);
+    assert!(fallen < 8.9, "{fallen}");
+    let mut nodes = yard(3.0);
+    nodes[2]["translation"] = json!([0, -2, 0]);
+    put(dir.path(), "yard.glb", &glb(nodes, json!({})));
+    engine.0.update();
+    assert_eq!(height(&mut engine, crate_), fallen);
+    assert_eq!(height(&mut engine, floor), -2.0);
+    assert_eq!(
+        engine.refused(json!({"do": "get", "id": lid})),
+        CommandError::NoEntity(lid)
+    );
+    engine.call(json!({"do": "step", "ticks": 1}));
+    assert!(
+        height(&mut engine, crate_) < fallen - 0.05,
+        "it falls on as fast"
+    );
+    engine.call(json!({"do": "stop"}));
+    assert_eq!(height(&mut engine, crate_), 3.0);
+    assert_eq!(engine.get(lid).parent, Some(crate_));
+}
+
+#[test]
+fn a_mesh_is_solid_by_the_body_it_is_of() {
+    // Each comes to rest on the floor at the height of its middle, or falls for ever.
+    let node = |components: Value, mesh: u32| json!({"name": "Thing", "mesh": mesh, "translation": [0, 4, 0], "extras": {"locus": components}});
+    let ball = json!({"Of": {"Sphere": {"radius": 0.5}}});
+    let rows = [
+        (
+            "a hull",
+            node(json!({"RigidBody": "Dynamic", "Solid": "AsSeen"}), 0),
+            Some(1.0),
+        ),
+        (
+            "another form",
+            node(json!({"RigidBody": "Dynamic", "Solid": ball}), 0),
+            Some(0.5),
+        ),
+        (
+            "flat, so none",
+            node(json!({"RigidBody": "Dynamic", "Solid": "AsSeen"}), 1),
+            None,
+        ),
+    ];
+    let slab = json!({"name": "Floor", "mesh": 0, "translation": [0, -1, 0], "scale": [20, 1, 20], "extras": {"locus": {"RigidBody": "Static", "Solid": "AsSeen"}}});
+    for (what, thing, rest) in rows {
+        let mut places = Vec::new();
+        for _ in 0..2 {
+            let (mut engine, _dir, _) = project(json!([thing, slab]));
+            let id = find(&mut engine, "Thing");
+            engine.call(json!({"do": "pause"}));
+            engine.call(json!({"do": "step", "ticks": 240}));
+            places.push(engine.get(id).components["Transform"].clone());
+        }
+        assert_eq!(places[0], places[1], "{what}: every run is the same");
+        let height = places[0]["translation"][1].as_f64().unwrap();
+        match rest {
+            Some(rest) => assert!((height - rest).abs() < 0.05, "{what}: {height}"),
+            None => assert!(height < -20.0, "{what}: {height}"),
+        }
+    }
+}
+
+#[test]
+fn a_whole_model_is_solid() {
+    let man =
+        json!([{"name": "Foot", "mesh": 0}, {"name": "Head", "mesh": 0, "translation": [0, 2, 0]}]);
+    let (mut engine, _dir, id) = project(man);
+    let solid = json!({"RigidBody": "Static", "Solid": "AsSeen"});
+    engine.call(json!({"do": "insert", "id": id, "components": solid}));
+    let ball = engine.spawn(json!({"Shape": {"Sphere": {"radius": 0.5}}, "Solid": "AsSeen", "RigidBody": "Dynamic", "Transform": {"translation": [0, 5, 0]}}));
+    engine.call(json!({"do": "pause"}));
+    engine.call(json!({"do": "step", "ticks": 120}));
+    let rest = height(&mut engine, ball);
+    assert!((rest - 3.5).abs() < 0.05, "{rest}");
 }
 
 #[test]
