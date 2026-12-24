@@ -60,6 +60,7 @@ fn commands_read_from_json() {
         (
             json!({"do": "look", "from": {"eye": [0, 2, 5], "at": [0, 0, 0]}}),
             Some(Command::Look {
+                camera: None,
                 from: Some(Viewpoint {
                     eye: [0.0, 2.0, 5.0],
                     at: [0.0; 3],

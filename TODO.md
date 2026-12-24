@@ -90,7 +90,10 @@ Begun: terrain and sky (branch `world`).
 - [x] Terrain in tiles (`split_terrain`): each in a cell, with its own pictures; no gap or seam at their borders, one brush over all
 - [ ] Streaming, further: putting a full cell of a running game away takes up to 6 ms at once; `Cells` in an `Instance`; the cells drawn in the editor
 - [x] Levels of detail for every model, made by the cooker and chosen by the error in pixels; a figure is one mesh with few bones far away
-- [ ] Far things: whole cells as one far mesh (HLOD); far trees as pictures
+- [x] Cells that are away are seen as one mesh each (HLOD), ground, buildings and trees, simpler with each doubling of the distance; leafy trees in them as four pictures on two crossed squares. Made beside the game and kept nowhere
+- [x] The copies of a `Scatter` are drawn as patches: by themselves near the eye, else all of a patch as one mesh, simpler with each doubling of the distance. A forest of 55 000 trees is 9 000 entities, not 113 000
+- [ ] Figures of fewer entities: each bone of a model is one, 392 of the 450 of a Rain. Bevy reads the skin from them, so fewer need a skin of our own that takes a pose from one component, with an entity only for a bone that a script, an attachment or the feet ask for
+- [ ] Far things, further: characters that stand in a cell that is away are not seen
 - [x] Large coordinates: no shaking 100 km from the middle, in physics and picture. The engine's own zero moves along with the camera (`origin.rs`), unseen from outside; `big_space` would have made every Transform another, and Avian does not know it
 - [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget
 - [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles
@@ -123,7 +126,8 @@ Begun: terrain and sky (branch `world`).
 - [ ] Hearing, from the sounds that play
 - [x] Behaviour as files: trees and utility scores, with actions and conditions in scripts; what an NPC thinks can be read by a command and seen in the editor; the same in every run
 - [ ] Local models, in a process of their own, never waited for by a tick: dialogue as a stream, choosing among actions that exist, vision; answers recorded, so that a playtest repeats without a model; works without any model, and none is shipped or fetched unasked. Built and tested with a stand-in that answers from a file, and llama.cpp's server as far as it goes without a model (b13683: it starts, takes our key only, and says why a file is no model). Not tested, as no model is there: that a real one loads and streams, keeps to the grammar of its choices, takes a picture, stops when nobody listens, and what it takes of memory beside a game. On Android there are only recorded answers yet
-- [ ] Staging tools from ArtCraft: posing, kitbashing, camera blocking
+- [x] Staging, after ArtCraft's idea and without its code, which is for Three.js: limbs that reach, poses as files, mirrored and in part; sockets where the pieces of a kit meet, steps for the gizmo, things put down on what is below, a scene file made of what was put together; looking through a camera, framing by the kind of shot, and `Shots` that cut between cameras. In the editor and by commands
+- [ ] Staging, further: cameras that glide from shot to shot, and a timeline with keys
 - [ ] Text or image to 3D mesh and textures through the cooker, behind a provider interface
 
 ## Phase 7: Ship 1.0
@@ -131,7 +135,7 @@ Begun: terrain and sky (branch `world`).
 A game made on the engine is not part of this for now. Each feature is proved by a test and an example instead.
 
 - [ ] Game UI and HUD, localisation (Fluent), controller focus
-- [ ] Saves, versioned serialisation, replays
+- [x] Saved games: a game as how it differs from its scene, so an old one goes on in a newer scene; cells that are away are in it; a script keeps its variables by `saving` and `loading`. Replays: what went into each tick, played again and compared entity by entity. The ways of walkers and the steps of behaviours begin anew after a load; particles are not kept
 - [ ] Profiler: CPU flamegraph, GPU pass timers, memory, physics wireframes
 - [ ] Ask before a project that came from elsewhere may build or start anything, in the editor and for `locus`: cargo runs the `build.rs` and the macros of its Rust scripts as soon as it is opened
 - [ ] Packaging for Linux, Windows and Android; asset bundles, pipeline precompilation; the licence notices of everything built in, made by a tool (V8 brings libraries of its own)

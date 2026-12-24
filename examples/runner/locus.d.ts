@@ -83,6 +83,28 @@ declare module "locus" {
   export function emit(entity: Id, signal: string, data?: unknown): void;
 
   /**
+   * Keeps the game under a name, with all that is otherwise than in its scene, after this tick. What a script holds in
+   * variables is kept by two functions that it exports: `saving(self: Id)` gives anything that JSON can say, and
+   * `loading(self: Id, data)` gets it back when the game is loaded. `about` is for a menu.
+   */
+  export function saveGame(name: string, about?: unknown): void;
+  /** Goes on from a saved game of this scene after this tick. The scripts start anew. */
+  export function loadGame(name: string): void;
+  export function deleteGame(name: string): void;
+  export interface SavedGame {
+    name: string;
+    /** When it was saved, in seconds since 1970. */
+    time: number;
+    tick: number;
+    scene: string | null;
+    about: unknown;
+    /** Why it can't be loaded. */
+    error: string | null;
+  }
+  /** The newest first. */
+  export function savedGames(): SavedGame[];
+
+  /**
    * Asks the language model that speaks for an entity with a `Persona`. Its answer comes in its `Dialogue`, word by word,
    * over the ticks to come; then it emits "answered" with the text, "chose" with the choice, or "speechless" with why: so
    * without a model too. A new question takes the place of one that is open.
@@ -168,6 +190,9 @@ declare module "locus" {
     "Script": Script;
     "Senses": Senses;
     "Shape": Shape;
+    "Shots": Shots;
+    "Showing": Showing;
+    "Socket": Socket;
     "Solid": Solid;
     "Sound": Sound;
     "SpotLight": SpotLight;
@@ -262,7 +287,11 @@ declare module "locus" {
   export type Sense = "Sight" | "Touch";
   export type Senses = { sight: number; cone: number; eyes: Vec3; reaction: number; memory: number; sides: Array<string> };
   export type Shape = { Cuboid: { size: Vec3 } } | { Sphere: { radius: number } } | { Capsule: { radius: number; length: number } } | { Cylinder: { radius: number; height: number } } | { Plane: { size: Vec2 } };
+  export type ShotOf = { camera: number; seconds: number };
+  export type Shots = { playing: boolean; looped: boolean; list: Array<ShotOf> };
+  export type Showing = { shot: number; ticks: number };
   export type Sky = { Gradient: { top: Color; horizon: Color; ground: Color } } | { Picture: string } | "Atmosphere";
+  export type Socket = { kind: string };
   export type Solid = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };
   export type Sound = { file: string; on: boolean; looped: boolean; when: string; volume: number; pitch: number; chance: number; reach: number; muffles: boolean; bus: Bus };
   export type SpotLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number; outer_angle: number; inner_angle: number };

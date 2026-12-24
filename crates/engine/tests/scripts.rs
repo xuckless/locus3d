@@ -15,9 +15,7 @@ use locus_engine::execute::Inbox;
 use locus_engine::instance::inner_id;
 use locus_engine::script::{Project, typings};
 use locus_engine::server::Server;
-use locus_protocol::{
-    Client, CommandError, Entity, Event, Id, Level, Mode, Reply, Script, ScriptState,
-};
+use locus_protocol::{Client, CommandError, Event, Id, Level, Mode, Reply, Script, ScriptState};
 use serde_json::{Value, json};
 use tempfile::{NamedTempFile, TempDir};
 
@@ -230,6 +228,11 @@ export function tick(mine: Id[], dt: number): void {
     refused(() => locus.setVolume("Music", 2));
     refused(() => locus.animate(2, { speed: 1, strike: true }));
     refused(() => locus.ask(2, { text: "Who is there?", choices: ["a friend", "nobody"] }));
+    locus.saveGame("tour", { level: 2 });
+    refused(() => locus.saveGame("a/b"));
+    refused(() => locus.loadGame("none"));
+    refused(() => locus.deleteGame("none"));
+    say(locus.savedGames().some((game) => game.name === "none"));
     console.error("one");
   } else if (ticks === 2) {
     say(locus.down("KeyW"), locus.pressed("KeyW"), locus.released("KeyW"), locus.down("MouseLeft"), locus.down("KeyS"), locus.pointer());
@@ -343,6 +346,11 @@ fn tick(mine: &[Id], dt: f32) {
     refused(set_volume("Music", 2.0));
     refused(animate(2, &[("speed", 1.0), ("strike", 1.0)]));
     refused(ask(2, json!({"text": "Who is there?", "choices": ["a friend", "nobody"]})));
+    save_game("tour", json!({"level": 2})).unwrap();
+    refused(save_game("a/b", ()));
+    refused(load_game("none"));
+    refused(delete_game("none"));
+    say!(saved_games().unwrap().iter().any(|game| game["name"] == "none"));
     error!("one");
 }
 fn heard(this: Id, data: Value, from: Id) {
@@ -368,7 +376,7 @@ fn both_languages_have_every_function() {
         game.step(2);
         game.call(json!({"do": "hold", "keys": ["KeyS"]}));
         game.step(1);
-        let said = game.said(48);
+        let said = game.said(52);
         assert!(said.iter().all(|(_, from, _)| from == file));
         all.push(
             said.into_iter()
@@ -385,10 +393,10 @@ fn both_languages_have_every_function() {
         r#"Info {"rotation":[0,0,0,1],"scale":[1,1,1],"translation":[1,2,3]}"#,
         "Info 5 20 Lamp",
         "Info undefined",
-        "Info 3 4 [0,1,2,3,4]",
+        "Info 1000000000 1000000001 [0,1,2,1000000000,1000000001]",
         "Info [1,2,3,0,0,0,1,1,1,1,0,0,0,0,0,0,1,1,1,1]",
         "Info [7,0,0]",
-        "Info [0,1,2,3]",
+        "Info [0,1,2,1000000000]",
         "Info true true false true false [3,-2]",
         r#"Info {"angular":[0,0,0],"linear":[0,0,0]}"#,
         r#"Info {"angular":[0,1,0],"linear":[2,0,3]}"#,
@@ -396,7 +404,7 @@ fn both_languages_have_every_function() {
         r#"Info {"distance":20,"entity":0,"normal":[0,1,0],"point":[0,0,0]}"#,
         "Info undefined",
         "Info [0,1] -0.5 1 true false",
-        r#"Warn there is no component type "Shap" that can be edited; close to it: ["Shape", "Script", "Stance"]"#,
+        r#"Warn there is no component type "Shap" that can be edited; close to it: ["Shape", "Shots", "Script"]"#,
         "Warn there is no entity 99",
         "Warn the entity has no Shape",
         &format!(
@@ -430,6 +438,12 @@ fn both_languages_have_every_function() {
         &format!("Warn {bad} a volume is from 0 to 1"),
         "Warn the entity has no AnimationGraph",
         "Warn the entity has no Persona",
+        &format!(
+            r#"Warn {bad} a saved game has a name of letters, digits, spaces, - and _, such as "slot 1""#
+        ),
+        r#"Warn file: there is no saved game "none"; `saved_games` lists them"#,
+        r#"Warn file: there is no saved game "none"; `saved_games` lists them"#,
+        "Info false",
         "Error one",
         r#"Info heard 2 {"loud":true} 2"#,
         "Info heard 2 again 2",
@@ -753,17 +767,7 @@ fn a_playtest_repeats_and_stop_takes_back_what_scripts_did() {
         ends[0][3].components["Transform"]
     );
     assert_eq!(ends[..2], ends[2..], "in another engine, ids too");
-    // An id is never used again, so a second game in the same engine gives new ones. All else is the same.
-    let unnamed = |end: &[Entity]| -> Vec<_> {
-        let entities = end.iter().cloned();
-        (entities.map(|entity| Entity {
-            id: Id(0),
-            ..entity
-        }))
-        .collect()
-    };
-    assert_ne!(ends[0], ends[1]);
-    assert_eq!(unnamed(&ends[0]), unnamed(&ends[1]));
+    assert_eq!(ends[0], ends[1], "and in a second game of the same engine");
 }
 
 /// A Rust script takes a while to build, so the Step surely has to wait.
@@ -925,7 +929,9 @@ fn signals_are_delivered_in_order_within_the_tick() {
         game.engine.refused(refused),
         CommandError::WrongMode(Mode::Edit)
     );
-    for made in [2, 3] {
+    // Each game counts its own from the same id.
+    let made = 1_000_000_000;
+    for _ in 0..2 {
         game.call(json!({"do": "pause"}));
         game.emit(0, "rang", json!({"loud": [1]}));
         game.emit(1, "passed", json!(null));

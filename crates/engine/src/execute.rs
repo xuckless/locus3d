@@ -10,7 +10,9 @@ use locus_protocol::{
     Command, CommandError, Hit, Id, Mode, Picked, Reply, Status, Stroke, Tool, Type, Viewpoint,
 };
 
+use crate::afar::Gallery;
 use crate::animation::pose::{self, Posed};
+use crate::animation::posing;
 use crate::author::Authored;
 use crate::behaviour::Tree;
 use crate::edit::{self, Gesture, History};
@@ -21,10 +23,12 @@ use crate::origin::Origin;
 use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
-use crate::terrain::Along;
+use crate::shots::{self, Framing};
+use crate::terrain::{Along, patches};
 use crate::{
-    TICK_HZ, action, brush, cells, data_file, effect, environment, gizmo, input, instance,
-    material, mind, model, nav, pointer, preview, script, signal, sound, terrain,
+    TICK_HZ, action, brush, cameras, cells, data_file, effect, environment, gizmo, input, instance,
+    kit, material, mind, model, nav, pointer, preview, replay, saves, script, signal, sound,
+    terrain,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -104,10 +108,19 @@ impl Inbox {
 enum Job {
     Stepping {
         left: u32,
+        then: Then,
     },
     /// Waits until all that follows from earlier commands (places in the world, loaded models) is worked out.
     Settling(Command),
     Picture(Picture),
+}
+
+/// What comes after the last tick of a Step.
+#[derive(Clone, Copy)]
+enum Then {
+    Answer,
+    /// It was a whole replay.
+    Compare,
 }
 
 enum Progress {
@@ -138,6 +151,8 @@ pub fn plugin(app: &mut App) {
 
 /// Carries out the waiting commands, as far as this frame goes.
 pub fn work(world: &mut World) {
+    saves::settle(world);
+    replay::settle(world);
     let mut current = world.resource_mut::<Desk>().job.take();
     let inbox = world.resource::<Inbox>().clone();
     // Those that come while these are done wait for the next frame, or a busy client could stop the engine.
@@ -211,26 +226,30 @@ fn moment(world: &World) -> Moment {
 
 fn go_on(world: &mut World, job: Job) -> Progress {
     match job {
-        Job::Stepping { left } => step(world, left),
+        Job::Stepping { left, then } => step(world, left, then),
         Job::Settling(command) => observe(world, command),
         Job::Picture(picture) => match picture.go_on(world) {
-            Ok(answer) => Progress::Done(answer),
+            Ok(answer) => {
+                world.resource_mut::<Gallery>().also = None;
+                Progress::Done(answer)
+            }
             Err(picture) => Progress::Later(Job::Picture(picture)),
         },
     }
 }
 
-fn step(world: &mut World, ticks: u32) -> Progress {
+fn step(world: &mut World, ticks: u32, then: Then) -> Progress {
     /// The longest stretch of ticks in one frame. A long Step must not look like a hang to an editor that waits for
     /// frames. How the ticks are cut up makes no difference to them.
     const STRETCH: Duration = Duration::from_millis(50);
     // Particles that are ready only some frames later would be others than in the last run.
     if !effect::is_ready(world) {
         world.resource::<Inbox>().hurry();
-        return Progress::Later(Job::Stepping { left: ticks });
+        return Progress::Later(Job::Stepping { left: ticks, then });
     }
     let start = Instant::now();
     for done in 0..ticks {
+        let left = ticks - done;
         // Particles and recordings go on by frames, so each tick gets one.
         let is_shown = done > 0 && (effect::is_drawn(world) || sound::is_recorded(world));
         if is_shown {
@@ -238,30 +257,46 @@ fn step(world: &mut World, ticks: u32) -> Progress {
         }
         if is_shown || start.elapsed() > STRETCH {
             mode::finish_easing(world);
-            return Progress::Later(Job::Stepping { left: ticks - done });
+            return Progress::Later(Job::Stepping { left, then });
         }
+        replay::prompt(world);
         // One may have come into use in the last tick.
         if !script::ready(world) {
             mode::finish_easing(world);
-            let ticks = ticks - done;
-            return Progress::Again(Command::Step { ticks });
+            return match then {
+                Then::Answer => Progress::Again(Command::Step { ticks: left }),
+                Then::Compare => Progress::Later(Job::Stepping { left, then }),
+            };
         }
         mode::tick(world);
+        saves::settle(world);
     }
     mode::finish_easing(world);
-    Progress::Done(Ok(Reply::Done))
+    Progress::Done(match then {
+        Then::Answer => Ok(Reply::Done),
+        Then::Compare => replay::compare(world).map(Reply::Replayed),
+    })
 }
 
 /// Answers a command that depends on where things are seen, once that is settled.
 fn observe(world: &mut World, command: Command) -> Progress {
     let settled = world.resource::<Desk>().settled == Some(moment(world));
+    if let Command::Screenshot { from, camera, .. } = &command {
+        let through = camera.and_then(|camera| cameras::of(world, camera).ok());
+        let through = through.map(|camera| cameras::place(world, camera).translation());
+        let through = through.map(|eye| eye + world.resource::<Origin>().0);
+        let eye = from.as_ref().map(|from| from.eye.into());
+        world.resource_mut::<Gallery>().also = eye.or(through);
+    }
     let is_there = cells::settle(world, &command)
         && model::settle(world)
         && material::settle(world)
         && terrain::settle(world)
         && !brush::waits(world)
         && environment::is_there(world.resource())
-        && (!asks_for_ways(&command) || nav::settle(world));
+        && (!asks_for_ways(&command) || nav::settle(world))
+        && (!matches!(command, Command::Screenshot { .. })
+            || patches::settle(world) && cells::far::settle(world));
     if !is_there || !settled {
         return Progress::Later(Job::Settling(command));
     }
@@ -279,7 +314,28 @@ fn observe(world: &mut World, command: Command) -> Progress {
                 ..picked
             }))
         }),
-        Command::Look { from } => look::look(world, from.map(viewpoint)).map(Reply::Seen),
+        Command::Look { from, camera } => {
+            look::look(world, from.map(viewpoint), camera).map(Reply::Seen)
+        }
+        Command::Frame {
+            id,
+            on,
+            shot,
+            around,
+            above,
+            over,
+        } => {
+            let framing = Framing {
+                on: &on,
+                shot,
+                around,
+                above,
+                over,
+            };
+            shots::frame(world, id, framing).map(Reply::Framed)
+        }
+        Command::PutDown { ids } => kit::put_down(world, &ids).map(|()| Reply::Done),
+        Command::Pack { ids, file } => kit::pack(world, &ids, &file),
         Command::Cast { from, direction } => {
             let hit = look::cast(world, to_here(from).into(), direction.into());
             hit.map(|hit| {
@@ -300,10 +356,13 @@ fn observe(world: &mut World, command: Command) -> Progress {
                 Reply::Path(path)
             })
         }
-        Command::Screenshot { path, from } => {
-            match Picture::start(world, path, from.map(viewpoint)) {
+        Command::Screenshot { path, from, camera } => {
+            match Picture::start(world, path, from.map(viewpoint), camera) {
                 Ok(picture) => return Progress::Later(Job::Picture(picture)),
-                Err(error) => Err(error),
+                Err(error) => {
+                    world.resource_mut::<Gallery>().also = None;
+                    Err(error)
+                }
             }
         }
         _ => unreachable!("execute sends only the commands above here"),
@@ -315,6 +374,37 @@ fn asks_for_ways(command: &Command) -> bool {
     matches!(command, Command::Navmeshes {} | Command::Path { .. })
 }
 
+/// What goes into a game from outside, beside the keys. A recorded game has them too.
+fn is_input(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Spawn { .. }
+            | Command::Despawn { .. }
+            | Command::Insert { .. }
+            | Command::Remove { .. }
+            | Command::Set { .. }
+            | Command::Animate { .. }
+            | Command::Revert { .. }
+            | Command::Reparent { .. }
+            | Command::Batch { .. }
+            | Command::Emit { .. }
+            | Command::Ask { .. }
+            | Command::Burst { .. }
+            | Command::PlaySound { .. }
+            | Command::SetVolume { .. }
+            | Command::UseContext { .. }
+            | Command::Hold { .. }
+            | Command::SaveGame { .. }
+            | Command::LoadGame { .. }
+            | Command::DeleteGame { .. }
+    )
+}
+
+/// Carries out a command of a recorded game.
+pub fn repeat(world: &mut World, command: Command) {
+    execute(world, command, None);
+}
+
 /// Every command is a row here. One that fails has changed nothing.
 fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Progress {
     let mode = world.resource::<Game>().mode();
@@ -323,6 +413,10 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
     }
     if !only_looks(&command) {
         gizmo::let_go(world);
+    }
+    if is_input(&command) {
+        // Also one that will fail: it does so again.
+        replay::note(world, &command);
     }
     let done = |result: Result<(), CommandError>| result.map(|()| Reply::Done);
     let go = |world: &mut World, order| done(mode::transition(world, order));
@@ -337,6 +431,17 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             animation,
             seconds,
         } => done(pose::show(world, id, animation, seconds)),
+        Command::Reach { id, to } => {
+            let to = Vec3::from(to) - world.resource::<Origin>().0;
+            posing::reach(world, id, to, gesture).map(Reply::Reached)
+        }
+        Command::UsePose {
+            id,
+            from,
+            mirrored,
+            amount,
+        } => done(posing::take(world, id, &from, mirrored, amount, gesture)),
+        Command::SavePose { id, file } => done(posing::save(world, id, &file)),
         Command::Live { model, nodes } => done(instance::show_live(world, &model, &nodes)),
         Command::Graphs {} => Ok(Reply::Graphs(data_file::list::<Graph>(world))),
         Command::Behaviours {} => Ok(Reply::Behaviours(data_file::list::<Tree>(world))),
@@ -411,7 +516,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         Command::Pause {} => go(world, Order::Pause),
         Command::Stop {} => go(world, Order::Stop),
         Command::Step { ticks } => match step_limit(ticks).and_then(|()| go(world, Order::Step)) {
-            Ok(_) => return step(world, ticks),
+            Ok(_) => return step(world, ticks, Then::Answer),
             Err(error) => Err(error),
         },
         Command::Hold {
@@ -423,6 +528,20 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         Command::Actions {} => action::list(world).map(Reply::Actions),
         Command::UseContext { name, active } => done(action::use_context(world, &name, active)),
         Command::Rebind { action, bindings } => done(action::rebind(world, &action, bindings)),
+        Command::SaveGame { name, about } => done(saves::save(world, &name, about)),
+        Command::LoadGame { name } => done(saves::load(world, &name)),
+        Command::DeleteGame { name } => done(saves::delete(world, &name)),
+        Command::SavedGames {} => Ok(Reply::SavedGames(saves::list(world))),
+        Command::Record { path } => done(replay::record(world, &path)),
+        Command::Replay { path, watch } => match replay::play(world, &path, watch) {
+            Ok(ticks) if !watch => {
+                return Progress::Later(Job::Stepping {
+                    left: ticks,
+                    then: Then::Compare,
+                });
+            }
+            started => done(started.map(drop)),
+        },
         Command::NewScene {} => {
             scene::new(world);
             Ok(Reply::Done)
@@ -434,6 +553,9 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             world.insert_resource(Using(tool));
             Ok(Reply::Done)
         }
+        Command::UseSteps { steps } => done(kit::take_steps(world, steps)),
+        Command::UseCamera { id, ratio } => done(shots::sit(world, id, ratio)),
+        Command::Join { id, to } => done(kit::join(world, id, to, gesture)),
         Command::UseBrush {
             brush,
             radius,
@@ -449,6 +571,9 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         Command::Focus { .. }
         | Command::Pick { .. }
         | Command::Look { .. }
+        | Command::Frame { .. }
+        | Command::PutDown { .. }
+        | Command::Pack { .. }
         | Command::Cast { .. }
         | Command::Navmeshes {}
         | Command::Path { .. }
@@ -472,6 +597,7 @@ fn only_looks(command: &Command) -> bool {
             | Command::Connections {}
             | Command::Animations { .. }
             | Command::Pose { .. }
+            | Command::SavePose { .. }
             | Command::Live { .. }
             | Command::Graphs {}
             | Command::Behaviours {}
@@ -500,6 +626,9 @@ fn only_looks(command: &Command) -> bool {
             | Command::Path { .. }
             | Command::Screenshot { .. }
             | Command::Hold { .. }
+            | Command::SaveGame { .. }
+            | Command::DeleteGame { .. }
+            | Command::SavedGames {}
             | Command::Quit {}
     )
 }
@@ -540,6 +669,8 @@ pub fn status(world: &World) -> Status {
         selected: world.resource::<Selection>().0.clone(),
         tool: world.resource::<Using>().0,
         brush: world.resource::<brush::Held>().0,
+        steps: world.resource::<kit::Stepping>().0,
+        through: shots::through(world),
     }
 }
 

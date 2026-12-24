@@ -12,7 +12,9 @@ pub mod bindings {
     });
 }
 
-use bindings::locus::script::{animation, effects, entities, input, minds, physics, signals, sounds};
+use bindings::locus::script::{
+    animation, effects, entities, input, minds, physics, saves, signals, sounds,
+};
 use serde::{Serialize, de::DeserializeOwned};
 
 pub use bindings::locus::script::logging::{Level, log};
@@ -97,6 +99,17 @@ pub use sounds::set_volume;
 pub fn emit(entity: Id, signal: &str, data: impl Serialize) -> Result<()> {
     signals::emit(entity, signal, &text(data)?)
 }
+/// Keeps the game under a name, with all that is otherwise than in its scene, after this tick. What a script holds in statics
+/// is kept by two functions given to `script!`: `saving` gives anything that serde writes, and `loading` gets it back as its
+/// data when the game is loaded. `about` is for a menu.
+pub fn save_game(name: &str, about: impl Serialize) -> Result<()> {
+    saves::save_game(name, &text(about)?)
+}
+/// The newest first, each with `name`, `time` (seconds since 1970), `tick`, `scene`, `about` and `error`.
+pub fn saved_games() -> Result<Vec<Value>> {
+    serde_json::from_str(&saves::saved_games()?).map_err(|error| error.to_string())
+}
+pub use saves::{delete_game, load_game};
 /// Asks the language model that speaks for an entity with a Persona, such as
 /// `json!({"text": "Who goes there?", "by": "player"})`; also with `choices`, `sees` and `words`. The answer comes in its
 /// Dialogue over the ticks to come, and with the signals "answered", "chose" or "speechless".

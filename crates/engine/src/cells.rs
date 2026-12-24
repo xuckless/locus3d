@@ -5,6 +5,8 @@
 //! from the middle, and references, undo and commands know no cells: whoever names an entity that is away has its cell
 //! fetched. Unreal's World Partition is the model.
 
+pub mod far;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,13 +25,13 @@ use crate::cameras::{self, place};
 use crate::character::Character;
 use crate::edit::{self, History, Ready, Record, Records, Saved};
 use crate::ids::{Ids, SceneId};
-use crate::instance::{self, Source as Reading, Templates};
+use crate::instance::{self, Placed, Source as Reading, Templates};
 use crate::look::Selection;
 use crate::mode::{self, Game};
 use crate::origin::{self, Origin};
 use crate::scene::{self, SceneFile};
 use crate::script::Project;
-use crate::server;
+use crate::{replay, server};
 
 /// A world too large to have all of it there at once. What stands directly below this entity is kept in square cells, each
 /// in a file beside the scene's. Only those near to the camera and to the characters that stand elsewhere are there.
@@ -95,6 +97,8 @@ struct Known {
 /// Every cell there is, as it was when it was last put away.
 #[derive(Clone, Default)]
 pub struct Store {
+    /// Another one for each time that a scene is opened: its files may be others then.
+    opened: Arc<()>,
     /// Of the files.
     directory: PathBuf,
     cells: BTreeMap<Spot, Known>,
@@ -141,6 +145,7 @@ enum Wait {
 }
 
 pub fn plugin(app: &mut App) {
+    far::plugin(app);
     app.init_resource::<Streamed>().add_systems(
         PreUpdate,
         (|world: &mut World| {
@@ -160,6 +165,7 @@ pub fn tick(world: &mut World) {
     stream(
         world,
         match world.resource::<Game>().mode() {
+            Mode::Playing if replay::is_on(world) => Wait::All,
             Mode::Paused => Wait::All,
             Mode::Playing | Mode::Edit => Wait::Near,
         },
@@ -355,8 +361,13 @@ impl Store {
 
     /// The cell that an entity is in.
     fn spot_of(&self, id: Id) -> Option<Spot> {
+        self.spot_among(id, |_| true)
+    }
+
+    fn spot_among(&self, id: Id, counts: impl Fn(&Spot) -> bool) -> Option<Spot> {
         let mut cells = self.cells.iter();
-        let found = cells.find(|(_, known)| known.ids.binary_search(&id).is_ok());
+        let found =
+            cells.find(|(spot, known)| known.ids.binary_search(&id).is_ok() && counts(spot));
         found.map(|(spot, _)| *spot)
     }
 
@@ -380,10 +391,10 @@ struct Reader {
 }
 
 impl Reader {
-    fn new(world: &World, spot: Spot) -> Self {
+    /// Of one that the `store` knows.
+    fn new(world: &World, store: &Store, spot: Spot) -> Self {
         let project = world.resource::<Project>().0.clone();
         let scene = world.resource::<SceneFile>().0.as_ref();
-        let store = &world.resource::<Streamed>().store;
         Self {
             scene: scene.and_then(|scene| instance::name_in(&project, scene)),
             project,
@@ -397,9 +408,9 @@ impl Reader {
         }
     }
 
-    fn read(mut self) -> Result<Read, String> {
+    fn records(&self) -> Result<Arc<Records>, String> {
         let registry = self.registry.read();
-        let records = match &self.known.source {
+        Ok(match &self.known.source {
             Source::Memory(records) => records.clone(),
             Source::File => {
                 let text = fs::read_to_string(&self.path).map_err(|error| error.to_string())?;
@@ -425,7 +436,13 @@ impl Reader {
                 }
                 Arc::new(records)
             }
-        };
+        })
+    }
+
+    /// What is in the cell, and all of its entities in full.
+    fn place(&mut self) -> Result<(Arc<Records>, BTreeMap<Id, Placed>), String> {
+        let records = self.records()?;
+        let registry = self.registry.read();
         let source = Reading {
             project: &self.project,
             kinds: &self.kinds,
@@ -433,10 +450,15 @@ impl Reader {
             assets: &self.assets,
         };
         (self.templates).need_all(&records, self.scene.as_deref(), source)?;
-        let made = (self.templates).place(&records, |_| None, |_, _| false);
+        let placed = (self.templates).place(&records, |_| None, |_, _| false);
+        Ok((records, placed))
+    }
+
+    fn read(mut self) -> Result<Read, String> {
+        let (records, placed) = self.place()?;
         Ok(Read {
             cell: self.known.id,
-            ready: edit::prepare(made, self.known.id, &self.kinds, &registry),
+            ready: edit::prepare(placed, self.known.id, &self.kinds, &self.registry.read()),
             records,
             templates: self.templates,
         })
@@ -493,6 +515,13 @@ fn lookers(world: &mut World) -> Vec<Vec3> {
         from.push(Vec3::ZERO);
     }
     from
+}
+
+/// From where the scene is seen: where a picture is being taken, and where its camera is.
+pub fn eyes(world: &mut World) -> Vec<Vec3> {
+    let also = world.resource::<crate::afar::Gallery>().also;
+    let also = also.map(|at| at - world.resource::<Origin>().0);
+    also.into_iter().chain([lookers(world)[0]]).collect()
 }
 
 /// Takes note of the cells that edits made and took away.
@@ -634,7 +663,7 @@ fn begin(world: &mut World, spot: Spot) {
     if (world.resource::<Streamed>().states).contains_key(&spot) {
         return;
     }
-    let reader = Reader::new(world, spot);
+    let reader = Reader::new(world, &world.resource::<Streamed>().store, spot);
     let task = AsyncComputeTaskPool::get().spawn(async move { reader.read() });
     let mut streamed = world.resource_mut::<Streamed>();
     streamed.states.insert(spot, State::Coming(task));
@@ -646,7 +675,7 @@ fn fetch(world: &mut World, spot: Spot) {
     match state {
         Some(State::Coming(task)) => enter(world, spot, block_on(task)),
         None => {
-            let read = Reader::new(world, spot).read();
+            let read = Reader::new(world, &world.resource::<Streamed>().store, spot).read();
             enter(world, spot, read);
         }
         Some(state) => {
@@ -845,8 +874,10 @@ pub fn away(world: &World, id: Id) -> Option<Spot> {
         return None;
     }
     let Streamed { store, states, .. } = world.resource();
-    (store.spot_of(id))
-        .filter(|spot| !matches!(states.get(spot), Some(State::Here(_) | State::Broken)))
+    // What is known of a cell that is there is from when it was read: this may have left it since.
+    store.spot_among(id, |spot| {
+        !matches!(states.get(spot), Some(State::Here(_) | State::Broken))
+    })
 }
 
 /// The id of a cell that is away, if there is one at that place.
@@ -864,7 +895,8 @@ pub fn has_cells(world: &World, cells: Id) -> bool {
 
 /// An entity that is away, as it was put there.
 pub fn look_up(world: &World, id: Id) -> Option<Record> {
-    let read = Reader::new(world, away(world, id)?).read().ok()?;
+    let store = &world.resource::<Streamed>().store;
+    let read = Reader::new(world, store, away(world, id)?).read().ok()?;
     match read.records.get(&id)? {
         Some(Saved::Own(record)) => Some(record.clone()),
         _ => None,
@@ -892,6 +924,7 @@ pub fn show(world: &mut World, records: &Records, store: Store) {
     // So that every game begins the same.
     origin::shift(world, Vec3::ZERO);
     *world.resource_mut::<Streamed>() = Streamed { store, ..default() };
+    far::forget_others(world);
     edit::replace_all(world, records);
     let first = lookers(world)[0];
     origin::follow(world, first);
@@ -900,6 +933,104 @@ pub fn show(world: &mut World, records: &Records, store: Store) {
     let there = selected.into_iter().filter(|id| ids.get(*id).is_some());
     let there = there.collect();
     world.resource_mut::<Selection>().0 = there;
+}
+
+/// All that is in the cells that a game changed: as it is `now`, and as it was `before`.
+pub fn unfold(world: &World, now: &Store, before: &Store) -> Result<[Records; 2], String> {
+    let mut all = [Records::new(), Records::new()];
+    let spots: BTreeSet<&Spot> = now.cells.keys().chain(before.cells.keys()).collect();
+    for spot in spots {
+        let [new, old] = [now, before].map(|store| store.cells.get(spot));
+        let is_same = match (new, old) {
+            (Some(new), Some(old)) => match (&new.source, &old.source) {
+                (Source::File, Source::File) => true,
+                (Source::Memory(new), Source::Memory(old)) => Arc::ptr_eq(new, old),
+                _ => false,
+            },
+            _ => false,
+        };
+        if is_same {
+            continue;
+        }
+        for (all, store) in all.iter_mut().zip([now, before]) {
+            if store.cells.contains_key(spot) {
+                let records = Reader::new(world, store, *spot).records();
+                let records =
+                    records.map_err(|error| format!("{}: {error}", store.path(*spot).display()))?;
+                all.extend(records.iter().map(|(id, saved)| (*id, saved.clone())));
+            }
+        }
+    }
+    Ok(all)
+}
+
+/// A scene and its cells after `change` was made to them all as one, of which it changes only those that are `named`. What
+/// then stands below something that is not there is left out.
+pub fn fold(
+    world: &World,
+    store: &Store,
+    scene: Records,
+    named: &[Id],
+    change: impl FnOnce(&mut Records),
+) -> Result<(Records, Store), String> {
+    let spots: BTreeSet<Spot> = named.iter().filter_map(|id| store.spot_of(*id)).collect();
+    let mut all = scene;
+    for spot in &spots {
+        let records = Reader::new(world, store, *spot).records()?;
+        all.extend(records.iter().map(|(id, saved)| (*id, saved.clone())));
+    }
+    change(&mut all);
+
+    enum Place {
+        Scene,
+        In(Spot),
+    }
+    let place = |id: Id| {
+        let mut id = id;
+        loop {
+            let above = match all.get(&id)?.as_ref()? {
+                Saved::Changed { instance, .. } => *instance,
+                Saved::Own(Record { parent: None, .. }) => return Some(Place::Scene),
+                Saved::Own(Record {
+                    parent: Some(parent),
+                    components,
+                }) => {
+                    if let Some(cell) = components.get("Cell") {
+                        all.get(parent)?;
+                        let key = ["x", "z"].map(|along| cell[along].as_i64());
+                        return Some(Place::In((*parent, [key[0]? as i32, key[1]? as i32])));
+                    }
+                    *parent
+                }
+            };
+            id = above;
+        }
+    };
+    let mut scene = Records::new();
+    let mut cells: BTreeMap<Spot, Records> = BTreeMap::new();
+    for (id, saved) in &all {
+        let records = match place(*id) {
+            Some(Place::Scene) => &mut scene,
+            Some(Place::In(spot)) => cells.entry(spot).or_default(),
+            None => continue,
+        };
+        records.insert(*id, saved.clone());
+    }
+    let mut store = store.clone();
+    for spot in spots {
+        store.cells.remove(&spot);
+    }
+    for (spot, records) in cells {
+        let is_cell = |saved: &Option<Saved>| matches!(saved, Some(Saved::Own(record)) if record.components.contains_key("Cell"));
+        let cell = records.iter().find(|(_, saved)| is_cell(saved));
+        let known = Known {
+            id: *cell.expect("its place is by it").0,
+            ids: records.keys().copied().collect(),
+            source: Source::Memory(Arc::new(records)),
+        };
+        store.cells.insert(spot, known);
+    }
+    Ok((scene, store))
 }
 
 /// After what `store` gave was saved: its files hold what is there.
@@ -915,6 +1046,7 @@ pub fn mark_saved(world: &mut World, before: &Store, saved: Store) {
     }
     streamed.store = saved;
     streamed.touched.clear();
+    world.resource_mut::<far::Distance>().mark_saved(before);
 }
 
 /// While editing, has the cells there that a command looks at. Whether they are.
@@ -923,7 +1055,12 @@ pub fn settle(world: &mut World, command: &Command) -> bool {
         return true;
     }
     let from = match command {
-        Command::Look { from } | Command::Screenshot { from, .. } => from.map(|from| from.eye),
+        Command::Look { from, camera } | Command::Screenshot { from, camera, .. } => {
+            let camera = camera.and_then(|camera| world.resource::<Ids>().get(camera));
+            let camera = camera.map(|camera| origin::true_place(world, camera).translation);
+            from.map(|from| from.eye)
+                .or(camera.map(|at| at.as_vec3().to_array()))
+        }
         Command::Cast { from, .. } => Some(*from),
         _ => None,
     };

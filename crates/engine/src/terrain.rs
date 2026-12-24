@@ -4,8 +4,10 @@
 //! The files are read and worked up beside the game. `settle` waits for them, as `model::settle` does for models.
 
 mod brush;
+mod far;
 mod field;
 mod files;
+pub mod patches;
 mod pictures;
 pub mod scatter;
 mod sun;
@@ -44,9 +46,10 @@ use crate::model::ASSETS;
 use crate::script::{Project, inside};
 use crate::{author, cooked, execute, model, scene, server, shape};
 pub use brush::{Along, sculpt, waits};
+pub use far::Afar;
 use field::Field;
-use files::{Files, Raster, SQUARE};
-pub use files::{Squares, put, save};
+pub use files::{Drafts, Files, Squares, put, save};
+use files::{Raster, SQUARE};
 use tiles::{BESIDE, Name, Strip};
 pub use tiles::{are_joined, split};
 use upload::{Upload, Uploads};
@@ -339,9 +342,27 @@ pub struct Land {
     tiles: Vec<Aabb>,
 }
 
+/// What decides where on a terrain something grows.
+#[derive(Clone, Copy)]
+struct Plot<'a> {
+    terrain: &'a Terrain,
+    field: &'a Field,
+    painted: &'a RgbaImage,
+}
+
 impl Land {
+    fn plot(&self) -> Plot<'_> {
+        Plot {
+            terrain: &self.version.terrain,
+            field: &self.field,
+            painted: &self.painted,
+        }
+    }
+}
+
+impl Plot<'_> {
     fn has(&self, surface: u32) -> bool {
-        (surface as usize) < self.version.surfaces.0.len()
+        (surface as usize) < self.terrain.surfaces.len()
     }
 
     /// How much of the ground at a place is one of its surfaces.
@@ -349,7 +370,7 @@ impl Land {
         let side = self.painted.width();
         let texel = (place / self.field.size + 0.5) * (side - 1) as f32;
         let texel = texel.round().as_uvec2().min(UVec2::splat(side - 1));
-        let weights = &self.painted.get_pixel(texel.x, texel.y).0[..self.version.surfaces.0.len()];
+        let weights = &self.painted.get_pixel(texel.x, texel.y).0[..self.terrain.surfaces.len()];
         let all: f32 = weights.iter().copied().map(f32::from).sum();
         let own = weights.get(surface as usize).copied().unwrap_or(0);
         f32::from(own) / all.max(1.0)
@@ -457,6 +478,7 @@ pub fn plugin(app: &mut App) {
         sun::plugin,
         upload::plugin,
         scatter::plugin,
+        patches::plugin,
     ))
     .init_resource::<Lands>()
     .init_resource::<Files>()
@@ -511,17 +533,10 @@ fn begin(mut entity: EntityWorldMut) {
         entity.world_scope(|world| show(world, id, key));
         return;
     }
-    let files = entity.world().resource::<Files>();
-    let drafts = [&terrain.heights, &terrain.weights].map(|file| files.draft(file).cloned());
-    let beside = BESIDE.iter().filter_map(|by| {
-        let file = tiles::beside(&terrain.heights, *by)?;
-        let strip = files.draft(&file).map(|draft| Strip::of(draft, *by));
-        Some((*by, file, strip))
-    });
-    let beside = beside.collect();
+    let drafts = entity.world().resource::<Files>().drafts();
     let project = entity.world().resource::<Project>().0.clone();
     let assets = project.join(ASSETS);
-    let work = async move { read(&terrain, drafts, beside, &assets) };
+    let work = async move { read(&terrain, &drafts, &assets) };
     let task = AsyncComputeTaskPool::get().spawn(work);
     let support = entity
         .world()
@@ -552,14 +567,14 @@ fn renew(mut entity: EntityWorldMut) {
     }
 }
 
-fn read(
+/// The ground itself: its heights with what lies beside it, and its weights.
+fn dig(
     terrain: &Terrain,
-    [heights, weights]: [Option<Raster>; 2],
-    beside: Vec<(IVec2, String, Option<Strip>)>,
+    drafts: &Drafts,
     assets: &Path,
-) -> Result<Read, String> {
-    let heights = match (heights, &*terrain.heights) {
-        (Some(draft), _) => Some(draft.values),
+) -> Result<(Field, Vec<Strip>, RgbaImage), String> {
+    let heights = match (drafts.get(&terrain.heights), &*terrain.heights) {
+        (Some((_, draft)), _) => Some(draft.values.clone()),
         (None, "") => None,
         (None, file) => Some(field::read(&assets.join(file))?),
     };
@@ -572,20 +587,30 @@ fn read(
             Field::new(heights, terrain.size)
         }
     };
-    let strips: Vec<Strip> = (beside.into_par_iter())
-        .filter_map(|(by, file, strip)| strip.or_else(|| Strip::read(assets, &file, by)))
-        .collect();
+    let strip = |by: &IVec2| {
+        let file = tiles::beside(&terrain.heights, *by)?;
+        match drafts.get(&file) {
+            Some((_, draft)) => Some(Strip::of(draft, *by)),
+            None => Strip::read(assets, &file, *by),
+        }
+    };
+    let strips: Vec<Strip> = BESIDE.par_iter().filter_map(strip).collect();
     tiles::stitch(&mut field, terrain, &strips);
-    // Here, and not when the first body needs it.
-    field.collider();
-    let weights = match (weights, &*terrain.weights) {
-        (Some(draft), _) => {
-            let bytes = draft.values.into_iter().map(Raster::byte).collect();
+    let weights = match (drafts.get(&terrain.weights), &*terrain.weights) {
+        (Some((_, draft)), _) => {
+            let bytes = draft.values.iter().copied().map(Raster::byte).collect();
             RgbaImage::from_raw(draft.side, draft.side, bytes).expect("a square")
         }
         (None, "") => RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 0])),
         (None, file) => pictures::read_weights(file, assets)?,
     };
+    Ok((field, strips, weights))
+}
+
+fn read(terrain: &Terrain, drafts: &Drafts, assets: &Path) -> Result<Read, String> {
+    let (field, strips, weights) = dig(terrain, drafts, assets)?;
+    // Here, and not when the first body needs it.
+    field.collider();
     let across = field.cells / field.tile;
     Ok(Read {
         heights: pictures::of_heights(&field),

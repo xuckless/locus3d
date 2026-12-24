@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use bevy::prelude::*;
@@ -88,10 +89,17 @@ impl Raster {
 }
 
 struct Draft {
-    raster: Raster,
+    /// Shared with who reads it beside the game.
+    raster: Arc<Raster>,
     /// It differs from its file.
     is_new: bool,
+    /// How often it was changed.
+    strokes: u64,
 }
+
+/// The drafts as they are at one moment, for another thread.
+/// With how often each was changed.
+pub type Drafts = BTreeMap<String, (u64, Arc<Raster>)>;
 
 type Stamp = Option<(SystemTime, u64)>;
 
@@ -126,8 +134,24 @@ impl Files {
         Some(&self.drafts.get(file)?.raster)
     }
 
+    pub fn drafts(&self) -> Drafts {
+        let all = self.drafts.iter();
+        all.map(|(file, draft)| (file.clone(), (draft.strokes, draft.raster.clone())))
+            .collect()
+    }
+
+    /// Differs whenever what is sculpted in a file does.
+    pub fn strokes(&self, file: &str) -> Option<u64> {
+        self.drafts.get(file).map(|draft| draft.strokes)
+    }
+
     pub fn begin_draft(&mut self, file: &str, raster: Raster, is_new: bool) {
-        self.drafts.insert(file.into(), Draft { raster, is_new });
+        let draft = Draft {
+            raster: raster.into(),
+            is_new,
+            strokes: 0,
+        };
+        self.drafts.insert(file.into(), draft);
     }
 
     /// What of a scene was not saved is gone with it.
@@ -185,8 +209,9 @@ pub fn put(world: &mut World, squares: &Squares) {
             warn!("{file} was changed by another program since: that stays");
             continue;
         };
-        draft.raster.put(*at, values);
+        Arc::make_mut(&mut draft.raster).put(*at, values);
         draft.is_new = true;
+        draft.strokes += 1;
         there.push((file.as_str(), *at));
     }
     spread(world, &there);
@@ -222,7 +247,7 @@ pub fn save<'a>(
             }
             // A game from here on is as one from the files.
             if draft.raster.parts == 1 {
-                let values = &mut draft.raster.values;
+                let values = &mut Arc::make_mut(&mut draft.raster).values;
                 (values.par_iter_mut()).for_each(|height| *height = field::as_in_file(*height));
                 world.resource_mut::<Lands>().round(file, &draft.raster);
             }

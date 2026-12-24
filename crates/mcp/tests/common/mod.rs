@@ -71,6 +71,8 @@ pub fn stand_in(socket: PathBuf) -> Receiver<Command> {
                             selected: vec![],
                             tool: Tool::Select,
                             brush: Default::default(),
+                            steps: Default::default(),
+                            through: None,
                         })),
                         _ => Ok(Reply::Done),
                     };

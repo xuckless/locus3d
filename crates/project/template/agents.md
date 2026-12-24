@@ -111,7 +111,7 @@ A `Navmesh` is where walkers can go: `{"Navmesh": {"size": [60, 20, 60], "radius
 
 A `Navigator` makes a `Character` walk by itself, on the `Navmesh` that fits its size and around others: `{"Navigator": {"goal": {"Place": [6, 0, 4]}, "speed": 0.5}, "Solid": {"Of": {"Capsule": {"radius": 0.4, "length": 1}}}}`. The `goal` is `"None"`, a `Place` on the ground, or an `{"Entity": 7}` that it follows until it is within `distance`. It writes the `Steer`, which is yours again without a goal. Its `Route` tells how it gets on: `state`, the `next` place, the `metres` left. Its signals: "arrived", "lost" when no way leads there and it stands as near as one gets, "blocked" when something holds it up. One in a `Cell` stands still while that is away; when it comes back it looks for its way anew, without a second "arrived" or "lost". To a place whose cell is away no way leads, until that comes: it is lost and then goes on by itself.
 
-A world too large to be there at once stands below an entity with `Cells`: `{"Cells": {"size": 64, "reach": 200}}`. Spawn things with it as their `parent`, with their place from there; the engine puts each into the square `Cell` where it is, an entity between the two, from whose middle its `Transform` counts then. Each cell has a file beside the scene's, `main.cells/7/3_-2.bsn` for the cell 3, -2 of entity 7, and only those within `reach` of the camera, or in the game of a `Character` that is in no cell, are loaded. `cells` lists all; `query` finds only what is there. `get`, `set`, signals, references and undo reach every entity by its id. To see what is far, `look`, `cast` or `screenshot` from there. A place far from the middle is exact in a cell, 100 km away too; for one that is in no cell 32 bits are good to 8 mm there. The `Transform` of a thing in a cell counts from the cell: a script asks `place(entity)` for where it is in the world. `{"do": "split_terrain", "id": 4, "across": 8}` cuts a `Terrain` that is too large to be there at once into tiles in such cells, which look, are walked on and are sculpted as one. Keep out of cells what always counts: the player, the camera, the sun, the `Environment`. In a game a cell that is left keeps the components of what is in it until the game ends, and its scripts keep their variables.
+A world too large to be there at once stands below an entity with `Cells`: `{"Cells": {"size": 64, "reach": 200}}`. Spawn things with it as their `parent`, with their place from there; the engine puts each into the square `Cell` where it is, an entity between the two, from whose middle its `Transform` counts then. Each cell has a file beside the scene's, `main.cells/7/3_-2.bsn` for the cell 3, -2 of entity 7, and only those within `reach` of the camera, or in the game of a `Character` that is in no cell, are loaded. The others are seen as one simple mesh each, so that the land does not end there; only the eye knows of those, and what has bones is not on them. `cells` lists all; `query` finds only what is there. `get`, `set`, signals, references and undo reach every entity by its id. To see what is far, `look`, `cast` or `screenshot` from there. A place far from the middle is exact in a cell, 100 km away too; for one that is in no cell 32 bits are good to 8 mm there. The `Transform` of a thing in a cell counts from the cell: a script asks `place(entity)` for where it is in the world. `{"do": "split_terrain", "id": 4, "across": 8}` cuts a `Terrain` that is too large to be there at once into tiles in such cells, which look, are walked on and are sculpted as one. Keep out of cells what always counts: the player, the camera, the sun, the `Environment`. In a game a cell that is left keeps the components of what is in it until the game ends, and its scripts keep their variables.
 
 `Senses` notice those that have a `Presence`: `{"Senses": {"sight": 20, "cone": 110, "sides": ["player"]}}` on a guard and `{"Presence": {"side": "player"}}` on the player. It sees along its -Z, but not through what is `Solid`, and feels who touches it. What it knows is in its `Noticed`, the most certain first: of each `entity` the `state` (`Suspected`, `Present`, `Remembered`), the `certainty`, the `place` where it was last and the `age` of that. Its signals, with the other's id: "noticed", "unseen", "forgotten". Lower `visible` for one that hides. While its cell is away no time goes by for one with `Senses`: it comes back with what it knew. One whose own cell goes away is as one out of sight: remembered where it was, forgotten in time, and the same `entity` when it is back.
 
@@ -210,6 +210,15 @@ Give `at` the speed that each action was made for, or the feet slide. An action 
 
 A `Character` above it does not walk while it lies, goes along with it, and walks again from where it stands. While it gets up its `Steer` is cleared.
 
+## Staging
+
+Poses, pieces and cameras, by commands while the scene is being edited. Each is one undo step.
+
+- Poses. `{"do": "reach", "id": 21, "to": [0.4, 1.3, -0.5]}` bends an arm so that the hand, entity 21, comes to that place in the world, and answers with how far it is from there still; a foot in the same way. Every other bone turns by its `Transform`. Find bones by `{"do": "query", "with": ["Name"]}`. `{"do": "use_pose", "id": 7, "from": {"animation": {"name": "Walk", "seconds": 0.3}}}` has a model stand as in a moment of an animation, a good beginning; `{"file": "poses/wave.pose.json"}` as in a file that `save_pose` wrote; `"rest"` as in its own file. With the id of a bone only what is from there down, with `"mirrored": true` the sides are changed, with `"amount": 0.5` it goes half of the way. An animation that plays in the game goes over a pose.
+- Pieces of a kit. A `Socket` (`{"Socket": {"kind": "wall"}}`) on an entity below the piece says where another may stand: its Z axis points out, its Y axis up. In Blender it is an empty whose front (-Y) points out. `{"do": "join", "id": 12, "to": 9}` puts piece 12 to piece 9 where two free sockets of a kind are nearest; name the sockets themselves to choose. `{"do": "put_down", "ids": [12]}` has a thing stand on what is below it. `{"do": "pack", "ids": [9, 12], "file": "scenes/house.bsn"}` makes a scene file of them, with an `Instance` in their place.
+- Cameras. `{"do": "frame", "id": 3, "on": [7], "shot": "medium", "around": 30}` puts camera 3 where it has entity 7 in its picture: `wide`, `full`, `medium` or `close_up`, from 30 degrees to its right; `"over": 8` looks past the shoulder of 8. The answer says what stands between. `{"do": "look", "camera": 3}` and `screenshot` with `camera` see through it.
+- `Shots` on any entity shows the game through one camera after the other: `{"Shots": {"playing": true, "list": [{"camera": 3, "seconds": 2}, {"camera": 4, "seconds": 1.5}]}}`. It emits "cut" with the number of the shot and "ended"; a script begins it with `playing`. What the actors do in each shot can hang on "cut".
+
 ## Behaviour
 
 `{"Behaviour": {"file": "behaviours/guard.behaviour.json", "marks": {"round": [12, 13]}}, "Navigator": {}, "Senses": {"sides": ["player"]}}` on a `Character` has it act by itself while the game runs. Write the file:
@@ -286,6 +295,22 @@ One command a line, or a command with what its answer must contain. `pause` star
 ```
 
 In `expect`, objects may leave keys out, lists must be complete, numbers may differ by `within`. End each playtest with `scripts`: a script that failed stands still and nothing else says so.
+
+## Saved games and replays
+
+`save_game` keeps the running game under a name and `load_game` goes on from it: `{"do": "save_game", "name": "slot 1", "about": {"level": 2}}`. Scripts do the same after the tick that asks for it. What is kept is how the game differs from its scene: components, what was spawned and removed, cells that are away, the speed of bodies. So put what is to last into components. For what a script holds in variables it exports `saving`, which gives it for one entity, and `loading`, which gets it back before the first tick after a load; one whose cell is away is not asked. When you change the scene later, old saved games show the change, but for what the game had changed itself. The paths of walkers and the steps of behaviours begin anew, and a `Persona` that had not answered yet is asked again. Sounds go on from where they were; particles do not.
+
+`record` starts the game held and writes down what goes into it, also what a person does after `play`; `stop` ends that. `replay` plays it again and says whether every entity ends as it did; what a model answered is in the file, so none is needed. Keep one for a bug, or of a whole level, and see after a change what it broke. The scene has to be saved.
+
+```sh
+locus start scenes/main.bsn
+locus do '{"do": "record", "path": "jump.replay.jsonl"}'
+locus do '{"do": "hold", "actions": {"jump": 1}}'
+locus do '{"do": "step", "ticks": 60}'
+locus do '{"do": "stop"}'
+locus do '{"do": "replay", "path": "jump.replay.jsonl"}'   # {"ticks": 60, "same": true, "differs": []}
+locus do '{"do": "quit"}'
+```
 
 ## Mistakes agents make
 

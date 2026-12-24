@@ -192,7 +192,7 @@ impl Mixer {
         heard.sort_by(|a, b| b.loudness.total_cmp(&a.loudness));
         heard.truncate(MOST);
         for voice in &mut self.voices {
-            if !heard.iter().any(|heard| heard.key == voice.key) {
+            if voice.leaves.is_some() || !heard.iter().any(|heard| heard.key == voice.key) {
                 voice.leave(context);
             }
             if runs != self.runs && voice.leaves.is_none() {
@@ -223,6 +223,13 @@ impl Mixer {
             }
         }
         self.context.update().map_err(|error| error.to_string())
+    }
+
+    /// Ends all that is heard, as another game goes on from here.
+    pub fn silence(&mut self) {
+        for voice in &mut self.voices {
+            voice.leave(&mut self.context);
+        }
     }
 
     /// Writes so many seconds of it, if it is for a file.

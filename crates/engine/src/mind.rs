@@ -23,7 +23,7 @@ use crate::picture::Picture;
 use crate::preview::Program;
 use crate::script::{Project, inside};
 use crate::senses::Senses;
-use crate::{cameras, server, signal};
+use crate::{cameras, replay, server, signal};
 use tape::{Course, Recorder, Tape};
 use worker::{FromWorker, Heard, Line, ModelFile, Question, ToWorker};
 
@@ -111,7 +111,7 @@ enum Stage {
     Looking(Box<Picture>, PathBuf),
     /// The worker has it, and the picture is there.
     Asked(Option<PathBuf>),
-    /// All has come, and waits in `arrived` for the next tick.
+    /// All has come, and waits in `arrived` for the next tick. Or it comes from the replay that is played.
     Come,
     Played(Course),
 }
@@ -210,15 +210,16 @@ struct Minds {
 }
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Minds>()
-        .add_systems(Update, collect)
-        // Before the scripts and behaviours, which find what was said.
-        .add_systems(FixedPreUpdate, hear);
+    app.init_resource::<Minds>().add_systems(Update, collect);
 }
 
 /// A game begins, with a tape at its beginning.
 pub fn begin(world: &mut World) {
     end(world);
+    // It has the answers itself, and a recording of the project stays as it is.
+    if replay::is_played(world) {
+        return;
+    }
     let project = world.resource::<Project>().0.clone();
     let mut minds = world.resource_mut::<Minds>();
     let reel = match &minds.from {
@@ -234,12 +235,42 @@ pub fn begin(world: &mut World) {
 
 /// The game is over, and nobody waits for an answer any more.
 pub fn end(world: &mut World) {
+    stop_all(world);
+    world.resource_mut::<Minds>().reel = Reel::None;
+}
+
+fn stop_all(world: &mut World) {
     let mut minds = world.resource_mut::<Minds>();
     let left: Vec<u64> = minds.pending.keys().copied().collect();
-    minds.reel = Reel::None;
     minds.over.clear();
     for number in left {
         stop(world, number);
+    }
+}
+
+/// The questions without a whole answer, for a game that is saved.
+pub fn open(world: &World) -> BTreeMap<Id, Question> {
+    let pending = world.resource::<Minds>().pending.values();
+    pending.map(|one| (one.id, one.question.clone())).collect()
+}
+
+/// For a game that was loaded: those questions are asked again, as nothing else is known of their answers. What was
+/// recorded or played of answers so far goes on.
+pub fn ask_again(world: &mut World, questions: BTreeMap<Id, Question>) {
+    stop_all(world);
+    for (id, question) in questions {
+        let Some(entity) = world.resource::<Ids>().get(id) else {
+            continue;
+        };
+        let Some(mut dialogue) = world.get_mut::<Dialogue>(entity) else {
+            continue;
+        };
+        // It begins its line anew.
+        if dialogue.state == DialogueState::Speaking {
+            dialogue.lines.pop();
+        }
+        dialogue.state = DialogueState::Thinking;
+        put(world, id, entity, question);
     }
 }
 
@@ -289,7 +320,6 @@ pub fn ask(world: &mut World, id: Id, ask: Ask) -> Result<u64, CommandError> {
     if let Some((_, why)) = wrong.iter().find(|(is_wrong, _)| *is_wrong) {
         return Err(CommandError::BadValue((*why).into()));
     }
-    let now = world.resource::<Game>().tick();
     let earlier = numbers_of(world, id);
     earlier.into_iter().for_each(|number| stop(world, number));
 
@@ -320,7 +350,12 @@ pub fn ask(world: &mut World, id: Id, ask: Ask) -> Result<u64, CommandError> {
         });
         keep(&mut dialogue.lines, persona.remembers);
     }
+    Ok(put(world, id, entity, question))
+}
 
+/// Has a question answered, whose number it gives.
+fn put(world: &mut World, id: Id, entity: Entity, question: Question) -> u64 {
+    let now = world.resource::<Game>().tick();
     let mut minds = world.resource_mut::<Minds>();
     let number = minds.next;
     minds.next += 1;
@@ -345,7 +380,7 @@ pub fn ask(world: &mut World, id: Id, ask: Ask) -> Result<u64, CommandError> {
         last: Instant::now(),
     };
     minds.pending.insert(number, pending);
-    Ok(number)
+    number
 }
 
 fn begin_answer(
@@ -354,6 +389,9 @@ fn begin_answer(
     number: u64,
     question: &Question,
 ) -> Result<Stage, String> {
+    if replay::is_played(world) {
+        return Ok(Stage::Come);
+    }
     if let Reel::Playing(tape) = &mut world.resource_mut::<Minds>().reel {
         let course = tape.take(question);
         return course.map(Stage::Played).ok_or_else(|| {
@@ -575,8 +613,8 @@ fn collect(world: &mut World) {
     }
 }
 
-/// Has a tick hear what has come by now.
-fn hear(world: &mut World) {
+/// Has a tick hear what has come by now. Before the inputs, the scripts and behaviours, which find what was said.
+pub fn hear(world: &mut World) {
     collect(world);
     let now = world.resource::<Game>().tick();
     let mut minds = world.resource_mut::<Minds>();
@@ -590,7 +628,18 @@ fn hear(world: &mut World) {
     }
     // The order in which two came at once is by chance, and not that of a recording.
     heard.sort_by_key(|(number, _)| *number);
-    for (number, part) in heard {
+    // Numbers are others in every game, and an entity has one open question at most.
+    let heard = heard.into_iter().filter_map(|(number, part)| {
+        let one = minds.pending.get(&number)?;
+        Some((one.id, part))
+    });
+    let mut heard: Vec<(Id, Heard)> = heard.collect();
+    replay::listen(world, &mut heard);
+    for (id, part) in heard {
+        // One that a replay has too many makes its end another.
+        let Some(number) = numbers_of(world, id).first().copied() else {
+            continue;
+        };
         let mut minds = world.resource_mut::<Minds>();
         let Minds { reel, pending, .. } = &mut *minds;
         let Some(one) = pending.get(&number) else {

@@ -286,7 +286,10 @@ pub fn draw(app: &mut App, path: PathBuf, file: &str) {
         inbox.push(0, Ask::Step { ticks }, None, Box::new(or_end));
     }
     // Any command that waits for the places.
-    let wait = Ask::Look { from: None };
+    let wait = Ask::Look {
+        from: None,
+        camera: None,
+    };
     let answered = move |_| settled.store(true, Ordering::Relaxed);
     inbox.push(0, wait, None, Box::new(answered));
     app.add_systems(
@@ -323,7 +326,16 @@ fn aim(world: &mut World) {
     };
     let inbox = world.resource::<Inbox>().clone();
     let path = drawing.path;
-    inbox.push(0, Ask::Screenshot { path, from }, None, Box::new(or_end));
+    inbox.push(
+        0,
+        Ask::Screenshot {
+            path,
+            from,
+            camera: None,
+        },
+        None,
+        Box::new(or_end),
+    );
     inbox.push(0, Ask::Quit {}, None, Box::new(|_| {}));
 }
 

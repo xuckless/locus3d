@@ -11,9 +11,10 @@ use bevy::app::{FixedMainScheduleOrder, MainScheduleOrder};
 use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin};
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
-use bevy::render::RenderApp;
+use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::render_resource::{Extent3d, PollType};
 use bevy::render::renderer::RenderDevice;
+use bevy::render::{Render as DrawSchedule, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
 use locus_engine::execute::Inbox;
 use locus_engine::{EnginePlugin, Screen};
@@ -48,6 +49,46 @@ fn mark(app: &mut App) {
     });
     after!(MainScheduleOrder: First PreUpdate RunFixedMainLoop Update PostUpdate Last);
     after!(FixedMainScheduleOrder: FixedFirst FixedPreUpdate FixedUpdate FixedPostUpdate FixedLast);
+}
+
+/// The same for the parts of the drawing, each up to where it ends.
+fn mark_drawing(app: &mut App) {
+    use RenderSystems::*;
+    let render = app.sub_app_mut(RenderApp);
+    render.insert_resource(Spent {
+        last: Instant::now(),
+        all: BTreeMap::new(),
+    });
+    let took = |name: &'static str| {
+        move |mut spent: ResMut<Spent>| {
+            let time = std::mem::replace(&mut spent.last, Instant::now()).elapsed();
+            *spent.all.entry(name).or_default() += time;
+        }
+    };
+    let parts = [
+        ("CreateViews", CreateViews, Specialize),
+        ("Specialize", Specialize, PrepareViews),
+        ("PrepareViews", PrepareViews, Queue),
+        ("Queue", Queue, PhaseSort),
+        (
+            "PrepareResources",
+            PrepareResources,
+            PrepareResourcesBatchPhases,
+        ),
+        (
+            "BatchPhases",
+            PrepareResourcesBatchPhases,
+            PrepareResourcesWritePhaseBuffers,
+        ),
+        ("WriteBuffers", PrepareResourcesFlush, PrepareBindGroups),
+        ("BindGroups", PrepareBindGroups, Render),
+        ("Render", Render, Cleanup),
+    ];
+    render.add_systems(DrawSchedule, took("all else").before(ExtractCommands));
+    for (name, of, next) in parts {
+        render.add_systems(DrawSchedule, took(name).after(of).before(next));
+    }
+    render.add_systems(DrawSchedule, took("Cleanup").after(PostCleanup));
 }
 
 const LONG: Duration = Duration::from_secs(8);
@@ -115,8 +156,12 @@ fn main() {
     app.add_plugins(EnginePlugin {
         screen: Screen::Editor,
     })
-    .add_plugins(EntityCountDiagnosticsPlugin::default());
+    .add_plugins((
+        EntityCountDiagnosticsPlugin::default(),
+        RenderDiagnosticsPlugin,
+    ));
     mark(&mut app);
+    mark_drawing(&mut app);
     locus_engine::finish(&mut app);
     app.update();
     size(&mut app, width, height);
@@ -133,6 +178,11 @@ fn main() {
         frame(&mut app);
     }
     app.world_mut().resource_mut::<Spent>().all.clear();
+    (app.sub_app_mut(RenderApp)
+        .world_mut()
+        .resource_mut::<Spent>())
+    .all
+    .clear();
     let start = Instant::now();
     let mut frames = Vec::new();
     while start.elapsed() < LONG {
@@ -151,10 +201,32 @@ fn main() {
     let entities = (app.world().resource::<DiagnosticsStore>())
         .get(&EntityCountDiagnosticsPlugin::ENTITY_COUNT)
         .and_then(|count| count.value());
-    let spent = app.world().resource::<Spent>().all.iter();
-    let spent: BTreeMap<_, _> = spent
-        .map(|(name, time)| (name, time.as_secs_f64() * 1000.0 / frames.len() as f64))
-        .collect();
+    // Of the last frames, by the names that Bevy has for its passes: milliseconds of the GPU and of the CPU, and triangles.
+    let mut passes: BTreeMap<String, BTreeMap<&str, f64>> = BTreeMap::new();
+    for diagnostic in app.world().resource::<DiagnosticsStore>().iter() {
+        let path = diagnostic.path().as_str();
+        let Some((pass, what)) =
+            (path.strip_prefix("render/")).and_then(|path| path.rsplit_once('/'))
+        else {
+            continue;
+        };
+        let what = match what {
+            "elapsed_gpu" => "gpu",
+            "elapsed_cpu" => "cpu",
+            "clipper_invocations" => "triangles",
+            _ => continue,
+        };
+        if let Some(mean) = diagnostic.average().filter(|mean| *mean > 0.01) {
+            passes.entry(pass.into()).or_default().insert(what, mean);
+        }
+    }
+    let spent = |world: &World| -> BTreeMap<_, _> {
+        let spent = world.resource::<Spent>().all.iter();
+        let a_frame = |time: &Duration| time.as_secs_f64() * 1000.0 / frames.len() as f64;
+        spent.map(|(name, time)| (*name, a_frame(time))).collect()
+    };
+    let drawing = spent(app.sub_app(RenderApp).world());
+    let spent = spent(app.world());
     let result = json!({
         "size": [width, height],
         "entities": entities,
@@ -164,6 +236,8 @@ fn main() {
         "cpu_ms": {"half": at(&cpu, 0.5), "99%": at(&cpu, 0.99)},
         // Of a frame. What is not in them is the drawing, and its beginning is in First.
         "schedules_ms": spent,
+        "drawing_ms": drawing,
+        "passes": passes,
         "ram_mb": {"now": memory("VmRSS:"), "most": memory("VmHWM:")},
         "gpu_mb": {"used": report.total_allocated_bytes / 1_000_000, "reserved": report.total_reserved_bytes / 1_000_000},
     });

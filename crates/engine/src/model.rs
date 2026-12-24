@@ -105,7 +105,7 @@ pub struct Looks {
 }
 
 /// The file of a path and the scene it names.
-fn split(path: &str) -> Option<(&str, usize)> {
+pub fn split(path: &str) -> Option<(&str, usize)> {
     match path.split_once('#') {
         None => Some((path, 0)),
         Some((file, label)) => Some((file, label.strip_prefix("Scene")?.parse().ok()?)),
@@ -781,6 +781,11 @@ pub fn triangles(world: &World, entity: Entity) -> Vec<[Vec3; 3]> {
 pub fn first_mesh(world: &World, part: Entity) -> Option<&Handle<Mesh>> {
     let levels = world.get::<Levels>(part).map(Levels::first);
     levels.or_else(|| Some(&world.get::<Mesh3d>(part)?.0))
+}
+
+/// The same for parts that are not in the world.
+pub fn first_mesh_of<'a>(mesh: &'a Mesh3d, levels: Option<&'a Levels>) -> &'a Handle<Mesh> {
+    levels.map_or(&mesh.0, Levels::first)
 }
 
 fn corners(mesh: &Mesh) -> Vec<[Vec3; 3]> {

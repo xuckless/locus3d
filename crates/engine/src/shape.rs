@@ -5,6 +5,7 @@ use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use avian3d::prelude::{Collider, Mass as BodyMass, RigidBody, Sensor, TrimeshFlags};
 use bevy::mesh::{MeshVertexAttribute, VertexAttributeValues};
 use bevy::prelude::*;
+use locus_cook::far::Simple;
 use locus_protocol::Components;
 use serde_json::json;
 
@@ -308,6 +309,35 @@ fn mesh(shape: &Shape) -> Mesh {
         Shape::Capsule { radius, length } => Capsule3d::new(radius, length).into(),
         Shape::Cylinder { radius, height } => Cylinder::new(radius, height).into(),
         Shape::Plane { size } => Plane3d::default().mesh().size(size.x, size.y).into(),
+    }
+}
+
+/// One of few triangles, for far away.
+pub fn simple(shape: &Shape) -> Simple {
+    let mesh: Mesh = match *shape {
+        Shape::Sphere { radius } => Sphere::new(radius).mesh().uv(12, 8),
+        Shape::Capsule { radius, length } => (Capsule3d::new(radius, length).mesh())
+            .longitudes(10)
+            .latitudes(6)
+            .into(),
+        Shape::Cylinder { radius, height } => {
+            Cylinder::new(radius, height).mesh().resolution(12).into()
+        }
+        _ => mesh(shape),
+    };
+    let read = |attribute: MeshVertexAttribute| {
+        let values = mesh.attribute(attribute);
+        let values = values.and_then(|values| values.as_float3());
+        values.expect("Bevy's shapes have it").to_vec()
+    };
+    let places = read(Mesh::ATTRIBUTE_POSITION);
+    let indices = mesh.indices().expect("Bevy's shapes have them").iter();
+    Simple {
+        normals: read(Mesh::ATTRIBUTE_NORMAL),
+        colors: vec![[1.0; 3]; places.len()],
+        indices: indices.map(|corner| corner as u32).collect(),
+        error: 0.0,
+        places,
     }
 }
 

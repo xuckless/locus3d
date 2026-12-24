@@ -105,7 +105,8 @@ fn all_that_the_guide_shows_works() {
         assert_eq!(
             kinds,
             [
-                "sh", "sh", "bsn", "json", "json", "json", "json", "json", extension, "sh", "jsonl"
+                "sh", "sh", "bsn", "json", "json", "json", "json", "json", extension, "sh",
+                "jsonl", "sh"
             ]
         );
         let behaviour = blocks.iter().find(|(_, code)| code.contains("\"do\": {"));
