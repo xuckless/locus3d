@@ -4,6 +4,8 @@
 //! The files are read and worked up beside the game. `settle` waits for them, as `model::settle` does for models.
 
 mod brush;
+#[cfg(not(target_os = "android"))]
+pub mod cast;
 mod far;
 mod field;
 mod files;
@@ -421,7 +423,7 @@ pub struct Ground(u64);
 #[derive(Component)]
 pub struct Tile(usize);
 
-type GroundMaterial = ExtendedMaterial<StandardMaterial, GroundLook>;
+pub type GroundMaterial = ExtendedMaterial<StandardMaterial, GroundLook>;
 
 /// As in ground.wesl.
 #[derive(ShaderType, Clone, Copy, Debug)]
@@ -467,6 +469,9 @@ impl MaterialExtension for GroundLook {
         SHADER.into()
     }
     fn fragment_shader() -> ShaderRef {
+        SHADER.into()
+    }
+    fn deferred_fragment_shader() -> ShaderRef {
         SHADER.into()
     }
 }

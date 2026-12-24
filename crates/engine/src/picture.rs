@@ -14,6 +14,7 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use locus_protocol::{CommandError, Reply, Viewpoint};
 
 use crate::cameras::Shutter;
+use crate::environment::Rays;
 use crate::execute::Answer;
 use crate::look::Sight;
 
@@ -109,10 +110,16 @@ impl Picture {
         const LEAST: u32 = 4;
         /// A shader that does not compile would be waited for without end.
         const MOST: u32 = 1200;
+        /// What rays bring is noise until as many frames are taken together.
+        const RAYS: u32 = 64;
         match &mut self.step {
             Step::Warming { frames } => {
+                let least = match world.get::<Rays>(self.camera).is_some() {
+                    true => RAYS,
+                    false => LEAST,
+                };
                 let missing = world.resource::<ShadersMissing>().0.load(Ordering::Relaxed);
-                if *frames < LEAST || (missing > 0 && *frames < MOST) {
+                if *frames < least || (missing > 0 && *frames < MOST) {
                     *frames += 1;
                     return Err(self);
                 }
