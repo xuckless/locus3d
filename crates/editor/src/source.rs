@@ -1,4 +1,4 @@
-//! Places in a script's text, and the person's own editor to show them in.
+//! Places in the text of a script or another file, and the person's own editor to show them in.
 
 use std::{
     env,
@@ -65,10 +65,10 @@ impl Spot {
         }
     }
 
-    /// Where a script said something. An error begins with its place, as compilers write it: "scripts/a.ts:3:7: …".
+    /// Where a script said something, or what is wrong in a file. An error begins with its place, as compilers write it: "scripts/a.ts:3:7: …".
     pub fn of_log(log: &Log) -> Option<Self> {
         let file = PathBuf::from(&log.from);
-        if Kind::of(&file) != Kind::Script {
+        if !matches!(Kind::of(&file), Kind::Script | Kind::Text) {
             return None;
         }
         let place = (log.text.strip_prefix(&log.from))
@@ -162,6 +162,11 @@ mod tests {
                 Some((None, None)),
             ),
             ("scripts/a.ts", "score: 3", Some((None, None))),
+            (
+                "animations/a.json",
+                "animations/a.json:3:7: x",
+                Some((Some(3), Some(7))),
+            ),
             ("locus_engine::view", "a:3:7: x", None),
         ];
         for (from, text, expected) in rows {

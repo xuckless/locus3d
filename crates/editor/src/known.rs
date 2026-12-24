@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use locus_protocol::{Entity, Id, Mode, Script, ScriptError, Status, Type};
+use locus_protocol::{
+    Animation, Entity, Graph, Id, Mode, Script, ScriptError, ScriptState, Status, Type,
+};
 
 use crate::look::Tone;
 
@@ -15,8 +17,11 @@ pub struct Known {
     pub types: Vec<Type>,
     /// The first selected entity with all its values: what the inspector shows.
     pub shown: Option<Entity>,
+    /// What the model of that entity can play.
+    pub animations: Vec<Animation>,
     /// Those that entities use.
     pub scripts: Vec<Script>,
+    pub graphs: Vec<Graph>,
 }
 
 /// An entity's children, in the engine's order, in a tree.
@@ -27,27 +32,41 @@ pub struct Branch {
 }
 
 /// The first of these types an entity has tells what it is, with an icon and a colour. A type the engine lacks is skipped.
-pub const ICONS: [(&str, &str, Tone); 10] = [
+pub const ICONS: [(&str, &str, Tone); 12] = [
     ("Instance", "clapperboard", Tone::Scene),
     ("Camera3d", "video", Tone::Camera),
     ("DirectionalLight", "sun", Tone::Light),
     ("Environment", "cloud-sun", Tone::Light),
     ("PointLight", "lightbulb", Tone::Light),
     ("SpotLight", "lamp", Tone::Light),
+    ("Character", "person-standing", Tone::Body),
     ("Model", "package", Tone::Model),
+    ("Trigger", "square-dashed", Tone::Body),
     ("RigidBody", "weight", Tone::Body),
     ("Shape", "shapes", Tone::Mesh),
     ("Script", "file-code", Tone::Script),
 ];
 
 /// The other types that people meet often, for their sections in the inspector.
-const ASPECTS: [(&str, &str, Tone); 6] = [
+const ASPECTS: [(&str, &str, Tone); 18] = [
     ("Name", "tag", Tone::Quiet),
     ("Transform", "move-3d", Tone::Quiet),
     ("Visibility", "eye", Tone::Quiet),
     ("Surface", "palette", Tone::Mesh),
     ("Solid", "shield", Tone::Body),
     ("Lens", "aperture", Tone::Camera),
+    ("Follow", "crosshair", Tone::Camera),
+    ("Orbit", "orbit", Tone::Camera),
+    ("Mass", "dumbbell", Tone::Body),
+    ("Joint", "bone", Tone::Body),
+    ("Steer", "navigation", Tone::Body),
+    ("Stance", "accessibility", Tone::Body),
+    ("Animation", "film", Tone::Model),
+    ("AnimationGraph", "workflow", Tone::Model),
+    ("AnimationState", "activity", Tone::Model),
+    ("Feet", "footprints", Tone::Model),
+    ("Footing", "footprints", Tone::Model),
+    ("Connections", "cable", Tone::Script),
 ];
 
 /// A shape is seen by its icon.
@@ -89,6 +108,17 @@ pub fn entity_icon(entity: &Entity) -> (&'static str, Tone) {
     }
 }
 
+/// A file with something wrong in it.
+pub struct Wrong<'a> {
+    pub component: &'static str,
+    /// By its path in the project.
+    pub file: &'a str,
+    pub entities: &'a [Id],
+    pub error: &'a ScriptError,
+    /// Whether the version before it still does its work.
+    pub runs: bool,
+}
+
 impl Known {
     pub fn selected(&self) -> &[Id] {
         self.status.as_ref().map_or(&[], |status| &status.selected)
@@ -113,19 +143,38 @@ impl Known {
 
     /// The scene file an entity stands for or is part of, by its path in the project.
     pub fn instanced(&self, id: Id) -> Option<&str> {
-        let find = |id| self.entities.iter().find(|entity| entity.id == id);
-        let mut line = std::iter::successors(find(id), |entity| find(entity.parent?));
-        line.find_map(|entity| entity.components.get("Instance")?.as_str())
+        self.line(id)
+            .find_map(|entity| entity.components.get("Instance")?.as_str())
             .filter(|file| !file.is_empty())
     }
 
-    /// What is wrong with the script of an entity, and its file.
-    pub fn script_error(&self, id: Id) -> Option<(&Script, &ScriptError)> {
-        let script = self
-            .scripts
-            .iter()
-            .find(|script| script.entities.contains(&id))?;
-        Some((script, script.error.as_ref()?))
+    /// The files that the engine found something wrong with, by the component that names them.
+    pub fn wrong(&self) -> impl Iterator<Item = Wrong<'_>> {
+        let scripts = self.scripts.iter().filter_map(|script| {
+            Some(Wrong {
+                component: "Script",
+                file: &script.file,
+                entities: &script.entities,
+                error: script.error.as_ref()?,
+                runs: script.state == ScriptState::Running,
+            })
+        });
+        let graphs = self.graphs.iter().filter_map(|graph| {
+            Some(Wrong {
+                component: "AnimationGraph",
+                file: &graph.file,
+                entities: &graph.entities,
+                error: graph.error.as_ref()?,
+                runs: false,
+            })
+        });
+        scripts.chain(graphs)
+    }
+
+    /// The entity and all it is in, from the inside out.
+    pub fn line(&self, id: Id) -> impl Iterator<Item = &Entity> {
+        let find = |id| self.entities.iter().find(move |entity| entity.id == id);
+        std::iter::successors(find(id), move |entity| find(entity.parent?))
     }
 
     /// The selected entities without those under another selected one: what moving, copying or deleting them means.
@@ -151,6 +200,16 @@ impl Known {
         }
         branches(None, &mut under)
     }
+}
+
+/// What of a tree `fits`, with all that it is in.
+pub fn sifted(branches: Vec<Branch>, fits: &impl Fn(Id) -> bool) -> Vec<Branch> {
+    (branches.into_iter())
+        .filter_map(|Branch { id, children }| {
+            let children = sifted(children, fits);
+            (fits(id) || !children.is_empty()).then_some(Branch { id, children })
+        })
+        .collect()
 }
 
 fn branches(parent: Option<Id>, under: &mut HashMap<Option<Id>, Vec<Id>>) -> Vec<Branch> {
@@ -196,6 +255,7 @@ pub mod tests {
                     parent: parent.map(Id),
                     name: None,
                     components: Components::new(),
+                    changed: Vec::new(),
                 })
                 .collect(),
             ..Known::default()
@@ -274,6 +334,11 @@ pub mod tests {
         ];
         for (name, entities, expected) in rows {
             assert_eq!(text(&known(entities, &[]).tree()), expected, "{name}");
+        }
+        let (_, nested, _) = rows[2];
+        for (id, expected) in [(3, "1(2(3))"), (4, "1(4)"), (1, "1"), (9, "")] {
+            let sifted = sifted(known(nested, &[]).tree(), &|this| this.0 == id);
+            assert_eq!(text(&sifted), expected, "only {id}");
         }
     }
 

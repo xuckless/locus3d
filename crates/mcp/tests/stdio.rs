@@ -155,7 +155,7 @@ fn every_command_is_a_tool() {
         "#/$defs/Edit"
     );
     let edits = &input["$defs"]["Edit"]["oneOf"];
-    assert_eq!(edits.as_array().unwrap().len(), 6);
+    assert_eq!(edits.as_array().unwrap().len(), 8);
     assert!(!edits.to_string().contains("#/$defs/Edit"), "{edits}");
     assert!(!input.to_string().contains(r##""$ref":"#""##), "{input}");
     let get = listed.iter().find(|t| t["name"] == "get").unwrap();

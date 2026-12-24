@@ -40,7 +40,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 
 - [x] Blender add-on (`blender/`): export on save and headless, the engine's components edited on objects
 - [x] The engine's half: a new version of a model shows at once, also mid-game; components read from models, a model's nodes as entities, `Solid` from a mesh, animations by name
-- [ ] Models in the editor: their nodes in the tree, their animations in the inspector
+- [x] Models in the editor: their nodes in the tree, their animations in the inspector
 - [ ] Which way a node faces: only the whole model is turned to the engine's forward (-Z); a script on a node goes forward along +Z
 - [ ] Live link: an object dragged in Blender moves in the running game
 - [x] Cooker (`crates/cook`): tangents, BC7 and ASTC textures with mips, ordered meshes; in the background, or `locus cook`. Textured models load about five times faster. ASTC not tried on a phone
@@ -72,8 +72,10 @@ Begun: the ragdoll (branch `ragdoll`).
 Begun: terrain and sky (branch `world`).
 
 - [x] `Environment`: exposure, a sky that gives light, tone, contrast, occlusion and antialiasing, for every camera of a scene
-- [ ] A sky picture (HDRI) and a real atmosphere with the time of day; bloom; soft sun shadows; skin that light goes into
-- [ ] Terrain: heightmap, splatmap, LOD/clipmap, scatter from Geometry Nodes; sculpting and brushes/CSG ported from Jackdaw
+- [x] Skies: a picture (HDR, EXR) or an atmosphere with the time of day by the sun; bloom; haze by distance
+- [ ] Soft sun shadows, as wide as the sun is: Bevy has them only behind an experimental feature; skin that light goes into
+- [x] Terrain: a heightmap with up to four surfaces mixed by a weightmap, finer near each camera, and Avian's heightfield as its `Solid`
+- [ ] Terrain, further: sculpting and painting as commands, a stroke being one edit; `Model`s scattered by density, slope, height and seed, also from Geometry Nodes; brushes/CSG ported from Jackdaw
 - [ ] Streaming: spatial grid, async I/O, HLOD, virtual textures
 - [ ] Desktop: meshlets, Solari ray tracing. Android: plain raster. One material source for both
 

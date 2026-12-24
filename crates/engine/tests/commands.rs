@@ -1,6 +1,8 @@
 //! Every command, in every mode, right and wrong.
 
 mod common;
+#[path = "common/model.rs"]
+mod model;
 
 use std::collections::BTreeSet;
 
@@ -18,6 +20,7 @@ use locus_engine::Screen;
 use locus_engine::edit::Gesture;
 use locus_engine::script::Project;
 use locus_protocol::{Command, CommandError, Id, Mode, Reply, Tool};
+use model::{glb, put};
 use schemars::schema_for;
 use serde_json::{Value, json};
 
@@ -64,6 +67,8 @@ fn every_command_in_every_mode() {
         (json!({"do": "scripts"}), ALWAYS),
         (json!({"do": "connections"}), ALWAYS),
         (json!({"do": "animations", "id": 0}), ALWAYS),
+        (json!({"do": "pose", "id": 0}), EDIT),
+        (json!({"do": "graphs"}), ALWAYS),
         (
             json!({"do": "query", "with": ["Shape"], "fetch": ["Shape"]}),
             ALWAYS,
@@ -85,6 +90,8 @@ fn every_command_in_every_mode() {
         ),
         (json!({"do": "animate", "id": 0, "parameters": {}}), ALWAYS),
         (json!({"do": "reparent", "id": 1}), ALWAYS),
+        // The entity is the scene's own, which has no file to go back to.
+        (json!({"do": "revert", "id": 0}), ALWAYS),
         (json!({"do": "batch", "edits": [{"do": "spawn"}]}), ALWAYS),
         (json!({"do": "undo"}), EDIT),
         (json!({"do": "redo"}), EDIT),
@@ -124,8 +131,11 @@ fn every_command_in_every_mode() {
             json!({"do": "screenshot", "path": dir.path().join("a.png")}),
             ALWAYS,
         ),
+        (json!({"do": "preview", "file": "scenes/none.bsn"}), ALWAYS),
         (json!({"do": "quit"}), ALWAYS),
     ];
+    // These are refused in every mode, for reasons of their own.
+    const REFUSED: [&str; 4] = ["screenshot", "focus", "revert", "preview"];
     let schema = schema_for!(Command).to_value();
     let all: BTreeSet<&str> = (schema["oneOf"].as_array().unwrap().iter())
         .map(|of| of["properties"]["do"]["const"].as_str().unwrap())
@@ -161,9 +171,15 @@ fn every_command_in_every_mode() {
             engine.call(json!({"do": "undo"}));
             engine.enter(mode);
             let answer = engine.ask(command(row.clone()));
-            match (row["do"] == "screenshot" || row["do"] == "focus", works) {
+            let refused = REFUSED.contains(&row["do"].as_str().unwrap());
+            match (refused, works) {
                 (true, _) => assert!(
-                    matches!(answer, Err(CommandError::NoView(_))),
+                    matches!(
+                        answer,
+                        Err(CommandError::NoView(_)
+                            | CommandError::BadValue(_)
+                            | CommandError::File(_))
+                    ),
                     "{row} in {mode:?}: {answer:?}"
                 ),
                 (_, true) => assert!(answer.is_ok(), "{row} in {mode:?}: {answer:?}"),
@@ -445,6 +461,15 @@ fn a_failed_command_changes_nothing() {
             insert(json!({"Environment": {"brightness": -1}})),
             &bad_value,
         ),
+        (
+            insert(json!({"Environment": {"sky": {"Picture": ""}}})),
+            &bad_value,
+        ),
+        (
+            insert(json!({"Environment": {"sky": {"Picture": "../sky.exr"}}})),
+            &bad_value,
+        ),
+        (insert(json!({"Environment": {"bloom": 2}})), &bad_value),
         (set("Transform", "translation.x", json!("far")), &bad_value),
         (set("Transform", "translation.w", json!(1)), &bad_value),
         (set("Shape", "Cuboid", json!(1)), &bad_value),
@@ -765,6 +790,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Stance",
         "Steer",
         "Surface",
+        "Terrain",
         "Transform",
         "Trigger",
         "Visibility",
@@ -1446,6 +1472,32 @@ fn a_click_chooses_and_a_drag_of_the_gizmo_is_one_edit() {
     engine.call(json!({"do": "undo"}));
     assert_eq!(engine.scene(), scene);
     assert_eq!(engine.status().can_undo, before.can_undo);
+
+    // Of a model first the whole, then its part.
+    engine.call(json!({"do": "new_scene"}));
+    let dir = tempfile::tempdir().unwrap();
+    let cube = glb(json!([{"name": "Cube", "mesh": 0}]), json!({}));
+    put(dir.path(), "cube.glb", &cube);
+    engine.0.insert_resource(Project(dir.path().into()));
+    let model = engine.spawn(json!({"Model": "cube.glb"}));
+    // It waits until the model is there.
+    engine.call(json!({"do": "pick", "x": 1, "y": 1}));
+    engine.0.update();
+    // Its gizmo would be in the way.
+    engine.call(json!({"do": "use_tool", "tool": "select"}));
+    let mut click = |x, y| {
+        engine.point(x, y);
+        engine.0.update();
+        engine.button(ButtonState::Pressed);
+        engine.button(ButtonState::Released);
+        engine.status().selected
+    };
+    assert_eq!(click(640.0, 360.0), [model]);
+    let part = click(640.0, 360.0);
+    assert!(part[0].is_inner(), "{part:?}");
+    assert_eq!(click(640.0, 360.0), part);
+    assert_eq!(click(20.0, 20.0), []);
+    assert_eq!(click(640.0, 360.0), [model]);
 
     // A click beside everything chooses nothing.
     engine.point(20.0, 20.0);

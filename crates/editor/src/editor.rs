@@ -21,13 +21,13 @@ use parallax_kit_base::Placement;
 
 use crate::{
     actions::{ACTIONS, Act, Do, MENUS, Row, Run},
-    assets::{Assets, OpenScene, Renamed},
+    assets::{Assets, Renamed},
     console::Console,
     docks,
     inspector::Inspector,
     known::Known,
     look::{self, BAR, GAP, ICON, Tone, glyph, mark},
-    model::{Model, Refused, ShowText},
+    model::{Model, OpenScene, Refused, ShowText},
     project,
     scene::ScenePanel,
     shell::{Desk, Opening, Shell},
@@ -169,6 +169,10 @@ impl Editor {
             editor.show_text(place, window, cx);
         })
         .detach();
+        cx.subscribe_in(&model, window, |editor, _, OpenScene(path), window, cx| {
+            editor.open_file(path, window, cx);
+        })
+        .detach();
         let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let quit = |editor: &mut Self, cx: &mut Context<Self>| {
@@ -181,18 +185,10 @@ impl Editor {
         let inspector = cx.new(|cx| Inspector::new(model.clone(), window, cx));
         let console = cx.new(|cx| Console::new(model.clone(), cx));
         let assets = cx.new(|cx| Assets::new(model.clone(), cx));
-        cx.subscribe_in(&assets, window, |editor, _, OpenScene(path), window, cx| {
-            editor.open_file(path, window, cx);
-        })
-        .detach();
         cx.subscribe(&assets, |editor, _, Renamed { from, to }, cx| {
             for text in &editor.texts {
                 text.update(cx, |text, cx| text.renamed(from, to, cx));
             }
-        })
-        .detach();
-        cx.subscribe_in(&scene, window, |editor, _, OpenScene(path), window, cx| {
-            editor.open_file(path, window, cx);
         })
         .detach();
         fn tabs<P: Panel>(panel: Entity<P>, cx: &mut App) -> DockLayout {

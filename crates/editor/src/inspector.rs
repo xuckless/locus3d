@@ -3,10 +3,11 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    path::Path,
     time::Duration,
 };
 
-use locus_protocol::{Command, Components, Id, Mode, ScriptState};
+use locus_protocol::{Command, Components, Id, Mode};
 use parallax::{
     gpui::{
         CursorStyle, DispatchPhase, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -15,7 +16,7 @@ use parallax::{
     icons::icon,
     prelude::*,
     widgets::{
-        ButtonPart, Checkbox, ControlSize, DropdownMenu, MenuItem, Popover, ScrollView,
+        ButtonPart, Checkbox, ControlSize, DropdownMenu, MenuItem, Popover, ScrollView, Tooltip,
         actions::Cancel,
         color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState, from_rgba8, to_rgba8},
         text_field::{TextField, TextFieldEvent},
@@ -28,7 +29,9 @@ use crate::{
     known::{component_icon, entity_icon, label},
     look::{BAR, BOX, FIELD, ICON, INNER, LABEL, ROW, SCROLLBAR, SMALL_ICON, Tone, WORDS, glyph},
     model::{Model, ShowText},
+    names::{self, Names},
     panel::{dock_panel, empty, small_field},
+    playback::Playback,
     schema::{self, Kind, Limits, Place},
     source,
 };
@@ -90,6 +93,8 @@ pub struct Inspector {
     kinds: HashMap<String, Kind>,
     kinds_of: u32,
     palette: Entity<CommandState>,
+    /// Below the `Model` of the shown entity.
+    playback: Entity<Playback>,
     /// The entity `gesture` is about.
     shown: Option<Id>,
     /// Whether the next look at a running game is on its way.
@@ -117,8 +122,10 @@ impl Inspector {
             cx.notify();
         })
         .detach();
+        let playback = cx.new(|cx| Playback::new(model.clone(), cx));
         Self {
             model,
+            playback,
             gesture: Gesture::None,
             folded: HashSet::new(),
             kinds: HashMap::new(),
@@ -442,20 +449,22 @@ impl Inspector {
             .into_any_element()
     }
 
-    /// One of several words. `make` turns the one chosen into the new value.
+    /// One of several words, each with the value that it stands for.
     fn choice(
         &self,
         place: &Place,
-        words: impl Iterator<Item = String>,
+        words: impl IntoIterator<Item = (String, Value)>,
         chosen: &str,
-        make: impl Fn(&str) -> Value + Clone + 'static,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let items: Vec<_> = words
-            .map(|word| {
-                let (inspector, place, make) = (cx.entity(), place.clone(), make.clone());
-                MenuItem::radio(word.clone(), word == chosen).on_select(move |_, cx| {
-                    inspector.update(cx, |inspector, cx| inspector.edit(&place, make(&word), cx));
+        let items: Vec<_> = (words.into_iter())
+            .map(|(word, value)| {
+                let (inspector, place) = (cx.entity(), place.clone());
+                let is_chosen = word == chosen;
+                MenuItem::radio(word, is_chosen).on_select(move |_, cx| {
+                    inspector.update(cx, |inspector, cx| {
+                        inspector.edit(&place, value.clone(), cx);
+                    });
                 })
             })
             .collect();
@@ -482,6 +491,41 @@ impl Inspector {
         (div().flex_1().min_w_0().mx_neg_0p5())
             .child(menu)
             .into_any_element()
+    }
+
+    /// What a field names, chosen from what there is, and a button that opens it if it is a file.
+    fn naming(&self, names: Names, place: &Place, value: &Value, cx: &Context<Self>) -> AnyElement {
+        let model = self.model.read(cx);
+        let choices = names.choices(&model.known, &model.files);
+        let chosen = choices.iter().find(|(_, choice)| choice == value);
+        let chosen = match (chosen, value) {
+            (Some((name, _)), _) => name.clone(),
+            // It is gone, or is a part of something, as in "tree.glb#Scene1".
+            (None, Value::String(name)) => name.clone(),
+            (None, value) => value.to_string(),
+        };
+        let choice = self.choice(place, choices, &chosen, cx);
+        let file = match (names, value.as_str()) {
+            (Names::File { from, .. }, Some(name)) if !name.is_empty() => {
+                let name = name.split('#').next().unwrap_or_default();
+                Path::new(from).join(name)
+            }
+            _ => return choice,
+        };
+        let open = Button::new(SharedString::from(format!("{}-open", place.name())))
+            .icon(
+                icon("external-link")
+                    .size(SMALL_ICON)
+                    .color(Tone::Quiet.of(cx)),
+            )
+            .accessibility_label(format!("Open {chosen}"))
+            .variant(ButtonVariant::Ghost)
+            .size(ControlSize::Small)
+            .my_neg_1()
+            .on_click(cx.listener(move |inspector, _, _, cx| {
+                (inspector.model).update(cx, |model, cx| model.open(&file, cx));
+            }));
+        across([choice, open.into_any_element()].into_iter())
     }
 
     fn color(&self, place: &Place, value: &Value, cx: &Context<Self>) -> AnyElement {
@@ -549,6 +593,9 @@ impl Inspector {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let one = |editor: AnyElement| vec![row(name, depth, editor, cx)];
+        if let Some(names) = names::named(place) {
+            return one(self.naming(names, place, value, cx));
+        }
         match kind {
             Kind::Bool => {
                 let (inspector, at) = (cx.entity(), place.clone());
@@ -569,9 +616,8 @@ impl Inspector {
             },
             Kind::Choice(words) => one(self.choice(
                 place,
-                words.iter().cloned(),
+                words.iter().map(|word| (word.clone(), json!(word))),
                 value.as_str().unwrap_or("–"),
-                |word| json!(word),
                 cx,
             )),
             Kind::Vector(axes) => {
@@ -638,17 +684,13 @@ impl Inspector {
                         .map_or(("–", None), |(name, inner)| (name.as_str(), Some(inner))),
                     _ => (value.as_str().unwrap_or("–"), None),
                 };
-                let words = shapes.iter().map(|(name, _)| name.clone());
-                let made: HashMap<String, Value> = (shapes.iter())
-                    .map(|(name, inner)| {
-                        let value = inner
-                            .as_ref()
-                            .map_or(json!(name), |inner| json!({ name: schema::blank(inner) }));
-                        (name.clone(), value)
-                    })
-                    .collect();
-                let mut rows =
-                    one(self.choice(place, words, chosen, move |word| made[word].clone(), cx));
+                let words = shapes.iter().map(|(name, inner)| {
+                    let value = inner
+                        .as_ref()
+                        .map_or(json!(name), |inner| json!({ name: schema::blank(inner) }));
+                    (name.clone(), value)
+                });
+                let mut rows = one(self.choice(place, words, chosen, cx));
                 if let Some((_, Some(inner))) = shapes.iter().find(|(name, _)| name == chosen)
                     && let Some(inside) = inside
                 {
@@ -748,16 +790,19 @@ impl Inspector {
         }
     }
 
-    /// Why the shown entity's script does not run. A click opens it there.
-    fn script_error(&self, cx: &App) -> Option<AnyElement> {
+    /// What is wrong in the file that a component of the shown entity names. A click opens it there.
+    fn wrong(&self, component: &str, cx: &App) -> Option<AnyElement> {
         let known = &self.model.read(cx).known;
-        let (script, error) = known.script_error(known.shown.as_ref()?.id)?;
-        let place = source::Spot::of_error(&script.file, error);
+        let id = known.shown.as_ref()?.id;
+        let wrong = (known.wrong())
+            .find(|wrong| wrong.component == component && wrong.entities.contains(&id))?;
+        let error = wrong.error;
+        let place = source::Spot::of_error(wrong.file, error);
         let danger = Tone::Danger.of(cx);
         let line = error.line.map(|line| format!("Line {line}: "));
         let model = self.model.clone();
         let words = div()
-            .id("script-error")
+            .id(SharedString::from(format!("{component}-error")))
             .flex()
             .gap_1p5()
             .p_1p5()
@@ -778,7 +823,7 @@ impl Inspector {
                     .flex_1()
                     .min_w_0()
                     .child(format!("{}{}", line.unwrap_or_default(), error.text))
-                    .when(script.state == ScriptState::Running, |this| {
+                    .when(wrong.runs, |this| {
                         this.child("The version before it still runs.")
                     }),
             )
@@ -819,6 +864,9 @@ impl Inspector {
                     .truncate()
                     .child(name.rsplit("::").next().unwrap_or(name).to_string()),
             )
+            .when(self.is_changed(name, cx), |this| {
+                this.child(self.revert(name, cx))
+            })
             .child(
                 Button::new(SharedString::from(format!("{name}-remove")))
                     .icon(icon("x").size(SMALL_ICON).color(quiet))
@@ -853,8 +901,11 @@ impl Inspector {
             // A type the engine shows and doesn't let anyone edit.
             (false, None) => vec![row("Value", 0, raw(value, cx), cx)],
         };
-        if name == "Script" && !folded {
-            rows.extend(self.script_error(cx));
+        if !folded {
+            rows.extend(self.wrong(name, cx));
+        }
+        if name == "Model" && !folded && !self.model.read(cx).known.animations.is_empty() {
+            rows.push(self.playback.clone().into_any_element());
         }
         div()
             .flex()
@@ -866,6 +917,37 @@ impl Inspector {
                 this.child(div().flex().flex_col().gap_1().pb_2().px_2().children(rows))
             })
             .into_any_element()
+    }
+
+    /// Whether the scene has it otherwise than the file that the entity comes from. In a game nearly all is.
+    fn is_changed(&self, component: &str, cx: &App) -> bool {
+        let known = &self.model.read(cx).known;
+        let changed = known.shown.iter().flat_map(|shown| &shown.changed);
+        known.mode() == Some(Mode::Edit) && changed.into_iter().any(|name| name == component)
+    }
+
+    /// The button that takes a component back to what the file says.
+    fn revert(&self, name: &str, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let component = name.to_string();
+        let button = Button::new(SharedString::from(format!("{name}-revert")))
+            .icon(icon("undo-2").size(SMALL_ICON).color(Tone::Accent.of(cx)))
+            .accessibility_label(format!("Take back the changes of {name}"))
+            .variant(ButtonVariant::Ghost)
+            .size(ControlSize::Small)
+            .on_click(cx.listener(move |inspector, _, _, cx| {
+                cx.stop_propagation();
+                let components = vec![component.clone()];
+                inspector.model.update(cx, |model, cx| {
+                    if let Some(id) = model.known.shown.as_ref().map(|shown| shown.id) {
+                        model.tell(Command::Revert { id, components }, cx);
+                    }
+                });
+            }));
+        Tooltip::new(
+            SharedString::from(format!("{name}-revert-tip")),
+            "Changed in this scene. Take it back to what the file says",
+        )
+        .trigger(button)
     }
 
     /// The button that opens the searchable list of types the entity lacks.
@@ -1096,9 +1178,29 @@ impl Render for Inspector {
                 .position(|first| first == name)
                 .unwrap_or(FIRST.len())
         });
-        let components = names
-            .into_iter()
-            .map(|name| self.component(name, &shown.components[name], cx));
+        let gone = (shown.changed.iter())
+            .filter(|name| !shown.components.contains_key(*name) && self.is_changed(name, cx));
+        let gone = gone.map(|name| {
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .h(ROW)
+                .pl_1p5()
+                .rounded(FIELD)
+                .bg(Tone::Ground.of(cx))
+                .text_sm()
+                .text_color(Tone::Quiet.of(cx))
+                .child(
+                    (div().flex_1().min_w_0().truncate())
+                        .child(format!("{name} is taken off here")),
+                )
+                .child(self.revert(name, cx))
+                .into_any_element()
+        });
+        let components = (names.into_iter())
+            .map(|name| self.component(name, &shown.components[name], cx))
+            .chain(gone);
         let list = div()
             .flex()
             .flex_col()

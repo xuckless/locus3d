@@ -42,6 +42,19 @@ pub type Answer = Result<Reply, ClientError>;
 /// A command, the gesture it belongs to (`Request::gesture`), and who waits for its answer.
 type Ask = (Command, Option<u64>, oneshot::Sender<Answer>);
 
+/// The engine keeps the later commands of one client waiting behind a slow one, so what is slow goes as another client's.
+const LANES: usize = 3;
+
+fn lane(command: &Command) -> usize {
+    match command {
+        // Answered when the scripts are built, which can take minutes.
+        Command::Scripts {} => 1,
+        // Drawn one after the other, some seconds each.
+        Command::Preview { .. } => 2,
+        _ => 0,
+    }
+}
+
 /// DRM's "no modifier known". A ring that says so is plain memory with BGRA rows, not a dmabuf: the stand-in engine
 /// (examples/stand-in.rs) has no GPU to share from.
 const PLAIN_MEMORY: u64 = 0x00ff_ffff_ffff_ffff;
@@ -83,10 +96,7 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
 /// A running engine. Dropping it asks the process to quit; it also quits by itself when the view closes.
 pub struct Engine {
     view: Sender<ToEngine>,
-    asks: Sender<Ask>,
-    /// For what is answered only when the scripts are built, which can take minutes. The engine keeps the later commands of
-    /// one client waiting behind such a one, so these go as another client's.
-    slow_asks: Sender<Ask>,
+    asks: [Sender<Ask>; LANES],
     pulse: Arc<Mutex<Pulse>>,
     child: Arc<Mutex<Child>>,
     next_seq: u64,
@@ -136,14 +146,14 @@ impl Engine {
             // Fails when the editor is closing.
             let _ = news.unbounded_send((run, what));
         };
-        let (asks, asked) = mpsc::channel();
-        let (slow_asks, slow_asked) = mpsc::channel();
+        let (asks, asked): (Vec<_>, Vec<_>) = (0..LANES).map(|_| mpsc::channel()).unzip();
+        let asks = asks.try_into().expect("as many as there are lanes");
         let (ready, readied) = mpsc::channel();
         let (teller, process) = (tell.clone(), child.clone());
         thread::spawn(move || {
             // Ends without a message when the process went before it was ready, which the reader reports.
             if readied.recv().is_ok()
-                && let Err(error) = converse(pid, asked, slow_asked, &teller)
+                && let Err(error) = converse(pid, asked, &teller)
             {
                 teller(News::Gone(format!("Its command socket failed: {error}")));
                 let _ = lock(&process).kill();
@@ -173,7 +183,6 @@ impl Engine {
         Ok(Self {
             view,
             asks,
-            slow_asks,
             pulse,
             child,
             next_seq: 1,
@@ -184,11 +193,7 @@ impl Engine {
     pub fn ask(&self, command: Command, gesture: Option<u64>) -> oneshot::Receiver<Answer> {
         let (answer, wait) = oneshot::channel();
         // Fails when the process has just ended, which cancels the receiver.
-        let asks = match command {
-            Command::Scripts {} => &self.slow_asks,
-            _ => &self.asks,
-        };
-        let _ = asks.send((command, gesture, answer));
+        let _ = self.asks[lane(&command)].send((command, gesture, answer));
         wait
     }
 
@@ -246,15 +251,18 @@ fn wait(process: &Mutex<Child>) -> io::Result<ExitStatus> {
 /// Speaks with the engine until it or the editor is gone.
 fn converse(
     pid: u32,
-    asked: Receiver<Ask>,
-    slow_asked: Receiver<Ask>,
+    asked: Vec<Receiver<Ask>>,
     tell: &(impl Fn(News) + Clone + Send + 'static),
 ) -> io::Result<()> {
     let socket = engine_socket(pid)?;
     let (client, events) = Client::connect(&socket)?;
-    // The same news again: nobody listens.
-    let (slow_client, _) = Client::connect(&socket)?;
-    thread::spawn(move || pass_on(&slow_client, slow_asked));
+    let mut lanes = asked.into_iter();
+    let first = lanes.next().expect("there is one");
+    for asked in lanes {
+        // The same news again: nobody listens.
+        let (client, _) = Client::connect(&socket)?;
+        thread::spawn(move || pass_on(&client, asked));
+    }
     let teller = tell.clone();
     thread::spawn(move || {
         for event in events {
@@ -262,7 +270,7 @@ fn converse(
         }
     });
     tell(News::Ready);
-    pass_on(&client, asked);
+    pass_on(&client, first);
     Ok(())
 }
 

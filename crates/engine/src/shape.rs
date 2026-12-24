@@ -7,6 +7,7 @@ use crate::character::{self, Character, Stance};
 use crate::ids::owner;
 use crate::instance::Inner;
 use crate::model::{self, Model, Part};
+use crate::terrain;
 
 /// The form of an entity, seen and, with a `Solid`, felt. Sizes are in metres.
 #[derive(Component, Reflect, Clone, Debug)]
@@ -317,7 +318,7 @@ pub fn form(world: &World, entity: Entity) -> Option<Collider> {
     };
     match shape {
         Some((shape, center)) => Some(collider(shape, center)),
-        None => of_meshes(world, entity),
+        None => terrain::collider(world, entity).or_else(|| of_meshes(world, entity)),
     }
 }
 

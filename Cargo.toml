@@ -21,6 +21,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = "3"
 thiserror = "2"
 base64 = "0.23"
+half = "2"
 image = { version = "0.25", default-features = false, features = ["png"] }
 rmcp = { version = "3.15", default-features = false, features = ["server", "transport-io"] }
 tokio = { version = "1", features = ["macros", "rt", "signal"] }

@@ -9,7 +9,7 @@
 //! | Pause | starts the game, held before its first tick | holds it | nothing |
 //! | Step | refused | refused | runs the ticks |
 //! | Stop | nothing | ends the game, scene back | ends the game, scene back |
-//! | Undo, Redo, NewScene, Open | yes | refused | refused |
+//! | Undo, Redo, NewScene, Open, Pose | yes | refused | refused |
 //! | edits | history | not history, gone at Stop | not history, gone at Stop |
 //! | Save | yes | writes the scene that Stop brings back | the same |
 //! | Hold | from the first tick of the game | from the next tick | from the next tick |
@@ -67,7 +67,11 @@ fn next(mode: Mode, order: Order) -> Option<Mode> {
 pub fn edit_only(command: &Command) -> bool {
     matches!(
         command,
-        Command::Undo {} | Command::Redo {} | Command::NewScene {} | Command::Open { .. }
+        Command::Undo {}
+            | Command::Redo {}
+            | Command::NewScene {}
+            | Command::Open { .. }
+            | Command::Pose { .. }
     )
 }
 

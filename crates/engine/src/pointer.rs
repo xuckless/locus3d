@@ -2,7 +2,7 @@
 //!
 //! | Input | What it does |
 //! |---|---|
-//! | left click | chooses what is there |
+//! | left click | chooses what is there, of a model first the whole |
 //! | left drag on a handle | the gizmo's |
 //! | left drag | orbits the selection, or what was last looked at |
 //! | Shift and left drag, or middle drag | pans |
@@ -22,6 +22,7 @@ use crate::Screen;
 use crate::cameras::{self, Eye, eye_in_use};
 use crate::gizmo;
 use crate::ids::Ids;
+use crate::instance::Inner;
 use crate::look::{self, Selection};
 use crate::mode::Game;
 
@@ -155,7 +156,20 @@ fn take(world: &mut World, mut hand: Local<Hand>) {
 fn click(world: &mut World, at: Vec2) {
     let hit = look::pick(world, at).ok().flatten();
     let hit = hit.and_then(|picked| picked.id);
+    let hit = hit.map(|id| meant(world, id));
     look::select(world, hit.into_iter().collect()).expect("what was hit is there");
+}
+
+/// A click on a model means the whole of it, until that or a part of it is chosen: then the part.
+fn meant(world: &World, hit: Id) -> Id {
+    let model = |id: Id| {
+        let entity = world.resource::<Ids>().get(id)?;
+        world.get::<Inner>(entity)?.node?.model
+    };
+    let chosen = &world.resource::<Selection>().0;
+    let of = model(hit);
+    let is_open = (chosen.iter()).any(|id| of == Some(*id) || of == model(*id));
+    of.filter(|_| !is_open).unwrap_or(hit)
 }
 
 /// The middle of what is selected.
@@ -257,7 +271,7 @@ fn zoom(world: &mut World, at: Vec2, notches: f32) {
         return;
     };
     let reach = reach(world);
-    let hit = look::first_hit(world, ray).map(|(_, hit)| hit.point);
+    let hit = look::first_hit(world, ray).map(|hit| hit.point.into());
     let target = hit.unwrap_or(ray.get_point(reach));
     let mut eyes = world.query_filtered::<&mut Transform, With<Eye>>();
     let Ok(mut eye) = eyes.single_mut(world) else {

@@ -425,6 +425,22 @@ impl Reader<'_> {
             ))
         };
         let variant_name = |path: &str| path.rsplit("::").next().unwrap_or(path).to_owned();
+        let default = || {
+            let default = (self.registry.get_type_data::<ReflectDefault>(type_id))?.default();
+            Some(BsnValue::from_reflect(
+                default.as_partial_reflect(),
+                self.registry,
+            ))
+        };
+        // In a list, what is at its default is not written.
+        let whole = |given: &[BsnField]| {
+            let mut whole = given.to_vec();
+            if let Some(BsnValue::Struct(default)) = default() {
+                let is_left_out = |field: &BsnField| given.iter().all(|one| one.name != field.name);
+                whole.extend(default.fields.0.into_iter().filter(is_left_out));
+            }
+            whole
+        };
         match (info, value) {
             (TypeInfo::Enum(info), BsnValue::Type(path)) => match variant_name(path) {
                 none if none == "None" && info.type_path().starts_with("core::option::Option<") => {
@@ -454,17 +470,14 @@ impl Reader<'_> {
             }
             // glam's types are arrays in JSON.
             (TypeInfo::Struct(info), BsnValue::Struct(data)) if path.starts_with("glam::") => {
+                let whole = whole(&data.fields.0);
                 let given = |field: &bevy::reflect::NamedField| {
-                    let given = data
-                        .fields
-                        .0
-                        .iter()
-                        .find(|given| given.name == field.name());
+                    let given = whole.iter().find(|given| given.name == field.name());
                     let given =
                         given.ok_or_else(|| format!("a {path} without {}", field.name()))?;
                     self.json(&given.value, field.type_id())
                 };
-                if data.fields.0.len() != info.field_len() {
+                if whole.len() != info.field_len() {
                     return Err(misfit());
                 }
                 Ok(Value::Array(
@@ -472,19 +485,12 @@ impl Reader<'_> {
                 ))
             }
             (TypeInfo::Struct(info), BsnValue::Struct(data)) => {
-                fields(&data.fields.0, &|name| Some(info.field(name)?.type_id()))
+                let find = |name: &str| Some(info.field(name)?.type_id());
+                fields(&whole(&data.fields.0), &find)
             }
             // All of it at its default.
             (TypeInfo::Struct(_) | TypeInfo::TupleStruct(_), BsnValue::Type(_)) => {
-                let default = self
-                    .registry
-                    .get_type_data::<ReflectDefault>(type_id)
-                    .ok_or_else(misfit)?;
-                let default = default.default();
-                self.json(
-                    &BsnValue::from_reflect(default.as_partial_reflect(), self.registry),
-                    type_id,
-                )
+                self.json(&default().ok_or_else(misfit)?, type_id)
             }
             (TypeInfo::TupleStruct(info), BsnValue::TupleStruct(data)) => tuple(
                 &data.values,

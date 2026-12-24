@@ -242,6 +242,12 @@ impl Place {
         place
     }
 
+    /// The last step; empty for a whole component.
+    pub fn field_name(&self) -> &str {
+        let last = self.inner.last().or(self.fields.last());
+        last.map_or("", String::as_str)
+    }
+
     /// Unique in the entity, for element ids.
     pub fn name(&self) -> String {
         let steps = self.fields.iter().chain(&self.inner);

@@ -19,6 +19,7 @@ use bevy::prelude::*;
 use locus_cook::{Did, Format, Report, Source};
 
 use crate::model;
+use crate::preview::Drawing;
 use crate::script::Project;
 
 /// Which cooked textures a GPU can take, the better ones first.
@@ -58,6 +59,7 @@ impl Plugin for CookedPlugin {
             default_mesh_compression: mesh_compression,
         };
         let project = world.resource::<Project>().0.clone();
+        let draws = world.contains_resource::<Drawing>();
         let format = FORMATS.iter().find(|(needs, _)| support.contains(*needs));
         let kitchen = format.map(|(_, format)| {
             let (orders, asked) = channel();
@@ -68,11 +70,14 @@ impl Plugin for CookedPlugin {
                 orders,
             };
             let format = *format;
-            thread::spawn(move || work(project, format, asked, tell));
-            app.insert_resource(Done {
-                reports: Mutex::new(done),
-                ready: Vec::new(),
-            });
+            // One that is there for a single picture would end before a model is cooked.
+            if !draws {
+                thread::spawn(move || work(project, format, asked, tell));
+                app.insert_resource(Done {
+                    reports: Mutex::new(done),
+                    ready: Vec::new(),
+                });
+            }
             kitchen
         });
         app.insert_resource(sampler)

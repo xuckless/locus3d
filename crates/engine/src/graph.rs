@@ -8,12 +8,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bevy::prelude::*;
+use locus_protocol::{Id, Level, ScriptError};
 use serde::Deserialize;
 
-use crate::animation::RootMotion;
+use crate::animation::{self, RootMotion};
 use crate::character::Stance;
-use crate::instance::{Stamp, stamp};
+use crate::edit;
+use crate::ids::SceneId;
+use crate::instance::{Stamp, Templates, stamp};
 use crate::script::{Project, inside};
+use crate::server;
 
 /// Plays the entity's `Model` by an animation graph while the game runs: a file of the project that says which states
 /// there are and what leads from one to the next. `AnimationState` tells where it is.
@@ -334,12 +338,85 @@ pub fn read(project: &Path, file: &str) -> Result<Arc<Graph>, String> {
     if file.is_empty() {
         return Err("the AnimationGraph names no file yet".into());
     }
-    let text = fs::read_to_string(project.join(file)).map_err(|error| error.to_string());
-    let graph = text.and_then(|text| {
-        let graph: Graph = serde_json::from_str(&text).map_err(|error| error.to_string())?;
-        graph.check().map(|()| Arc::new(graph))
+    let text =
+        fs::read_to_string(project.join(file)).map_err(|error| format!("{file}: {error}"))?;
+    match parse(&text) {
+        Ok(graph) => Ok(Arc::new(graph)),
+        // As the scripts say it.
+        Err(ScriptError { line, column, text }) => {
+            let place = [line, column].into_iter().flatten();
+            let place: String = place.map(|number| format!(":{number}")).collect();
+            Err(format!("{file}{place}: {text}"))
+        }
+    }
+}
+
+fn parse(text: &str) -> Result<Graph, ScriptError> {
+    let graph: Graph = serde_json::from_str(text).map_err(|error| {
+        let place = format!(" at line {} column {}", error.line(), error.column());
+        ScriptError {
+            line: Some(error.line() as u32),
+            column: Some(error.column().max(1) as u32),
+            text: error.to_string().replace(&place, ""),
+        }
+    })?;
+    graph.check().map_err(|error| placed(text, error))?;
+    Ok(graph)
+}
+
+/// Finds where in a file an error is that names what is wrong from the outside in: layer "Body": state "Walk": … . Behind
+/// a semicolon it says what would be right.
+fn placed(text: &str, error: String) -> ScriptError {
+    let named = error.split(';').next().unwrap_or_default();
+    let names = named.split('"').skip(1).step_by(2);
+    let at = names.fold(None, |at, name| {
+        let from = at.unwrap_or(0);
+        let found = text[from..].find(&format!("\"{name}\""));
+        found.map(|found| from + found).or(at)
     });
-    graph.map_err(|error| format!("{file}: {error}"))
+    let before = at.map(|at| &text[..at]);
+    ScriptError {
+        line: before.map(|before| 1 + before.matches('\n').count() as u32),
+        column: before.map(|before| {
+            let line = before.rsplit('\n').next().unwrap_or_default();
+            1 + line.chars().count() as u32
+        }),
+        text: error,
+    }
+}
+
+/// The files in use, each with what is wrong with it now.
+pub fn list(world: &mut World) -> Vec<locus_protocol::Graph> {
+    let mut found = world.query::<(&SceneId, &AnimationGraph)>();
+    let mut users: BTreeMap<String, Vec<Id>> = BTreeMap::new();
+    for (id, graph) in (found.iter(world)).filter(|(_, graph)| !graph.file.is_empty()) {
+        users.entry(graph.file.clone()).or_default().push(id.0);
+    }
+    let project = &world.resource::<Project>().0;
+    let templates = world.resource::<Templates>();
+    let wrong = |file: &str, entities: &[Id]| {
+        let text = match fs::read_to_string(project.join(file)) {
+            Ok(text) => text,
+            Err(error) => return Some(placed("", error.to_string())),
+        };
+        parse(&text).err().or_else(|| {
+            let records = entities.iter().filter_map(|id| edit::read(world, *id));
+            let mut checked = records
+                .map(|record| animation::check(templates, project, &record.components))
+                .filter_map(Result::err);
+            Some(placed(&text, checked.next()?))
+        })
+    };
+    (users.into_iter())
+        .map(|(file, mut entities)| {
+            entities.sort_unstable();
+            locus_protocol::Graph {
+                error: wrong(&file, &entities),
+                file,
+                entities,
+            }
+        })
+        .collect()
 }
 
 /// The graph of a file: the one in use, or as it is on the disk.
@@ -359,6 +436,7 @@ pub fn refresh(world: &mut World) {
     let project = world.resource::<Project>().0.clone();
     let mut graphs = world.resource_mut::<Graphs>();
     graphs.0.retain(|file, _| used.contains(file));
+    let mut said = Vec::new();
     for file in used {
         let now = stamp(&project, &file);
         let old = graphs.0.get_mut(&file);
@@ -369,14 +447,17 @@ pub fn refresh(world: &mut World) {
             (Ok(graph), _) => drop(graphs.0.insert(file, (now, graph))),
             (Err(trouble), Some((stamp, _))) => {
                 *stamp = now;
-                error!("the animation graph stays as it was: {trouble}");
+                said.push((file, format!("{trouble}. It stays as it was")));
             }
             // Refused when it was put there; gone or broken since.
             (Err(trouble), None) => {
-                error!("the animation graph does nothing: {trouble}");
-                graphs.0.insert(file, (now, Arc::default()));
+                graphs.0.insert(file.clone(), (now, Arc::default()));
+                said.push((file, format!("{trouble}. It does nothing")));
             }
         }
+    }
+    for (file, trouble) in said {
+        server::say(world, Level::Error, &file, trouble);
     }
 }
 

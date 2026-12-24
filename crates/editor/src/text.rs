@@ -279,12 +279,11 @@ impl Text {
         saved
     }
 
-    /// Takes the engine's word on this script.
+    /// Takes the engine's word on this file.
     fn hear(&mut self, cx: &mut Context<Self>) {
-        let scripts = &self.model.read(cx).known.scripts;
-        let error = (scripts.iter())
-            .find(|script| Path::new(&script.file) == self.file)
-            .and_then(|script| script.error.as_ref());
+        let known = &self.model.read(cx).known;
+        let wrong = (known.wrong()).find(|wrong| Path::new(wrong.file) == self.file);
+        let error = wrong.map(|wrong| wrong.error);
         if self.error.as_ref().map(|(error, _)| error) == error {
             return;
         }

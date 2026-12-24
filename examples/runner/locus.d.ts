@@ -121,6 +121,7 @@ declare module "locus" {
     "Stance": Stance;
     "Steer": Steer;
     "Surface": Surface;
+    "Terrain": Terrain;
     "Transform": Transform;
     "Trigger": Trigger;
     "Visibility": Visibility;
@@ -138,7 +139,7 @@ declare module "locus" {
   export type DirectionalLight = { color: Color; illuminance: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number };
   export type Drive = { velocity: Vec3; turn: number };
   export type Edges = "Off" | "Smooth" | "Temporal" | "Multisampled";
-  export type Environment = { exposure: number; sky: Color; horizon: Color; ground: Color; brightness: number; tone: Tone; contrast: number; saturation: number; occlusion: boolean; edges: Edges };
+  export type Environment = { exposure: number; sky: Sky; brightness: number; sight: number; bloom: number; shadows: number; tone: Tone; contrast: number; saturation: number; occlusion: boolean; edges: Edges };
   export type Feet = { legs: Array<Leg>; reach: number; steepest: number };
   export type Follow = { target: number; height: number; distance: number; turned_by: string; lowest: number; highest: number; room: number; lag: number };
   export type Foothold = { height: number; normal: Vec3; place: Vec2; held: Vec2 };
@@ -150,6 +151,7 @@ declare module "locus" {
   export type Hwba = { hue: number; whiteness: number; blackness: number; alpha: number };
   export type Joint = { min: Vec3; max: Vec3 };
   export type Laba = { lightness: number; a: number; b: number; alpha: number };
+  export type Layer = { color: string; normal: string; roughness: string; tint: Color; rough: number; tile: number };
   export type LayerState = { name: string; playing: Array<Playing> };
   export type Lcha = { lightness: number; chroma: number; hue: number; alpha: number };
   export type Leg = { thigh: string; shin: string; foot: string };
@@ -170,12 +172,14 @@ declare module "locus" {
   export type RootMotion = "Mesh" | "Entity" | "Told";
   export type Script = { file: string };
   export type Shape = { Cuboid: { size: Vec3 } } | { Sphere: { radius: number } } | { Capsule: { radius: number; length: number } } | { Cylinder: { radius: number; height: number } } | { Plane: { size: Vec2 } };
+  export type Sky = { Gradient: { top: Color; horizon: Color; ground: Color } } | { Picture: string } | "Atmosphere";
   export type Solid = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };
   export type SpotLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number; outer_angle: number; inner_angle: number };
   export type Srgba = { red: number; green: number; blue: number; alpha: number };
   export type Stance = { velocity: Vec3; ground: null | Ground; crouching: boolean; may_jump: number; wants_jump: number };
   export type Steer = { go: Vec2; heading: number; jump: boolean; crouch: boolean; drive: null | Drive };
   export type Surface = { base_color: Color; metallic: number; roughness: number; emissive: LinearRgba };
+  export type Terrain = { heights: string; size: Vec2; height: number; surfaces: Array<Layer>; weights: string };
   export type Tone = "Natural" | "Film" | "Soft";
   export type Transform = { translation: Vec3; rotation: Quat; scale: Vec3 };
   export type Trigger = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };

@@ -29,7 +29,7 @@ pub use host::wit::input::Moment;
 use crate::ids::{Ids, SceneId};
 use crate::mode::Game;
 use crate::signal::{self, Call, Connections, Signals};
-use crate::{execute, model, server};
+use crate::{execute, model, server, terrain};
 use build::{Artifact, LANGUAGES, unplaced};
 use wasm::Wasm;
 
@@ -341,7 +341,7 @@ fn all(world: &mut World, fits: fn(&File) -> bool) -> bool {
 
 /// Whether the next tick can run: it needs the scripts, and the models for the bodies made of their meshes.
 pub fn ready(world: &mut World) -> bool {
-    model::settle(world) && all(world, |file| !file.is_awaited())
+    model::settle(world) && terrain::settle(world) && all(world, |file| !file.is_awaited())
 }
 
 /// Whether `list` knows about the files as they are now.

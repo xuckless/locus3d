@@ -2,6 +2,8 @@
 //! follows from the files, the ticks and what `AnimationState` holds, never from what is loaded or drawn, so it is the same
 //! in every run. That is why this is not Bevy's animation player, whose state is spread over its own graph and the frames.
 
+pub mod pose;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::{PI, TAU};
 use std::path::Path;

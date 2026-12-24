@@ -9,12 +9,13 @@ use std::{
 };
 
 use image::{Frame, ImageReader, RgbaImage, imageops};
+use locus_protocol::{Command, Reply};
 use parallax::{
     gpui::{Point, RenderImage, img},
     icons::icon,
     prelude::*,
     widgets::{
-        ContextMenu, ControlSize, MenuItem, ScrollView, SearchBar, SearchBarPart,
+        ContextMenu, ControlSize, MenuItem, ScrollView,
         actions::Cancel,
         text_field::{TextField, TextFieldEvent},
     },
@@ -23,9 +24,9 @@ use parallax::{
 use crate::{
     actions::{Act, Do},
     files::{self, File, Kind, Listing},
-    look::{BOX, FIELD, ICON, INNER, LARGE_ICON, PICTURE, SMALL_ICON, TILE, Tone, WORDS},
-    model::{Model, Refused, ShowText},
-    panel::{bar, carried, dock_panel, empty, small_field},
+    look::{FIELD, ICON, INNER, LARGE_ICON, PICTURE, SMALL_ICON, TILE, Tone, WORDS},
+    model::{Model, Refused},
+    panel::{bar, carried, dock_panel, empty, small_field, small_search},
     project,
     source::Spot,
 };
@@ -53,11 +54,6 @@ impl Render for Asset {
     }
 }
 
-/// The person wants this scene opened. The editor asks about unsaved changes first.
-pub struct OpenScene(pub PathBuf);
-
-impl EventEmitter<OpenScene> for Assets {}
-
 /// A file or folder has another name now. Both from the project's directory.
 pub struct Renamed {
     pub from: PathBuf,
@@ -72,12 +68,11 @@ struct Renaming {
     _done: Subscription,
 }
 
-/// A picture of an image file as it was at a time; none when it can't be read.
+/// A picture of what is in a file, as it was at a time; none when there can't be one.
 type Thumbnail = (Option<SystemTime>, Option<Arc<RenderImage>>);
 
 pub struct Assets {
     model: Entity<Model>,
-    listing: Listing,
     /// The folder that is shown, from the project's directory.
     folder: PathBuf,
     search: Entity<TextField>,
@@ -106,6 +101,8 @@ impl Assets {
             }
         })
         .detach();
+        // It tells of its changes only when a person types them.
+        cx.observe(&search, |_, _, cx| cx.notify()).detach();
         let project = model.read(cx).project.clone();
         cx.spawn(async move |assets, cx| {
             loop {
@@ -114,7 +111,12 @@ impl Assets {
                     .background_executor()
                     .spawn(async move { files::scan(&project) });
                 let listing = scan.await;
-                if (assets.update(cx, |assets, cx| assets.saw(listing, cx))).is_err() {
+                let seen = assets.update(cx, |assets, cx| {
+                    assets.saw(listing, cx);
+                    // The engine may have come up since.
+                    assets.draw(cx);
+                });
+                if seen.is_err() {
                     return;
                 }
                 cx.background_executor().timer(LOOK).await;
@@ -123,7 +125,6 @@ impl Assets {
         .detach();
         Self {
             model,
-            listing: Listing::default(),
             folder: PathBuf::new(),
             search,
             selected: None,
@@ -136,11 +137,10 @@ impl Assets {
 
     /// What the disk holds now.
     fn saw(&mut self, listing: Listing, cx: &mut Context<Self>) {
-        if self.listing == listing {
+        if self.model.read(cx).files == listing {
             return;
         }
-        self.listing = listing;
-        let is_there = |path: &Path| self.listing.files.iter().any(|file| file.path == path);
+        let is_there = |path: &Path| listing.files.iter().any(|file| file.path == path);
         while !self.folder.as_os_str().is_empty() && !is_there(&self.folder) {
             self.folder.pop();
         }
@@ -151,6 +151,10 @@ impl Assets {
         for path in gone {
             self.discard(&path, cx);
         }
+        self.model.update(cx, |model, cx| {
+            model.files = listing;
+            cx.notify();
+        });
         cx.notify();
     }
 
@@ -167,20 +171,42 @@ impl Assets {
             return;
         }
         let words = self.search.read(cx).text().to_string();
+        let model = self.model.read(cx);
         let missing = |file: &&&File| {
-            file.kind == Kind::Image
-                && (self.thumbnails.get(&file.path)).is_none_or(|(of, _)| *of != file.changed)
+            let can = match file.kind {
+                Kind::Image => true,
+                // The engine draws these.
+                Kind::Model | Kind::Scene => model.known.status.is_some(),
+                _ => false,
+            };
+            can && (self.thumbnails.get(&file.path)).is_none_or(|(of, _)| *of != file.changed)
         };
-        let shown = self.listing.shown(&self.folder, &words);
+        let shown = model.files.shown(&self.folder, &words);
         let Some(file) = shown.iter().find(missing).map(|file| (*file).clone()) else {
             return;
         };
+        let path = model.project.join(&file.path);
+        let drawn = (file.kind != Kind::Image).then(|| {
+            let file = file.path.to_string_lossy().into_owned();
+            model.quietly(Command::Preview { file }, None)
+        });
         self.drawing = true;
-        let path = self.model.read(cx).project.join(&file.path);
         cx.spawn(async move |assets, cx| {
+            let path = match drawn {
+                None => Some(path),
+                Some(drawn) => match drawn.await {
+                    Some(Ok(Reply::Picture(path))) => Some(path),
+                    Some(answer) => {
+                        log::info!("no preview of {}: {answer:?}", path.display());
+                        None
+                    }
+                    // The engine is gone. The next one is asked again.
+                    None => return assets.update(cx, |assets, _| assets.drawing = false),
+                },
+            };
             let made = cx
                 .background_executor()
-                .spawn(async move { thumbnail(&path) });
+                .spawn(async move { path.and_then(|path| thumbnail(&path)) });
             let image = made.await;
             assets.update(cx, |assets, cx| {
                 assets.drawing = false;
@@ -207,15 +233,9 @@ impl Assets {
     }
 
     fn open(&mut self, file: &File, window: &mut Window, cx: &mut Context<Self>) {
-        let path = self.model.read(cx).project.join(&file.path);
         match file.kind {
             Kind::Folder => self.enter(file.path.clone(), window, cx),
-            Kind::Scene => cx.emit(OpenScene(path)),
-            Kind::Script | Kind::Text => {
-                let place = Spot::of_file(&file.path);
-                self.model.update(cx, |_, cx| cx.emit(ShowText(place)));
-            }
-            _ => cx.open_with_system(&path),
+            _ => (self.model).update(cx, |model, cx| model.open(&file.path, cx)),
         }
     }
 
@@ -505,9 +525,9 @@ impl Render for Assets {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.draw(cx);
         let words = self.search.read(cx).text().to_string();
-        let shown: Vec<File> = (self.listing.shown(&self.folder, &words).into_iter())
-            .cloned()
-            .collect();
+        let files = &self.model.read(cx).files;
+        let shown = files.shown(&self.folder, &words);
+        let (shown, cut) = (shown.into_iter().cloned().collect::<Vec<File>>(), files.cut);
         let bar = bar()
             .child(
                 div()
@@ -517,7 +537,7 @@ impl Render for Assets {
                     .overflow_hidden()
                     .children(self.way(cx)),
             )
-            .when(self.listing.cut, |this| {
+            .when(cut, |this| {
                 this.child(
                     div()
                         .text_xs()
@@ -533,16 +553,7 @@ impl Render for Assets {
                     .size(ControlSize::Small)
                     .on_click(cx.listener(|assets, _, window, cx| assets.new_folder(window, cx))),
             )
-            .child(
-                // As high as the buttons beside it, not as a page's.
-                SearchBar::new("search", &self.search)
-                    .w(WORDS * 0.75)
-                    .min_h(BOX)
-                    .px_2()
-                    .gap_1()
-                    .part(SearchBarPart::Leading, |style| style.size(ICON))
-                    .part(SearchBarPart::Input, |style| style.h(BOX).py_0()),
-            );
+            .child(small_search("search", &self.search, cx).w(WORDS * 0.75));
         let nothing = match words.trim().is_empty() {
             true => (
                 "folder-open",

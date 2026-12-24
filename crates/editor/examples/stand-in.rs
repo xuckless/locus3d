@@ -325,6 +325,7 @@ impl World {
                 .filter(|(name, _)| wanted(name))
                 .map(|(n, v)| (n.clone(), v.clone()))
                 .collect(),
+            changed: Vec::new(),
         })
     }
 

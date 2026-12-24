@@ -6,7 +6,9 @@ use serde_json::{Map, Value, json};
 
 /// The commands a batch takes, as [`Command::Batch`] documents them. Without this list the batch's schema would be any
 /// command, itself included, and a schema that refers to itself is more than many MCP clients can read.
-const EDITS: &[&str] = &["spawn", "despawn", "insert", "remove", "set", "reparent"];
+const EDITS: &[&str] = &[
+    "spawn", "despawn", "insert", "remove", "set", "animate", "revert", "reparent",
+];
 
 pub struct Described {
     pub name: String,

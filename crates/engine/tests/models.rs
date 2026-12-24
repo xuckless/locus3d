@@ -356,6 +356,36 @@ fn a_whole_model_is_solid() {
 }
 
 #[test]
+fn what_was_changed_on_a_node_is_told_and_taken_back() {
+    let (mut engine, _dir, yard) = project(yard(3.0));
+    let crate_ = find(&mut engine, "Crate");
+    let before = engine.get(crate_);
+    assert!(before.changed.is_empty());
+    engine.call(set(crate_, "translation.x", json!(8)));
+    engine.call(json!({"do": "remove", "id": crate_, "components": ["Solid"]}));
+    engine.call(json!({"do": "insert", "id": crate_, "components": {"Mass": 3}}));
+    let changed = engine.get(crate_);
+    assert_eq!(changed.changed, ["Mass", "Transform", "Solid"]);
+    let revert =
+        |components: Value| json!({"do": "revert", "id": crate_, "components": components});
+    for (components, left) in [
+        (json!(["Solid"]), vec!["Mass", "Transform"]),
+        (json!(["Transform", "Name"]), vec!["Mass"]),
+        (json!([]), vec![]),
+    ] {
+        engine.call(revert(components));
+        assert_eq!(engine.get(crate_).changed, left);
+    }
+    assert_eq!(engine.get(crate_), before);
+    for _ in 0..3 {
+        engine.call(json!({"do": "undo"}));
+    }
+    assert_eq!(engine.get(crate_), changed);
+    let own = json!({"do": "revert", "id": yard});
+    assert!(engine.refused(own).to_string().contains("own"));
+}
+
+#[test]
 fn a_models_animations_have_names() {
     let (mut engine, dir, id) = project(yard(3.0));
     let channel = json!({"sampler": 0, "target": {"node": 0, "path": "translation"}});

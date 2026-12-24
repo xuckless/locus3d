@@ -55,6 +55,14 @@ pub struct Node {
 }
 
 impl Inner {
+    /// The names of the components in which an entity that is now so differs from the file.
+    pub fn changed(&self, now: &Components) -> Vec<String> {
+        let other = (now.iter()).filter(|(name, value)| self.components.get(*name) != Some(value));
+        let gone = self.components.keys();
+        let gone = gone.filter(|name| !now.contains_key(*name));
+        other.map(|(name, _)| name).chain(gone).cloned().collect()
+    }
+
     /// How `record` differs from the file.
     pub fn change(&self, record: Record) -> Saved {
         let without = self.components.keys();
