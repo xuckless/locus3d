@@ -22,7 +22,10 @@ fn moved(old: Particle) -> Particle {
     let ask = properties[properties_array_index];
     let dt = sim_params.delta_time;
     var it = old;
+    it.position += ask.shifted;
     if LOOK == TRAIL {
+        // Its other end.
+        it.velocity += ask.shifted;
         return it;
     }
     // For the drawing, which can't ask for them. Also while time stands still, as the sun may be moved then.
@@ -34,7 +37,9 @@ fn moved(old: Particle) -> Particle {
     }
     it.velocity.y -= 9.81 * GRAVITY * dt;
     it.velocity *= exp(-DRAG * dt);
-    it.velocity += SWIRL * dt * swirl(it.position * 1.5 + ask.clock * 0.7);
+    // Counted from its emitter, as the engine's zero moves now and then.
+    it.velocity += SWIRL * dt * swirl((it.position - ask.at) * 1.5 + ask.clock * 0.7);
+    let start = it.position;
     it.position += it.velocity * dt;
     if FOLLOWS {
         it.position += ask.at - ask.before;
@@ -42,11 +47,11 @@ fn moved(old: Particle) -> Particle {
     if BOUNCE >= 0.0 {
         // More than this between two ticks is a wall and not a slope.
         const STEP: f32 = 0.12;
-        let was = ground(old.position.xz);
+        let was = ground(start.xz);
         let now = ground(it.position.xz);
         if it.position.y < now {
-            if now - was > STEP && old.position.y >= was - STEP {
-                it.position = vec3(old.position.x, max(it.position.y, was), old.position.z);
+            if now - was > STEP && start.y >= was - STEP {
+                it.position = vec3(start.x, max(it.position.y, was), start.z);
                 it.velocity = vec3(-BOUNCE * it.velocity.x, it.velocity.y, -BOUNCE * it.velocity.z);
             } else {
                 it.position.y = now;

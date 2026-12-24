@@ -9,9 +9,12 @@ mod ground;
 mod picture;
 pub mod walk;
 
+pub use picture::Lines;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use avian3d::prelude::{Collider, ColliderOf, PhysicsSystems, RigidBody};
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use locus_protocol::{CommandError, Id, Mode, Navmesh as Listed, NavmeshLink, Path, PathPoint};
@@ -25,10 +28,10 @@ use navmesh_rs::detour::{
 };
 use navmesh_rs::{Budget, Error, Workspace};
 
-use crate::cameras::place;
 use crate::ids::SceneId;
 use crate::mode::Game;
-use ground::{Area, Bounds, Link, Piece, Source, rectangle};
+use crate::origin::{self, Origin};
+use ground::{Area, Bounds, Link, Piece, Source, rectangle, seen_from};
 
 /// Ticks from a change in a running game until it counts.
 const DELAY: u64 = 6;
@@ -205,14 +208,15 @@ pub fn check_link(link: &mut NavLink) -> Result<(), String> {
 #[derive(Clone, PartialEq)]
 struct Plan {
     navmesh: Navmesh,
-    middle: Vec3,
+    /// In the world. All places in it count from there.
+    middle: DVec3,
 }
 
 impl Plan {
     fn bounds(&self) -> Bounds {
         Bounds {
-            min: self.middle - self.navmesh.size / 2.0,
-            max: self.middle + self.navmesh.size / 2.0,
+            min: -self.navmesh.size / 2.0,
+            max: self.navmesh.size / 2.0,
         }
     }
 
@@ -294,14 +298,14 @@ pub struct Made {
     dirty: BTreeSet<TileKey>,
     job: Option<Job>,
     /// Of each tile, how often it was made anew: for its picture.
-    versions: BTreeMap<TileKey, u32>,
+    pub versions: BTreeMap<TileKey, u32>,
     /// How often any of it was made anew. What polygons are named holds for one version.
     version: u64,
     error: Option<String>,
 }
 
 impl Made {
-    fn new(plan: Plan) -> Result<Self, Error> {
+    fn new(plan: Plan, number: u64) -> Result<Self, Error> {
         let config = plan.config();
         let grid = plan.grid()?;
         Ok(Self {
@@ -314,7 +318,7 @@ impl Made {
             dirty: grid.keys().into_iter().collect(),
             job: None,
             versions: BTreeMap::new(),
-            version: 0,
+            version: number << 32,
             error: None,
         })
     }
@@ -333,13 +337,13 @@ impl Made {
     }
 
     /// Takes over the areas and links as they are now.
-    fn lay(&mut self, areas: &[Area], links: &[Link]) {
-        let old = std::mem::replace(&mut self.areas, areas.to_vec());
-        for area in different(&old, areas) {
+    fn lay(&mut self, areas: Vec<Area>, links: Vec<Link>) {
+        let old = std::mem::replace(&mut self.areas, areas.clone());
+        for area in different(&old, &areas) {
             self.touch(area.bounds());
         }
-        let old = std::mem::replace(&mut self.links, links.to_vec());
-        for link in different(&old, links) {
+        let old = std::mem::replace(&mut self.links, links.clone());
+        for link in different(&old, &links) {
             for end in [link.from, link.to] {
                 self.touch(Bounds { min: end, max: end });
             }
@@ -349,7 +353,9 @@ impl Made {
     fn begin(&mut self, pieces: &[&Piece], due: u64) {
         let bounds = self.plan.bounds();
         let source = Source {
-            pieces: pieces.iter().map(|piece| (*piece).clone()).collect(),
+            pieces: (pieces.iter())
+                .map(|piece| piece.seen_from(self.plan.middle))
+                .collect(),
             areas: self.areas.clone(),
             links: self.links.clone(),
             bounds,
@@ -496,6 +502,8 @@ pub struct Navmeshes {
     stale: BTreeSet<Entity>,
     /// Whether they were put together for the game that runs.
     is_of_game: bool,
+    /// How many there have been, so that one that comes back is told from the last.
+    count: u64,
 }
 
 pub fn plugin(app: &mut App) {
@@ -540,7 +548,8 @@ fn notice(world: &mut World) {
     let mut plans = world.query::<(&SceneId, &Navmesh, Entity)>();
     let plans: BTreeMap<Id, Plan> = (plans.iter(world))
         .map(|(id, navmesh, entity)| {
-            let (navmesh, middle) = (navmesh.clone(), place(world, entity).translation());
+            let navmesh = navmesh.clone();
+            let middle = origin::true_place(world, entity).translation;
             (id.0, Plan { navmesh, middle })
         })
         .collect();
@@ -565,18 +574,18 @@ fn notice(world: &mut World) {
             let new = Piece::of(world, entity);
             if new.as_ref() != pieces.get(&entity) {
                 let old = pieces.remove(&entity);
-                touched.extend(old.iter().chain(&new).map(|piece| piece.bounds));
+                touched.extend(old.into_iter().chain(new.clone()));
                 if let Some(new) = new {
                     pieces.insert(entity, new);
                 }
             }
         }
-        let areas = areas(world, &mut all.rules);
-        let links = links(world, &mut all.rules);
         all.all.retain(|id, _| plans.contains_key(id));
         for (id, plan) in plans {
+            let middle = plan.middle;
             if !(all.all.get(&id)).is_some_and(|made| made.plan == plan) {
-                match Made::new(plan) {
+                all.count += 1;
+                match Made::new(plan, all.count) {
                     Ok(made) => all.all.insert(id, made),
                     // `check_navmesh` lets none in for which that could be, but for places without a number.
                     Err(error) => {
@@ -587,15 +596,17 @@ fn notice(world: &mut World) {
                 };
             }
             let made = all.all.get_mut(&id).expect("just made");
-            for bounds in &touched {
-                made.touch(*bounds);
+            for piece in &touched {
+                made.touch(piece.seen_from(middle).bounds);
             }
-            made.lay(&areas, &links);
+            let areas = areas(world, &mut all.rules, middle);
+            let links = links(world, &mut all.rules, middle);
+            made.lay(areas, links);
         }
     });
 }
 
-fn areas(world: &mut World, rules: &mut Rules) -> Vec<Area> {
+fn areas(world: &mut World, rules: &mut Rules, middle: DVec3) -> Vec<Area> {
     let mut areas = world.query::<(&SceneId, &NavArea, Entity)>();
     let mut areas: Vec<_> = areas.iter(world).collect();
     // The last counts.
@@ -610,11 +621,11 @@ fn areas(world: &mut World, rules: &mut Rules) -> Vec<Area> {
         order(a).total_cmp(&order(b)).then(id.0.cmp(&other.0))
     });
     let row = |(id, area, entity): (&SceneId, &NavArea, Entity)| {
-        let place = place(world, entity);
+        let place = seen_from(world, entity, middle);
         let half = area.size / 2.0;
-        let corners = rectangle(-half, half).map(|corner| place.transform_point(corner));
-        let high = place.transform_point(half.with_x(0.0).with_z(0.0)).y;
-        let low = place.transform_point((-half).with_x(0.0).with_z(0.0)).y;
+        let corners = rectangle(-half, half).map(|corner| place.transform_point3(corner));
+        let high = place.transform_point3(half.with_x(0.0).with_z(0.0)).y;
+        let low = place.transform_point3((-half).with_x(0.0).with_z(0.0)).y;
         Area {
             id: id.0,
             corners,
@@ -629,12 +640,12 @@ fn areas(world: &mut World, rules: &mut Rules) -> Vec<Area> {
     areas.into_iter().map(row).collect()
 }
 
-fn links(world: &mut World, rules: &mut Rules) -> Vec<Link> {
+fn links(world: &mut World, rules: &mut Rules, middle: DVec3) -> Vec<Link> {
     let mut links = world.query::<(&SceneId, &NavLink, Entity)>();
     let mut links: Vec<_> = links.iter(world).collect();
     links.sort_unstable_by_key(|(id, ..)| id.0);
     let row = |(id, link, entity): (&SceneId, &NavLink, Entity)| {
-        let place = place(world, entity);
+        let place = seen_from(world, entity, middle);
         let now = LinkRule {
             id: id.0,
             cost: link.cost,
@@ -652,8 +663,8 @@ fn links(world: &mut World, rules: &mut Rules) -> Vec<Link> {
         }
         Link {
             number: number as u32,
-            from: place.translation(),
-            to: place.transform_point(link.to),
+            from: place.translation.into(),
+            to: place.transform_point3(link.to),
             radius: link.width,
             both_ways: link.both_ways,
         }
@@ -724,8 +735,20 @@ fn tick(world: &mut World) {
     }
 }
 
+impl Made {
+    /// Where its middle is as the engine counts now: what is to be added to its places.
+    pub fn offset(&self, zero: &Origin) -> Vec3 {
+        (self.plan.middle - zero.0.as_dvec3()).as_vec3()
+    }
+}
+
 impl Navmeshes {
-    /// The ground of a navmesh next to a place.
+    /// Whether some ground is being made anew.
+    fn is_going_on(&self) -> bool {
+        (self.all.values()).any(|made| made.job.is_some() || !made.dirty.is_empty())
+    }
+
+    /// The ground of a navmesh next to a place, both counted from its middle.
     fn near(&self, made: &Made, at: Vec3) -> Option<(PolyRef, Vec3)> {
         let Navmesh { radius, height, .. } = made.plan.navmesh;
         let reach = vec3(radius + 0.5, height, radius + 0.5);
@@ -871,14 +894,14 @@ fn shorten(
     }
 }
 
-/// The `Path` command.
+/// The `Path` command, all places as the engine counts them now.
 pub fn path(
     world: &World,
-    from: Vec3,
-    to: Vec3,
+    [from, to]: [Vec3; 2],
     navmesh: Option<Id>,
 ) -> Result<Path, CommandError> {
     let all = world.resource::<Navmeshes>();
+    let zero = world.resource::<Origin>();
     let bad = |text: String| CommandError::BadValue(text);
     let known: Vec<u64> = all.all.keys().map(|id| id.0).collect();
     if known.is_empty() {
@@ -899,7 +922,8 @@ pub fn path(
     let near = |at: Vec3| {
         asked
             .clone()
-            .find_map(|(_, made)| all.near(made, at).map(|_| made))
+            .find(|(_, made)| all.near(made, at - made.offset(zero)).is_some())
+            .map(|(_, made)| made)
     };
     let nowhere = |end: &str| {
         bad(format!(
@@ -907,8 +931,9 @@ pub fn path(
         ))
     };
     let made = near(from).ok_or_else(|| nowhere("from"))?;
-    let (start, from) = all.near(made, from).expect("just found");
-    let (end, to) = all.near(made, to).ok_or_else(|| nowhere("to"))?;
+    let offset = made.offset(zero);
+    let (start, from) = all.near(made, from - offset).expect("just found");
+    let (end, to) = all.near(made, to - offset).ok_or_else(|| nowhere("to"))?;
     let failed = |error: Error| bad(error.to_string());
     let mut query = NavMeshQuery::new(&made.nav, NODES).map_err(failed)?;
     let allowed = Allowed(&all.rules, &made.nav);
@@ -944,21 +969,20 @@ pub fn path(
         let (tile, _) = made.nav.tile_and_poly_by_ref(polygon).ok()?;
         Some(allowed.link(polygon, tile).id)
     };
-    let points: Vec<PathPoint> = (points.iter())
+    let places = points.iter().map(|point| Vec3::from(point.pos));
+    let metres = (places.clone().zip(places.skip(1)))
+        .map(|(a, b)| a.distance(b))
+        .sum();
+    let points = (points.iter())
         .map(|point| PathPoint {
-            point: point.pos,
+            point: (Vec3::from(point.pos) + offset).into(),
             link: (point.flags & STRAIGHTPATH_OFFMESH_CONNECTION != 0)
                 .then(|| link(point.r#ref))
                 .flatten(),
         })
         .collect();
-    let places = points.iter().map(|point| Vec3::from(point.point));
     Ok(Path {
-        metres: places
-            .clone()
-            .zip(places.skip(1))
-            .map(|(a, b)| a.distance(b))
-            .sum(),
+        metres,
         arrives,
         points,
     })

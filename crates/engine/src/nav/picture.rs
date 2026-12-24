@@ -13,7 +13,7 @@ use navmesh_rs::bake::TileKey;
 use navmesh_rs::detour::{MeshTile, POLYTYPE_GROUND};
 
 use super::{NavArea, NavLink, Navmesh, Navmeshes, Rules, corners};
-use crate::cameras::{HELP, eye_in_use, place};
+use crate::cameras::{HELP, place, shows_help};
 use crate::ids::{Ids, SceneId};
 use crate::look::Selection;
 
@@ -25,7 +25,8 @@ const DEAREST: f32 = 10.0;
 const LIFT: f32 = 0.04;
 
 #[derive(Default, Reflect, GizmoConfigGroup)]
-struct Lines;
+/// For lines that only the person who edits sees.
+pub struct Lines;
 
 /// The pictures of tiles, each with the version it is of.
 #[derive(Resource, Default)]
@@ -59,7 +60,7 @@ fn is_wanted(world: &mut World) -> bool {
         let entity = world.entity(entity);
         entity.contains::<Navmesh>() || entity.contains::<NavArea>() || entity.contains::<NavLink>()
     });
-    has && eye_in_use(world).is_some()
+    has && shows_help(world)
 }
 
 fn show(world: &mut World) {
@@ -94,7 +95,10 @@ fn show(world: &mut World) {
             }
             for ((id, key), version) in wanted {
                 shown.tiles.entry((id, key)).or_insert_with(|| {
-                    let tile = all.all[&id].tile(key);
+                    let made = &all.all[&id];
+                    let tile = made.tile(key);
+                    // When the engine's zero moves it moves along, as all that is below nothing does.
+                    let middle = Transform::from_translation(made.offset(world.resource()));
                     let pictures = tile.map(|tile| [ground(tile, &all.rules), edges(tile)]);
                     let pictures = pictures.unwrap_or_else(|| {
                         [PrimitiveTopology::TriangleList; 2].map(|form| Mesh::new(form, default()))
@@ -103,6 +107,7 @@ fn show(world: &mut World) {
                         let picture = world.resource_mut::<Assets<Mesh>>().add(picture);
                         world
                             .spawn((
+                                middle,
                                 Mesh3d(picture),
                                 MeshMaterial3d(shown.material.clone()),
                                 HELP,

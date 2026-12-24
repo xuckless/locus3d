@@ -1,20 +1,32 @@
 //! What navmeshes are made from: the triangles of all that is solid and never moves, and the areas and links laid over them.
 //! Each tile asks for what is above and below it.
+//!
+//! A navmesh counts from its own middle, not from the engine's zero, which moves. So its numbers are small and stay, and what
+//! it is made from is seen from there.
 
 use avian3d::parry::bounding_volume::Aabb;
 use avian3d::parry::shape::{Shape, SharedShape, TypedShape};
 use avian3d::prelude::{Collider, RigidBody, Sensor};
-use bevy::math::Affine3A;
+use bevy::math::{Affine3A, DVec3};
 use bevy::prelude::*;
 use locus_protocol::Id;
 use navmesh_rs::Error;
 use navmesh_rs::bake::{GeometrySource, OffMeshSink, TriangleSink, VolumeSink};
 
-use crate::cameras::place;
 use crate::ids::owner;
+use crate::origin;
 
 /// Corners around a round form.
 const ROUND: u32 = 24;
+
+/// The turn, size and place of an entity as seen from a place in the world.
+pub fn seen_from(world: &World, entity: Entity, from: DVec3) -> Affine3A {
+    let place = origin::true_place(world, entity);
+    Affine3A::from_mat3_translation(
+        place.matrix3.as_mat3(),
+        (place.translation - from).as_vec3(),
+    )
+}
 
 /// A box along the axes of the world.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,6 +58,8 @@ impl Bounds {
 pub struct Piece {
     owner: Option<Id>,
     shape: SharedShape,
+    /// In the world; the next two are seen from there.
+    at: DVec3,
     place: Affine3A,
     pub bounds: Bounds,
 }
@@ -54,7 +68,8 @@ impl PartialEq for Piece {
     fn eq(&self, other: &Self) -> bool {
         // Forms are never changed in place, so the same one says the same.
         let form = |piece: &Self| std::sync::Arc::as_ptr(&piece.shape.0).cast::<()>();
-        form(self) == form(other) && self.place == other.place && self.owner == other.owner
+        form(self) == form(other)
+            && (self.at, self.place, self.owner) == (other.at, other.place, other.owner)
     }
 }
 
@@ -82,23 +97,38 @@ impl Piece {
             return None;
         }
         let shape = collider.shape().clone();
-        let place = place(world, entity).affine();
+        let at = origin::true_place(world, entity).translation;
+        let place = seen_from(world, entity, at);
         let local = shape.compute_local_aabb();
         let bounds = corners(local.mins, local.maxs).map(|corner| place.transform_point3(corner));
         Some(Self {
             owner: owner(world, entity),
             bounds: Bounds::around(bounds),
             shape,
+            at,
             place,
         })
     }
 
+    pub fn seen_from(&self, from: DVec3) -> Self {
+        let by = (self.at - from).as_vec3();
+        let mut seen = self.clone();
+        seen.at = from;
+        seen.place.translation += Vec3A::from(by);
+        seen.bounds = Bounds {
+            min: self.bounds.min + by,
+            max: self.bounds.max + by,
+        };
+        seen
+    }
+
     /// The same in every run, whatever number Bevy gave the entity.
-    pub fn order(&self) -> (Option<Id>, [u32; 6]) {
+    pub fn order(&self) -> (Option<Id>, [u64; 3], [u32; 6]) {
         let Bounds { min, max } = self.bounds;
         let [a, b, c] = min.to_array().map(f32::to_bits);
         let [d, e, f] = max.to_array().map(f32::to_bits);
-        (self.owner, [a, b, c, d, e, f])
+        let at = self.at.to_array().map(f64::to_bits);
+        (self.owner, at, [a, b, c, d, e, f])
     }
 }
 

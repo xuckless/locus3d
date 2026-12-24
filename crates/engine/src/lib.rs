@@ -6,6 +6,7 @@ pub mod author;
 mod brush;
 mod cameras;
 mod catch;
+pub mod cells;
 pub mod character;
 mod cooked;
 pub mod edit;
@@ -24,6 +25,7 @@ pub mod material;
 mod mode;
 pub mod model;
 pub mod nav;
+pub mod origin;
 mod picture;
 mod pointer;
 pub mod preview;
@@ -31,6 +33,7 @@ pub mod ragdoll;
 pub mod scene;
 mod schema;
 pub mod script;
+pub mod senses;
 pub mod server;
 pub mod shape;
 pub mod signal;
@@ -56,6 +59,7 @@ use bevy::winit::WinitPlugin;
 
 use animation::{Animation, AnimationState};
 use author::{Author, Authored};
+use cells::{Cell, Cells};
 use character::{Character, Stance, Steer};
 use effect::Effect;
 use environment::Environment;
@@ -70,6 +74,7 @@ use nav::walk::{Navigator, Route};
 use nav::{NavArea, NavLink, Navmesh};
 use ragdoll::Ragdoll;
 use script::{Project, Script};
+use senses::{Noticed, Presence, Senses};
 use shape::{Joint, Lens, Mass, Shape, Solid, Surface, Trigger};
 use signal::Connections;
 use terrain::Terrain;
@@ -178,6 +183,7 @@ impl Plugin for EnginePlugin {
         };
         app.insert_resource(Project(project))
             .insert_resource(cameras::Canvas(target))
+            .init_resource::<origin::Origin>()
             .init_resource::<ids::Ids>()
             .init_resource::<edit::History>()
             .init_resource::<look::Selection>()
@@ -192,11 +198,11 @@ impl Plugin for EnginePlugin {
                 (cameras::plugin, environment::plugin, terrain::plugin),
                 picture::plugin,
                 (gizmo::plugin, brush::plugin),
-                (pointer::plugin, nav::plugin),
+                (pointer::plugin, nav::plugin, senses::plugin),
                 execute::plugin,
                 script::plugin,
                 signal::plugin,
-                instance::plugin,
+                (instance::plugin, cells::plugin),
                 (
                     model::plugin,
                     material::plugin,
@@ -244,11 +250,16 @@ impl Plugin for EnginePlugin {
             .author::<Stance>()
             .author_checked::<Navigator>(nav::walk::check_navigator)
             .author::<Route>()
+            .author_checked::<Senses>(senses::check_senses)
+            .author_checked::<Presence>(senses::check_presence)
+            .author::<Noticed>()
             .author_checked::<Follow>(follow::check_follow)
             .author::<Orbit>()
             .author_checked::<Script>(script::check_script)
             .author::<Connections>()
-            .author_checked::<Instance>(instance::check_instance);
+            .author_checked::<Instance>(instance::check_instance)
+            .author_checked::<Cells>(cells::check_cells)
+            .author::<Cell>();
         app.register_required_components::<Camera3d, Lens>();
     }
 

@@ -34,6 +34,7 @@ imports! {
         remove(entity, components)
         spawn(components, parent)
         despawn(entity)
+        place(entity)
         read_transforms(entities)
         write_transforms(entities, values)
     }

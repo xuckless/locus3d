@@ -211,7 +211,8 @@ impl Slot {
                 },
             },
             Self::Emission => Role::Colour { cutoff: None },
-            Self::Normal => Role::Normal,
+            // Its number is worked in by `draw`.
+            Self::Normal => Role::Normal { scale: 1.0 },
             Self::Packed | Self::Depth => Role::Data,
         }
     }

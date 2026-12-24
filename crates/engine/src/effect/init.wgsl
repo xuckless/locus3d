@@ -23,6 +23,7 @@ fn begin() -> vec3<f32> {
     return vec3(0.0);
 }
 
+/// What is added to all particles after this is `middle`.
 fn born(number: u32, middle: vec3<f32>) -> Particle {
     let ask = properties[properties_array_index];
     // By its number and not by its place in memory, which differs from run to run.
@@ -36,7 +37,7 @@ fn born(number: u32, middle: vec3<f32>) -> Particle {
     if LOOK == TRAIL {
         // The piece between two frames.
         it.position = ask.at - middle;
-        it.velocity = ask.before;
+        it.velocity = ask.before - ask.shifted;
         it.axis_x = turned(ask.turn_before, vec3(0.0, 1.0, 0.0));
         it.axis_y = turned(ask.turn, vec3(0.0, 1.0, 0.0));
         return it;

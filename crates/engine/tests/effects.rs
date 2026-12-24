@@ -213,3 +213,41 @@ fn a_burst_is_over_by_itself_or_with_the_game() {
     engine.call(json!({"do": "stop"}));
     assert_eq!(playing(&mut engine), []);
 }
+
+#[test]
+fn far_effects_keep_their_place_and_go_with_their_cell() {
+    let (mut engine, _dir) = engine();
+    engine.call(json!({"do": "new_scene"}));
+    let camera = engine.spawn(json!({"Camera3d": {}, "Transform": {"translation": [2000, 5, 0]}}));
+    let cells = engine.spawn(json!({"Cells": {"size": 50, "reach": 60}}));
+    let fire = json!({"do": "spawn", "parent": cells, "components": {"Effect": {"file": FIRE}, "Transform": {"translation": [2060, 1, 0]}}});
+    let Reply::Spawned(fire) = engine.call(fire) else {
+        panic!("it can be spawned");
+    };
+    engine.call(json!({"do": "pause"}));
+    engine.call(json!({"do": "burst", "file": HIT, "at": [2070, 2, 3]}));
+    let hit = (None, [2070.0, 2.0, 3.0]);
+    let burning = (Some(fire), [2060.0, 1.0, 0.0]);
+    // Past 2048 m the engine's zero moves.
+    let rows = [
+        (2000.0, vec![hit, burning]),
+        (2090.0, vec![hit, burning]),
+        (2500.0, vec![hit]),
+        (2090.0, vec![hit, burning]),
+    ];
+    for (x, expected) in rows {
+        engine.call(json!({"do": "set", "id": camera, "component": "Transform", "path": "translation.x", "value": x}));
+        step(&mut engine, 4);
+        let mut playing: Vec<_> = (effects(&mut engine).playing.into_iter())
+            .map(|one| (one.id, one.at))
+            .collect();
+        playing.sort_by_key(|(id, _)| *id);
+        assert_eq!(playing, expected, "seen from {x}");
+    }
+    let moved = engine
+        .0
+        .world()
+        .resource::<locus_engine::origin::Origin>()
+        .0;
+    assert_ne!(moved, bevy::math::Vec3::ZERO);
+}

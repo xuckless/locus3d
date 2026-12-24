@@ -64,14 +64,17 @@ pub enum Role {
     },
     /// Numbers.
     Data,
-    /// Directions, of length 1.
-    Normal,
+    /// Of which red says how much of the light from all sides gets there, to be taken so strongly.
+    Occlusion { strength: f32 },
+    /// Directions, of length 1, to be leant so many times as far.
+    Normal { scale: f32 },
 }
 
-/// Where in a material a texture stands that is not a colour. Bevy's loader has the same list.
+/// Where in a material a texture stands that is not a colour. Bevy's loader has the same list. The numbers are glTF's own if
+/// the material has none; Bevy leaves them out, so they are worked into the texture.
 const ROLES: [(&str, Role); 8] = [
-    ("/normalTexture", Role::Normal),
-    ("/occlusionTexture", Role::Data),
+    ("/normalTexture", Role::Normal { scale: 1.0 }),
+    ("/occlusionTexture", Role::Occlusion { strength: 1.0 }),
     ("/pbrMetallicRoughness/metallicRoughnessTexture", Role::Data),
     (
         "/extensions/KHR_materials_anisotropy/anisotropyTexture",
@@ -91,7 +94,7 @@ const ROLES: [(&str, Role); 8] = [
     ),
     (
         "/extensions/KHR_materials_clearcoat/clearcoatNormalTexture",
-        Role::Normal,
+        Role::Normal { scale: 1.0 },
     ),
 ];
 
@@ -103,10 +106,21 @@ pub fn role(materials: &Value, texture: usize) -> Role {
     };
     let mut roles = materials().flat_map(|material| {
         let mut rows = ROLES.iter();
-        rows.find(|(place, _)| is_at(material, place))
+        let (place, role) = rows.find(|(place, _)| is_at(material, place))?;
+        let used = &material.pointer(place)?;
+        let number = |name: &str, usual: f32| (used[name].as_f64()).map_or(usual, |it| it as f32);
+        Some(match *role {
+            Role::Normal { scale } => Role::Normal {
+                scale: number("scale", scale),
+            },
+            Role::Occlusion { strength } => Role::Occlusion {
+                strength: number("strength", strength),
+            },
+            role => role,
+        })
     });
-    if let Some((_, role)) = roles.next() {
-        return *role;
+    if let Some(role) = roles.next() {
+        return role;
     }
     let mut cutouts = materials().filter(|material| {
         material["alphaMode"] == "MASK" && is_at(material, "/pbrMetallicRoughness/baseColorTexture")
@@ -122,11 +136,24 @@ pub fn role(materials: &Value, texture: usize) -> Role {
 }
 
 /// A picture with all its mips as KTX2. Without a format its texels stay as they are.
-pub fn cook(image: RgbaImage, role: Role, format: Option<Format>) -> Result<Vec<u8>, String> {
+pub fn cook(mut image: RgbaImage, role: Role, format: Option<Format>) -> Result<Vec<u8>, String> {
     let (width, height) = image.dimensions();
+    match role {
+        Role::Normal { scale } if scale != 1.0 => {
+            (image.pixels_mut()).for_each(|texel| texel.0 = normal(texel.0, scale));
+        }
+        Role::Occlusion { strength } if strength != 1.0 => {
+            for texel in image.pixels_mut() {
+                texel.0[0] = (255.0 - f32::from(255 - texel.0[0]) * strength).round() as u8;
+            }
+        }
+        _ => {}
+    }
     let (raw, color_space) = match role {
         Role::Colour { .. } => (ctt::Format::R8G8B8A8_SRGB, ColorSpace::Srgb),
-        Role::Data | Role::Normal => (ctt::Format::R8G8B8A8_UNORM, ColorSpace::Linear),
+        Role::Data | Role::Occlusion { .. } | Role::Normal { .. } => {
+            (ctt::Format::R8G8B8A8_UNORM, ColorSpace::Linear)
+        }
     };
     let mips = |alpha, mipmap_alpha_cutoff| {
         let surface = SurfaceRef {
@@ -164,8 +191,10 @@ pub fn cook(image: RgbaImage, role: Role, format: Option<Format>) -> Result<Vec<
                 texel[3] = covering[3];
             }
         }
-        Role::Normal => texels(&mut chain).for_each(|texel| *texel = normal(*texel)),
-        Role::Colour { cutoff: None } | Role::Data => {}
+        Role::Normal { .. } => {
+            texels(&mut chain).for_each(|texel| *texel = normal(*texel, 1.0));
+        }
+        Role::Colour { cutoff: None } | Role::Data | Role::Occlusion { .. } => {}
     }
     chain.surfaces[0][0].data = image.into_raw();
     let blocks = width.is_multiple_of(BLOCK) && height.is_multiple_of(BLOCK);
@@ -175,7 +204,7 @@ pub fn cook(image: RgbaImage, role: Role, format: Option<Format>) -> Result<Vec<
             format: Some(TargetFormat::Compressed {
                 format: match role {
                     Role::Colour { .. } => recipe.colour,
-                    Role::Data | Role::Normal => recipe.data,
+                    _ => recipe.data,
                 },
                 encoder: recipe.encoder,
             }),
@@ -195,8 +224,9 @@ fn texels(image: &mut Image) -> impl Iterator<Item = &mut [u8; 4]> {
 }
 
 /// The mean of several directions is shorter than each, which would dim and flatten what is far away.
-fn normal([x, y, z, a]: [u8; 4]) -> [u8; 4] {
-    let axes = [x, y, z].map(|axis| f32::from(axis) / 127.5 - 1.0);
+fn normal([x, y, z, a]: [u8; 4], scale: f32) -> [u8; 4] {
+    let [x, y, z] = [x, y, z].map(|axis| f32::from(axis) / 127.5 - 1.0);
+    let axes = [x * scale, y * scale, z];
     let length = axes.iter().map(|axis| axis * axis).sum::<f32>().sqrt();
     let [x, y, z] = axes.map(|axis| ((axis / length.max(0.01) + 1.0) * 127.5).round() as u8);
     [x, y, z, a]

@@ -38,6 +38,8 @@ pub struct Ask {
     pub turn: Vec4,
     /// Where it was in the frame before.
     pub before: Vec3,
+    /// How far the engine's zero moved since.
+    pub shifted: Vec3,
     pub turn_before: Vec4,
     /// The light on something white there, from the sun and from the sky, and where the sun is.
     pub sun: Vec3,
@@ -51,13 +53,14 @@ pub struct Ask {
 }
 
 impl Ask {
-    pub fn values(&self) -> [(&'static str, Value); 12] {
+    pub fn values(&self) -> [(&'static str, Value); 13] {
         [
             ("seed", self.seed.into()),
             ("clock", self.clock.into()),
             ("at", self.at.into()),
             ("turn", self.turn.into()),
             ("before", self.before.into()),
+            ("shifted", self.shifted.into()),
             ("turn_before", self.turn_before.into()),
             ("sun", self.sun.into()),
             ("sky", self.sky.into()),
@@ -109,7 +112,9 @@ impl Modifier for Code {
     fn apply(&self, _: &mut Module, context: &mut ShaderWriter) -> Result<(), ExprError> {
         context.extra_code += &self.text;
         context.main_code += match self.place {
-            ModifierContext::Init => "particle = born(particle_counter, transform[3].xyz);\n",
+            ModifierContext::Init => {
+                "particle = born(particle_counter, transform[3].xyz + properties[properties_array_index].shifted);\n"
+            }
             _ => "particle = moved(particle);\n",
         };
         Ok(())

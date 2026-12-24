@@ -12,8 +12,9 @@ use serde_json::Value;
 use crate::author::{Authored, component_of};
 use crate::character::Stance;
 use crate::ids::{Ids, owner};
+use crate::origin::{self, Origin};
 use crate::script::Project;
-use crate::{action, animation, edit, effect, graph, input, shape, signal};
+use crate::{action, animation, cameras, edit, effect, graph, input, shape, signal};
 
 wasmtime::component::bindgen!({
     path: "src/script/script.wit",
@@ -108,6 +109,21 @@ fn components(json: &str) -> Outcome<Components> {
         .map_err(|error| format!("components are given as an object by type name: {error}"))
 }
 
+/// A component as scripts see it.
+fn in_world(world: &World, entity: Entity, name: &str, value: Value) -> Value {
+    let mut one = Components::from([(name.to_owned(), value)]);
+    origin::out(world, entity, &mut one);
+    one.remove(name).expect("just put in")
+}
+
+/// Where the Transform of an entity counts from, seen from the engine's zero.
+fn zero(world: &World, entity: Entity) -> Vec3 {
+    match world.get::<ChildOf>(entity) {
+        Some(_) => Vec3::ZERO,
+        None => world.resource::<Origin>().0,
+    }
+}
+
 impl wit::entities::Host for Host {
     fn query(&mut self, with: Vec<String>, without: Vec<String>) -> Outcome<Vec<u64>> {
         let found = edit::find(self.world()?, &with, &without).map_err(told)?;
@@ -119,8 +135,9 @@ impl wit::entities::Host for Host {
         let entity = entity(world, id)?;
         let registry = world.resource::<AppTypeRegistry>().read();
         let kind = world.resource::<Authored>().find(&component);
-        let value = kind.map_err(told)?.capture(&registry, world.entity(entity));
-        Ok(value.map(|value| value.to_string()))
+        let kind = kind.map_err(told)?;
+        let value = kind.capture(&registry, world.entity(entity));
+        Ok(value.map(|value| in_world(world, entity, kind.name, value).to_string()))
     }
 
     /// Straight into the world, unlike the other changes: this is what games do most.
@@ -135,6 +152,7 @@ impl wit::entities::Host for Host {
             let now = kind
                 .capture(&registry, world.entity(entity))
                 .ok_or_else(|| told(CommandError::NoComponent(kind.name.into())))?;
+            let now = in_world(world, entity, kind.name, now);
             let new = kind.over(&registry, &now, given);
             let normal = kind.normalise(&registry, &new).map_err(told)?;
             if normal != now {
@@ -143,6 +161,7 @@ impl wit::entities::Host for Host {
                     all.insert(kind.name.into(), normal);
                     animation::check(world.resource(), &world.resource::<Project>().0, &all)?;
                 }
+                let new = origin::given(world, entity, kind.name, &new);
                 let value = kind.read(&registry, &new).map_err(told)?;
                 component_of(&registry, kind.type_id).insert(
                     &mut world.entity_mut(entity),
@@ -181,13 +200,21 @@ impl wit::entities::Host for Host {
         self.edit(Command::Despawn { id: Id(id) }).map(|_| ())
     }
 
+    fn place(&mut self, id: u64) -> Outcome<wit::entities::Vec3> {
+        let world = self.world()?;
+        let entity = entity(world, id)?;
+        let place = cameras::place(world, entity).translation();
+        Ok((place + world.resource::<Origin>().0).into())
+    }
+
     fn read_transforms(&mut self, entities: Vec<u64>) -> Outcome<Vec<f32>> {
         let world = self.world()?;
         let mut numbers = Vec::with_capacity(entities.len() * STRIDE);
         for id in entities {
-            let transform = world.get::<Transform>(entity(world, id)?);
+            let entity = entity(world, id)?;
+            let transform = world.get::<Transform>(entity);
             let transform = transform.ok_or_else(|| format!("entity {id} has no Transform"))?;
-            numbers.extend(transform.translation.to_array());
+            numbers.extend((transform.translation + zero(world, entity)).to_array());
             numbers.extend(transform.rotation.to_array());
             numbers.extend(transform.scale.to_array());
         }
@@ -217,6 +244,7 @@ impl wit::entities::Host for Host {
             };
             shape::check_transform(&mut value)
                 .map_err(|error| format!("the Transform of entity {id}: {error}"))?;
+            value.translation -= zero(world, entity);
             *(world.get_mut::<Transform>(entity))
                 .ok_or_else(|| format!("entity {id} has no Transform"))? = value;
         }
@@ -325,6 +353,8 @@ impl wit::physics::Host for Host {
         let direction = Dir3::new(direction)
             .map_err(|_| "the direction can't be zero; [0, -1, 0] is down".to_owned())?;
         let world = self.world()?;
+        let origin = world.resource::<Origin>().0;
+        let start = start - origin;
         let mut state = SystemState::<SpatialQuery>::new(world);
         let world = &*world;
         let ignored: Vec<Entity> = (ignore.into_iter())
@@ -345,7 +375,7 @@ impl wit::physics::Host for Host {
         Ok(hit.and_then(|hit| {
             Some(wit::physics::Hit {
                 entity: owner(world, hit.entity)?.0,
-                point: (start + direction * hit.distance).into(),
+                point: (start + direction * hit.distance + origin).into(),
                 normal: hit.normal.into(),
                 distance: hit.distance,
             })
@@ -369,7 +399,9 @@ impl wit::effects::Host for Host {
         direction: wit::effects::Vec3,
     ) -> Outcome<()> {
         let (at, direction) = (vec3(at)?, vec3(direction)?);
-        effect::burst(self.world()?, &file, at, direction).map_err(told)
+        let world = self.world()?;
+        let at = at - world.resource::<Origin>().0;
+        effect::burst(world, &file, at, direction).map_err(told)
     }
 }
 

@@ -1,7 +1,7 @@
 /// Everything a script can do. Both hosts (V8 for TypeScript, Wasmtime for components) implement this one file, and
 /// `locus.js` and `sdk.rs` give it the form that scripts see. All of it but `log` works only while an export runs.
 /// An error is a sentence that says what would have worked.
-package locus:script@0.3.0;
+package locus:script@0.4.0;
 
 interface entities {
     /// An entity's lasting id, the one commands use.
@@ -19,6 +19,11 @@ interface entities {
     spawn: func(components: string, parent: option<entity>) -> result<entity, string>;
     /// With its children.
     despawn: func(entity: entity) -> result<_, string>;
+
+    type vec3 = tuple<f32, f32, f32>;
+
+    /// Where an entity is in the world, whatever it is below.
+    place: func(entity: entity) -> result<vec3, string>;
 
     /// Many Transforms in one call: 10 numbers an entity, in the order of the list (translation xyz, rotation xyzw,
     /// scale xyz).
@@ -50,9 +55,7 @@ interface input {
 }
 
 interface physics {
-    use entities.{entity};
-
-    type vec3 = tuple<f32, f32, f32>;
+    use entities.{entity, vec3};
 
     record velocity {
         /// Metres a second.

@@ -38,6 +38,7 @@ use crate::ids::SceneId;
 use crate::instance::{Stamp, stamp};
 use crate::mode::{self, Game};
 use crate::model::ASSETS;
+use crate::origin::Origin;
 use crate::schema::schema;
 use crate::script::{Project, inside};
 use crate::{Screen, TICK_HZ, picture, server};
@@ -480,6 +481,8 @@ struct Made {
     /// The ground it knows, and where it was measured from.
     ground: Option<(Square, Vec3)>,
     corner: Vec3,
+    /// How far the engine's zero moved that its living particles do not know of yet.
+    shifted: Vec3,
     /// For how many frames its shaders are not ready.
     waited: u32,
 }
@@ -504,15 +507,17 @@ pub struct Effects {
 }
 
 /// Hanabi moves particles only in frames in which some camera draws, and a headless engine has none but for pictures. So
-/// this one is there for their sake, while there are any: it costs a look at everything in the scene.
+/// this one is there for their sake, while there are any. It is on only from the end of a frame to the next one's beginning,
+/// when the drawing asks for it: in between, all in the scene would be looked through for what it sees.
 #[derive(Component)]
 struct Driver;
 
 fn drive(effects: Res<Effects>, mut camera: Single<&mut Camera, With<Driver>>) {
-    let drives = !effects.playing.is_empty();
-    if camera.is_active != drives {
-        camera.is_active = drives;
-    }
+    camera.bypass_change_detection().is_active = !effects.playing.is_empty();
+}
+
+fn rest(mut camera: Single<&mut Camera, With<Driver>>) {
+    camera.bypass_change_detection().is_active = false;
 }
 
 /// What that camera draws: nothing.
@@ -531,7 +536,7 @@ pub fn plugin(app: &mut App) {
         // Hanabi counts how many come, and this says it better.
         (play_there.after(EffectSystems::TickSpawners)).before(EffectSystems::CompileEffects),
     );
-    app.add_systems(PostUpdate, drive.after(play));
+    app.add_systems(First, rest).add_systems(Last, drive);
     let mut images = app.world_mut().resource_mut::<Assets<Image>>();
     let nowhere = RenderTarget::Image(images.add(picture::canvas(UVec2::ONE)).into());
     let gpu = Gpu {
@@ -644,6 +649,21 @@ pub fn rehearse(world: &mut World) {
     effects.playing.extend(rehearsed);
 }
 
+/// The engine's zero has moved: all that is in its space goes along.
+pub fn move_by(world: &mut World, by: Vec3) {
+    for one in &mut world.resource_mut::<Effects>().playing {
+        one.now.at += by;
+        one.before.at += by;
+        if let Some(made) = &mut one.made {
+            made.corner += by;
+            made.shifted += by;
+            if let Some((_, from)) = &mut made.ground {
+                *from += by;
+            }
+        }
+    }
+}
+
 /// For a game that has ended.
 pub fn end(world: &mut World) {
     world.resource_scope(|world, mut effects: Mut<Effects>| {
@@ -720,7 +740,7 @@ fn play(world: &mut World) {
             ..
         } = &mut *effects;
         let dt = passed(world, tick);
-        follow_entities(world, playing);
+        follow_entities(world, playing, dt);
         refresh(world, known, playing);
         for one in &mut *playing {
             if let Some(known) = known.get(&one.file) {
@@ -745,7 +765,7 @@ fn play(world: &mut World) {
 }
 
 /// Brings those of entities to what their components say.
-fn follow_entities(world: &mut World, playing: &mut Vec<Playing>) {
+fn follow_entities(world: &mut World, playing: &mut Vec<Playing>, dt: f32) {
     let mut found = world.query::<(Entity, &Effect, &GlobalTransform, &InheritedVisibility)>();
     let wanted: BTreeMap<Entity, (Effect, Place, bool)> = (found.iter(world))
         .filter(|(_, effect, ..)| !effect.file.is_empty())
@@ -783,7 +803,10 @@ fn follow_entities(world: &mut World, playing: &mut Vec<Playing>) {
                 made.begin();
             }
         }
-        (one.before, one.now) = (one.now, *place);
+        // Moved while time stands still, it goes that way in the next tick.
+        if dt > 0.0 {
+            (one.before, one.now) = (one.now, *place);
+        }
         (one.on, one.is_seen) = (effect.on, *is_seen);
     }
     for (entity, (effect, place, is_seen)) in left {
@@ -888,6 +911,7 @@ impl Made {
             parts: known.parts.iter().map(spawn).collect(),
             ground: None,
             corner: Vec3::ZERO,
+            shifted: Vec3::ZERO,
             waited: 0,
         };
         if is_on {
@@ -929,6 +953,7 @@ fn go_on(world: &mut World, one: &mut Playing, known: &Known, dt: f32) {
         }
     }
     let ask = ask(world, one, &made);
+    made.shifted = Vec3::ZERO;
     for (index, (part, owed)) in made.parts.iter_mut().enumerate() {
         let come = match is_ready {
             true => owed.floor(),
@@ -994,6 +1019,7 @@ fn ask(world: &mut World, one: &Playing, made: &Made) -> Ask {
         at: one.now.at,
         turn: turn(one.now),
         before: one.before.at,
+        shifted: made.shifted,
         turn_before: turn(one.before),
         sun,
         sky,
@@ -1058,6 +1084,7 @@ pub fn list(world: &mut World) -> Listed {
             entities,
         }
     });
+    let origin = world.resource::<Origin>().0;
     let effects = world.resource::<Effects>();
     let playing = effects.playing.iter().filter_map(|one| {
         let id = match one.owner {
@@ -1069,7 +1096,7 @@ pub fn list(world: &mut World) -> Listed {
         Some(locus_protocol::Playing {
             id,
             file: one.file.clone(),
-            at: one.now.at.into(),
+            at: (one.now.at + origin).into(),
             seconds: one.clock,
             flows: file.is_none_or(|file| one.flows(file)),
         })

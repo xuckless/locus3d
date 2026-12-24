@@ -2,7 +2,7 @@ A script is one `.ts` file that imports only from `"locus"`; `locus.d.ts` descri
 
 ```ts
 import {
-  add, animate, burst, cast, despawn, down, emit, get, pointer, pressed, push, query, queryWithout, readTransforms, released, remove,
+  add, animate, burst, cast, despawn, down, emit, get, place, pointer, pressed, push, query, queryWithout, readTransforms, released, remove,
   rumble, set, setVelocity, spawn, useContext, value, velocity, writeTransforms, type Id,
 } from "locus";
 
@@ -12,10 +12,11 @@ let ticks = 0;
 export function tick(mine: Id[], dt: number): void {
   ticks += 1;
   for (const id of mine) {
-    const place = get(id, "Transform"); // a copy, or undefined
-    if (!place) continue;
-    const [x, y, z] = place.translation;
-    set(id, "Transform", { translation: [x, y + dt, z] }); // the other fields stay
+    const transform = get(id, "Transform"); // a copy, or undefined; it counts from the entity above
+    if (!transform) continue;
+    const [x, y, z] = place(id); // in the world
+    const [right, up, back] = transform.translation;
+    set(id, "Transform", { translation: [right, up + dt, back] }); // the other fields stay
     add(id, { PointLight: { intensity: 5000 } });
     remove(id, "PointLight");
 
@@ -32,7 +33,7 @@ export function tick(mine: Id[], dt: number): void {
     if (below) console.log(plays, "on", get(below.entity, "Name"), below.point, below.normal, below.distance);
   }
 
-  const [right, forward] = value("move"); // of an action of input.json; one number if it has one axis
+  const [sideways, forward] = value("move"); // of an action of input.json; one number if it has one axis
   if (down("jump")) console.log("held"); // also a key by its place, "KeyW", or "MouseLeft"
   if (pressed("jump")) rumble(1, 0.5, 0.2); // went down since the last tick; strong and weak motor, seconds
   if (pressed("jump")) burst("effects/dust.effect.json", [0, 0, 0], [0, 1, 0]); // particles, once, along a direction
@@ -41,7 +42,7 @@ export function tick(mine: Id[], dt: number): void {
 
   const lights = query("DirectionalLight", "Transform"); // ids of those that have all of these
   const scenery = queryWithout(["Shape"], ["Script"]); // that have the first, not the second
-  console.log(ticks, right, forward, moved, lights, scenery);
+  console.log(ticks, sideways, forward, moved, lights, scenery);
 
   const numbers = readTransforms(mine); // fast for thousands: 10 numbers each, translation, rotation, scale
   writeTransforms(mine, numbers);
