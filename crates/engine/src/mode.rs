@@ -75,6 +75,7 @@ pub fn edit_only(command: &Command) -> bool {
             | Command::Open { .. }
             | Command::Pose { .. }
             | Command::Sculpt { .. }
+            | Command::SplitTerrain { .. }
             | Command::SetMaterial { .. }
     )
 }

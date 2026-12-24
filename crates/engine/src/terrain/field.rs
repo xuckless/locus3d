@@ -29,6 +29,8 @@ pub struct Field {
     pub size: Vec2,
     /// In rows along X, the first at the back.
     heights: Vec<f32>,
+    /// Of a tile, one farther than each border: to the right, in front, to the left and behind. Empty where nothing is.
+    pub beyond: [Vec<f32>; 4],
     /// For bodies. Made when it is first asked for after a change.
     shape: OnceLock<SharedShape>,
 }
@@ -58,6 +60,7 @@ impl Field {
             tile,
             size,
             heights,
+            beyond: default(),
             shape: OnceLock::new(),
         }
     }
@@ -72,6 +75,30 @@ impl Field {
     pub fn height(&self, x: i32, z: i32) -> f32 {
         let [x, z] = [x, z].map(|at| at.clamp(0, self.cells as i32) as usize);
         self.heights[z * (self.cells as usize + 1) + x]
+    }
+
+    /// Which of the `beyond` lies there.
+    pub fn rim(by: IVec2) -> Option<usize> {
+        [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y]
+            .iter()
+            .position(|side| *side == by)
+    }
+
+    /// How much higher the ground is in front of a place of the grid than behind it, on X or on Y for Z, for each square.
+    pub fn slope(&self, at: IVec2, along: IVec2) -> f32 {
+        let last = self.cells as i32;
+        let there = |to: IVec2| {
+            if to.min_element() >= 0 && to.max_element() <= last {
+                return Some(self.height(to.x, to.y));
+            }
+            let side = &self.beyond[Self::rim(to - at)?];
+            side.get((to * along.yx()).element_sum() as usize).copied()
+        };
+        let (behind, front) = (there(at - along), there(at + along));
+        // At the border of all there is only one side.
+        let steps = i32::from(behind.is_some()) + i32::from(front.is_some());
+        let own = self.height(at.x, at.y);
+        (front.unwrap_or(own) - behind.unwrap_or(own)) / steps.max(1) as f32
     }
 
     /// The metres between two heights.

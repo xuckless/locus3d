@@ -139,7 +139,12 @@ pub fn save(world: &mut World, path: Option<&Path>) -> Result<(), CommandError> 
     let text = to_text(&records, world.resource(), &registry);
     drop(registry);
     let text = text.map_err(|error| file_error(&path, error))?;
-    terrain::save(world)?;
+    let own = |saved| match saved {
+        &Some(Saved::Own(ref record)) => Some(record),
+        _ => None,
+    };
+    let scene = records.values().chain(cells.in_memory()).filter_map(own);
+    terrain::save(world, scene)?;
     let mut saved = cells.clone();
     // Before the scene, which names what is in them.
     saved.save(&path, world)?;

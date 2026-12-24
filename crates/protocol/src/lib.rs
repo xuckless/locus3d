@@ -176,6 +176,16 @@ pub enum Command {
         /// In the middle of the brush: metres for raise and lower; for the others how much of the way they go, up to 1.
         strength: f32,
     },
+    /// Cut a `Terrain` into so many tiles to a side, each a `Terrain` in a cell of a new `Cells`, so that only those near the
+    /// camera are there: for land too large to be there at once. What scatters on it does so on every tile, and all else
+    /// below it stands in the cells. A tile knows the ones beside it by the names of their `heights`, such as
+    /// "hills_3_-2.png"; `sculpt` goes over their borders. The pictures of the tiles are written when the scene is saved.
+    /// Answers with the id of the `Cells`. One undo step. Only while the scene is being edited.
+    SplitTerrain {
+        id: Id,
+        /// From 2 to 64. A tile is a square of whole metres.
+        across: u32,
+    },
     /// Take back what this scene changed on an entity that an instance or a model brings: it is again as its own file has
     /// it. `get` says which components that are, in `changed`. Can be undone.
     Revert {
