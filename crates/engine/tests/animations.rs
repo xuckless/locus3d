@@ -607,7 +607,8 @@ fn a_graph_goes_from_state_to_state() {
 #[test]
 fn the_graph_of_the_guide_plays() {
     let guide = include_str!("../../project/template/agents.md");
-    let graph = guide.split("```json\n").nth(1).unwrap();
+    let mut blocks = guide.split("```json\n").skip(1);
+    let graph = blocks.find(|block| block.contains("\"layers\"")).unwrap();
     let graph = graph.split("```").next().unwrap();
     let mut stage = Stage::graph(&serde_json::from_str(graph).unwrap(), json!({}));
     stage.engine.call(json!({"do": "pause"}));

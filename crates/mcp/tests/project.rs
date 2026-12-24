@@ -104,7 +104,9 @@ fn all_that_the_guide_shows_works() {
         let kinds: Vec<&str> = blocks.iter().map(|(kind, _)| *kind).collect();
         assert_eq!(
             kinds,
-            ["sh", "sh", "bsn", "json", "json", extension, "sh", "jsonl"]
+            [
+                "sh", "sh", "bsn", "json", "json", "json", extension, "sh", "jsonl"
+            ]
         );
         for (kind, code) in blocks {
             match kind {
@@ -121,7 +123,7 @@ fn all_that_the_guide_shows_works() {
                     );
                 }
                 "jsonl" => desk.plays(code),
-                // The engine's own tests play it: it takes a model.
+                // The engine's own tests take them: they need a model and pictures.
                 "json" => {}
                 _ => {
                     for function in read("locus.d.ts").split("export function ").skip(1) {

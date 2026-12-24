@@ -574,3 +574,24 @@ fn a_project_is_cooked_for_a_target_without_an_engine() {
         "that of a file that is gone"
     );
 }
+
+#[test]
+fn the_material_of_the_guide_is_right() {
+    let (mut engine, dir) = engine();
+    let project = dir.path();
+    let guide = include_str!("../../project/template/agents.md");
+    let mut blocks = guide.split("```json\n").skip(1);
+    let brick = blocks.find(|block| block.contains("\"pictures\"")).unwrap();
+    let brick = brick.split("```").next().unwrap();
+    for file in ["color", "normal", "rough"] {
+        picture(
+            project,
+            &format!("bricks/{file}.png"),
+            [[128, 128, 255, 255]; 2],
+        );
+    }
+    put(project, "materials/brick.material.json", brick.as_bytes());
+    engine.spawn(json!({"Shape": {}, "Material": of("brick")}));
+    let brick = shown(&mut engine);
+    assert!(brick.normal_map_texture.is_some() && brick.metallic_roughness_texture.is_some());
+}

@@ -150,6 +150,7 @@ fn what_no_terrain_can_be_is_refused() {
     let (mut engine, _project) = engine();
     let refused = [
         json!({"Terrain": {"size": [0, 10]}}),
+        json!({"Terrain": {"height": 10, "depth": 11}}),
         json!({"Terrain": {"surfaces": []}}),
         json!({"Terrain": {"surfaces": [{}, {}, {}, {}, {}]}}),
         json!({"Terrain": {"surfaces": [{"tile": 0}]}}),
@@ -319,6 +320,10 @@ fn a_terrain_without_pictures_gets_them_when_it_is_sculpted() {
     };
     engine.call(sculpt(id, json!("raise"), json!([[0, 0, 0]]), 4.0));
     near(height(&mut engine, 0.0, 0.0), 4.0, "raised");
+    near(height(&mut engine, 40.0, 0.0), 0.0, "where it was put");
+    engine.call(sculpt(id, json!("lower"), json!([[40, 0, 0]]), 25.0));
+    near(height(&mut engine, 40.0, 0.0), -10.0, "a quarter down");
+    engine.call(json!({"do": "undo"}));
     assert_eq!(
         names(&mut engine),
         (json!("terrain/heights.png"), json!(""))

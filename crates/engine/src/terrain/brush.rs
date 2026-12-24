@@ -18,9 +18,46 @@ use crate::script::Project;
 const HEIGHTS: &[&str] = &[".png", ".raw", ".r16"];
 const WEIGHTS: &[&str] = &[".png"];
 
+/// The places in the world that a brush goes through.
+pub enum Along<'a> {
+    /// As strong everywhere on the way.
+    Line(&'a [[f32; 3]]),
+    /// The strength is shared out over the way from one to the other: what a hand does that moves on in the meantime.
+    /// Moves one after the other, each as strong as it is long, leave even ground.
+    Move([[f32; 3]; 2]),
+}
+
+/// How much there is of a brush at a distance from its middle, of which its rim is 1 away.
+fn at_distance(distance: f32) -> f32 {
+    let near = (1.0 - distance).max(0.0);
+    near * near * (3.0 - 2.0 * near)
+}
+
+/// The mean of `at_distance` for a brush that passes on a straight line, at its nearest so far `away`, `from` so far before
+/// that `to` so far behind it.
+fn passing(away: f32, from: f32, to: f32) -> f32 {
+    /// Shorter ways are a place, else rounding is all that counts.
+    const SHORT: f32 = 0.01;
+    if to - from < SHORT {
+        return at_distance(away.hypot(from.midpoint(to)));
+    }
+    let reach = (1.0 - away * away).max(0.0).sqrt();
+    let square = away * away;
+    // The integral of 1 - 3 d² + 2 d³, which is the same, with d² = away² + s².
+    let sum = |s: f32| {
+        let distance = away.hypot(s);
+        let bend = 3.0 * square * square * (s / away.max(f32::EPSILON)).asinh();
+        s - 3.0 * square * s - s.powi(3)
+            + (s * (2.0 * s * s + 5.0 * square) * distance + bend) / 4.0
+    };
+    (sum(to.clamp(-reach, reach)) - sum(from.clamp(-reach, reach))) / (to - from)
+}
+
 /// A brush on its way over a picture, in metres on the ground.
 struct Pass {
     along: Vec<Vec2>,
+    /// As `Along::Move` has it.
+    moves: bool,
     radius: f32,
     /// Where the first texel is, and from one to the next.
     first: Vec2,
@@ -31,6 +68,11 @@ impl Pass {
     /// 1 where the brush goes, 0 at its rim and beyond.
     fn weight(&self, x: u32, z: u32) -> f32 {
         let at = self.first + uvec2(x, z).as_vec2() * self.step;
+        if self.moves {
+            let [from, to] = [self.along[0], self.along[1]].map(|end| (end - at) / self.radius);
+            let way = (to - from).normalize_or(Vec2::X);
+            return passing(from.perp_dot(way).abs(), from.dot(way), to.dot(way));
+        }
         let to_piece = |piece: &[Vec2]| {
             let (from, way) = (piece[0], piece[piece.len() - 1] - piece[0]);
             let part = (at - from).dot(way) / way.length_squared().max(f32::MIN_POSITIVE);
@@ -38,8 +80,7 @@ impl Pass {
         };
         let pieces = self.along.windows(self.along.len().min(2));
         let distance = pieces.map(to_piece).fold(f32::INFINITY, f32::min);
-        let near = (1.0 - distance / self.radius).max(0.0);
-        near * near * (3.0 - 2.0 * near)
+        at_distance(distance / self.radius)
     }
 
     /// The least and the greatest texel that it can reach; the least is above if there is none.
@@ -159,14 +200,18 @@ pub fn sculpt(
     world: &mut World,
     id: Id,
     brush: Brush,
-    along: &[[f32; 3]],
+    along: Along,
     radius: f32,
     strength: f32,
     gesture: Option<Gesture>,
 ) -> Result<Reply, CommandError> {
     let bad = |error: &str| Err(CommandError::BadValue(error.into()));
+    let (along, moves) = match &along {
+        Along::Line(places) => (*places, false),
+        Along::Move(ends) => (&ends[..], true),
+    };
     let entity = (world.resource::<Ids>().get(id)).ok_or(CommandError::NoEntity(id))?;
-    let terrain = (world.get::<Terrain>(entity).cloned())
+    let mut terrain = (world.get::<Terrain>(entity).cloned())
         .ok_or_else(|| CommandError::NoComponent("Terrain".into()))?;
     let is_finite = along.iter().all(|at| Vec3::from(*at).is_finite());
     if along.is_empty() || !is_finite {
@@ -183,6 +228,11 @@ pub fn sculpt(
         return bad(
             "the Terrain's `height` is 0, which leaves no room for hills: set how high white is",
         );
+    }
+    let paints = matches!(brush, Brush::Paint { .. });
+    if !paints && terrain.heights.is_empty() && terrain.depth == 0.0 {
+        // Else it would be at its lowest, and could only be raised.
+        terrain.depth = terrain.height / 4.0;
     }
     let land = (world.get::<Ground>(entity))
         .and_then(|ground| world.resource::<Lands>().get(ground))
@@ -205,9 +255,9 @@ pub fn sculpt(
         .map(|at| from_world.transform_point3(Vec3::from(*at)))
         .collect();
 
-    let (kind, file, ends) = match brush {
-        Brush::Paint { .. } => ("weights", &terrain.weights, WEIGHTS),
-        _ => ("heights", &terrain.heights, HEIGHTS),
+    let (kind, file, ends) = match paints {
+        true => ("weights", &terrain.weights, WEIGHTS),
+        false => ("heights", &terrain.heights, HEIGHTS),
     };
     if !file.is_empty() && !ends.iter().any(|end| file.ends_with(end)) {
         return bad(&format!(
@@ -235,7 +285,7 @@ pub fn sculpt(
                     None => return bad("the first place is not on the terrain: say `height`"),
                 },
             };
-            Change::To(vec![(goal / terrain.height).clamp(0.0, 1.0)])
+            Change::To(vec![terrain.share(goal)])
         }
         Brush::Paint { surface } => {
             let mut only = vec![0.0; LAYERS];
@@ -259,7 +309,7 @@ pub fn sculpt(
     };
     let new = match (world.resource::<Files>().draft(&name), kind) {
         (Some(_), _) => None,
-        (None, "heights") => Some(land.field.raster(terrain.height)),
+        (None, "heights") => Some(land.field.raster(&terrain)),
         (None, _) if is_named => {
             let assets = world.resource::<Project>().0.join("assets");
             let weights = pictures::read_weights(&name, &assets).map_err(CommandError::File)?;
@@ -293,6 +343,7 @@ pub fn sculpt(
     };
     let pass = Pass {
         along: there.iter().map(|at| at.xz() * scale.xz()).collect(),
+        moves,
         radius,
         first: step * first - ground / 2.0,
         step,
@@ -313,13 +364,14 @@ pub fn sculpt(
     let (before_it, after_it) = match is_named || after.is_empty() {
         true => (BTreeMap::new(), BTreeMap::new()),
         false => {
-            let name = Command::Set {
+            let set = |path: &str, value| Command::Set {
                 id,
                 component: "Terrain".into(),
-                path: kind.into(),
-                value: json!(name),
+                path: path.into(),
+                value,
             };
-            let (_, before, after) = edit::change(world, &name)?;
+            let edits = vec![set("depth", json!(terrain.depth)), set(kind, json!(name))];
+            let (_, before, after) = edit::change(world, &Command::Batch { edits })?;
             (before, after)
         }
     };

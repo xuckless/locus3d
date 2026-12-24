@@ -8,13 +8,9 @@ use std::collections::BTreeSet;
 
 use bevy::gizmos::transform_gizmo::{TransformGizmoCamera, TransformGizmoState};
 use bevy::input::ButtonState;
-use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
-use bevy::input::mouse::{
-    AccumulatedMouseMotion, MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel,
-};
+use bevy::input::mouse::{AccumulatedMouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use common::{Engine, command};
 use locus_engine::Screen;
 use locus_engine::edit::Gesture;
@@ -125,6 +121,10 @@ fn every_command_in_every_mode() {
         // Without an editor or a window there is no view to turn.
         (json!({"do": "focus", "ids": [0]}), ALWAYS),
         (json!({"do": "use_tool", "tool": "move"}), ALWAYS),
+        (
+            json!({"do": "use_brush", "brush": "smooth", "radius": 4, "strength": 0.5}),
+            ALWAYS,
+        ),
         (json!({"do": "pick", "x": 1, "y": 1}), ALWAYS),
         (json!({"do": "look"}), ALWAYS),
         (
@@ -1107,69 +1107,7 @@ fn messages_do_not_pile_up_while_editing() {
     assert!(kept <= 3, "{kept}");
 }
 
-/// The view of the editor, without its frames.
-fn with_view() -> Engine {
-    let mut engine = Engine::with(|app| {
-        app.insert_resource(Screen::Editor);
-    });
-    engine.call(json!({"do": "new_scene"}));
-    engine
-}
-
 impl Engine {
-    fn point(&mut self, x: f32, y: f32) {
-        let mut windows = self
-            .0
-            .world_mut()
-            .query_filtered::<&mut Window, With<PrimaryWindow>>();
-        let mut window = windows.single_mut(self.0.world_mut()).unwrap();
-        window.set_cursor_position(Some(vec2(x, y)));
-        self.0.update();
-    }
-
-    fn button(&mut self, state: ButtonState) {
-        self.press(MouseButton::Left, state);
-    }
-
-    fn press(&mut self, button: MouseButton, state: ButtonState) {
-        let mut windows = self
-            .0
-            .world_mut()
-            .query_filtered::<bevy::prelude::Entity, With<PrimaryWindow>>();
-        let window = windows.single(self.0.world()).unwrap();
-        self.0.world_mut().write_message(MouseButtonInput {
-            button,
-            state,
-            window,
-        });
-        self.0.update();
-    }
-}
-
-impl Engine {
-    fn key(&mut self, key_code: KeyCode, state: ButtonState) {
-        self.0.world_mut().write_message(KeyboardInput {
-            key_code,
-            logical_key: Key::Unidentified(NativeKey::Unidentified),
-            state,
-            text: None,
-            repeat: false,
-            window: bevy::prelude::Entity::PLACEHOLDER,
-        });
-    }
-
-    fn motion(&mut self, x: f32, y: f32) {
-        let delta = vec2(x, y);
-        self.0.world_mut().write_message(MouseMotion { delta });
-    }
-
-    /// Where the person looks from.
-    fn eye(&mut self) -> Transform {
-        let world = self.0.world_mut();
-        let mut eyes = world.query_filtered::<&Transform, With<TransformGizmoCamera>>();
-        *eyes.single(world).unwrap()
-    }
-
     /// Where a point of the world is seen, in pixels of the view.
     fn seen_at(&mut self, point: Vec3) -> Vec2 {
         let eye = self.eye();
@@ -1183,7 +1121,7 @@ impl Engine {
 #[test]
 fn drags_and_keys_move_the_view_and_nothing_else() {
     use MouseButton::{Left, Middle, Right};
-    let start = with_view().eye();
+    let start = Engine::with_view().eye();
     let reach = start.translation.length();
     let second = 60.0;
     let left = start.translation - start.right() * reach;
@@ -1223,7 +1161,7 @@ fn drags_and_keys_move_the_view_and_nothing_else() {
         ),
     ];
     for (what, button, keys, motion, place) in rows {
-        let mut engine = with_view();
+        let mut engine = Engine::with_view();
         engine.point(640.0, 360.0);
         let (scene, status) = (engine.scene(), engine.status());
         for key in keys {
@@ -1267,7 +1205,7 @@ fn drags_and_keys_move_the_view_and_nothing_else() {
 
 #[test]
 fn the_wheel_goes_to_what_is_under_the_pointer() {
-    let mut engine = with_view();
+    let mut engine = Engine::with_view();
     engine.spawn(
         json!({"Shape": {"Sphere": {"radius": 1}}, "Transform": {"translation": [3, 1, 0]}}),
     );
@@ -1377,7 +1315,7 @@ fn focus_brings_the_entities_near_enough_to_fill_the_view() {
         ),
     ];
     for (what, entities, middle) in rows {
-        let mut engine = with_view();
+        let mut engine = Engine::with_view();
         let mut commands: Vec<_> = (entities.as_array().unwrap().iter())
             .map(|components| command(json!({"do": "spawn", "components": components})))
             .collect();
@@ -1425,7 +1363,7 @@ fn focus_brings_the_entities_near_enough_to_fill_the_view() {
 
 #[test]
 fn a_click_chooses_and_a_drag_of_the_gizmo_is_one_edit() {
-    let mut engine = with_view();
+    let mut engine = Engine::with_view();
     // The view's camera starts 8 m before the origin, 3 m up. The parent is turned, so the gizmo's axes are not its own.
     let parent = engine.spawn(
         json!({"Transform": {"rotation": [0, 0.70710677, 0, 0.70710677], "scale": [2, 2, 2]}}),

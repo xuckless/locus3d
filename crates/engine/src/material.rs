@@ -142,6 +142,8 @@ impl Default for MaterialFile {
 /// A picture as the renderer takes it, and as the hash of all that it is made from.
 type Made = (Slot, blake3::Hash, Image);
 
+type Work = Task<Result<Vec<Made>, String>>;
+
 /// The pictures that the renderer takes.
 #[derive(Clone, Copy, Debug)]
 enum Slot {
@@ -517,7 +519,7 @@ struct Known {
     material: Handle<StandardMaterial>,
     pictures: Vec<blake3::Hash>,
     /// The version that is to be shown next.
-    coming: Option<(MaterialFile, Task<Result<Vec<Made>, String>>)>,
+    coming: Option<(MaterialFile, Work)>,
 }
 
 #[derive(Resource, Default)]

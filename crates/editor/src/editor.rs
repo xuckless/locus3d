@@ -299,6 +299,9 @@ impl Editor {
             | Act::Move
             | Act::Rotate
             | Act::Scale
+            | Act::Sculpt
+            | Act::Narrower
+            | Act::Wider
             | Act::Play
             | Act::Pause
             | Act::Step

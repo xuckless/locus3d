@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use locus_protocol::{
-    Animation, Entity, Graph, Id, Mode, Script, ScriptError, ScriptState, Status, Type,
+    Animation, Entity, Graph, Id, Mode, Script, ScriptError, ScriptState, Status, Stroke, Type,
 };
 
 use crate::look::Tone;
@@ -32,7 +32,7 @@ pub struct Branch {
 }
 
 /// The first of these types an entity has tells what it is, with an icon and a colour. A type the engine lacks is skipped.
-pub const ICONS: [(&str, &str, Tone); 13] = [
+pub const ICONS: [(&str, &str, Tone); 14] = [
     ("Instance", "clapperboard", Tone::Scene),
     ("Camera3d", "video", Tone::Camera),
     ("DirectionalLight", "sun", Tone::Light),
@@ -40,6 +40,7 @@ pub const ICONS: [(&str, &str, Tone); 13] = [
     ("PointLight", "lightbulb", Tone::Light),
     ("SpotLight", "lamp", Tone::Light),
     ("Character", "person-standing", Tone::Body),
+    ("Scatter", "trees", Tone::Mesh),
     ("Model", "package", Tone::Model),
     ("Terrain", "mountain", Tone::Mesh),
     ("Trigger", "square-dashed", Tone::Body),
@@ -132,6 +133,18 @@ impl Known {
     /// Whether a game runs or is paused: what is changed then is lost at its end.
     pub fn runs(&self) -> bool {
         matches!(self.mode(), Some(Mode::Playing | Mode::Paused))
+    }
+
+    pub fn brush(&self) -> Option<Stroke> {
+        Some(self.status.as_ref()?.brush)
+    }
+
+    /// The selected terrain, else the first there is.
+    pub fn terrain(&self) -> Option<&Entity> {
+        let of = |entity: &&Entity| entity.components.contains_key("Terrain");
+        let mut all = self.entities.iter().filter(of);
+        let selected = (all.clone()).find(|entity| self.selected().contains(&entity.id));
+        selected.or(all.next())
     }
 
     pub fn unsaved(&self) -> bool {
@@ -249,6 +262,7 @@ pub mod tests {
                 can_redo: false,
                 selected: selected.iter().copied().map(Id).collect(),
                 tool: Tool::Select,
+                brush: Default::default(),
             }),
             entities: (entities.iter())
                 .map(|(id, parent)| Entity {
