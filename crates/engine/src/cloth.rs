@@ -120,6 +120,8 @@ const FAR: f32 = 40.0;
 const HAIR_FAR: f32 = 15.0;
 /// After so many ticks the ground is measured anew.
 const LOOKS: u32 = 30;
+/// After so many ticks in which nothing around it changed it has come to rest, and sleeps until something does.
+const REST: u32 = 600;
 
 /// The form of something that cloth stays out of, as its entity sees it: a box with round corners, of half this size and
 /// with this radius.
@@ -213,6 +215,8 @@ pub struct Worn {
     shifted: Vec3,
     is_far: bool,
     is_awake: bool,
+    /// For so many ticks nothing around it has changed.
+    still: u32,
 }
 
 /// How things were at the end of the last tick that it was awake in.
@@ -222,6 +226,8 @@ struct Last {
     /// All that it had to stay out of.
     near: Vec<(Entity, Isometry3d)>,
     ground: Option<Ground>,
+    /// Gravity and wind.
+    forces: [Vec3; 2],
     /// The ticks since the ground was measured.
     old: u32,
 }
@@ -382,7 +388,9 @@ fn wear(world: &mut World) {
         }
         for (part, mesh, entity, kind) in wanted {
             if let Some(mut worn) = world.get_mut::<Worn>(part) {
-                worn.kind = kind;
+                if worn.kind != kind {
+                    (worn.kind, worn.still) = (kind, 0);
+                }
             } else if let Some(worn) = begin(world, &mut wardrobe, part, mesh, entity, kind) {
                 world.entity_mut(part).insert(worn);
             }
@@ -558,6 +566,7 @@ fn begin(
         shifted: Vec3::ZERO,
         is_far: false,
         is_awake: true,
+        still: 0,
     })
 }
 
@@ -611,8 +620,9 @@ impl Worn {
         space: &SpatialQuery,
         binds: &Assets<SkinnedMeshInverseBindposes>,
         part: Entity,
-        [gravity, wind]: [Vec3; 2],
+        forces: [Vec3; 2],
     ) -> Option<Went> {
+        let [gravity, wind] = forces;
         let matrices = matrices(world, binds, part);
         let goals = self.cut.goals(&matrices);
         let top = place(world, self.top).affine();
@@ -678,6 +688,10 @@ impl Worn {
             }
         }
 
+        let is_same = last.as_ref().is_some_and(|last| {
+            shift == Vec3::ZERO && (&last.goals, &last.near, last.forces) == (&goals, &near, forces)
+        });
+        let known = last.as_ref().and_then(|last| last.ground.clone());
         let (from, old, ground) = match last {
             Some(last) => (Some(last.goals), last.old + 1, last.ground),
             None => (None, 0, None),
@@ -694,6 +708,22 @@ impl Worn {
             Some(ground) => (Some(ground), old),
             None => (Some(measure(world, space, middle.with_y(high), wide)), 0),
         };
+
+        self.still = match is_same && ground == known {
+            true => self.still + 1,
+            false => 0,
+        };
+        if self.still > REST {
+            self.last = Some(Last {
+                goals,
+                top,
+                near,
+                ground,
+                forces,
+                old,
+            });
+            return None;
+        }
 
         let from = from.as_ref().unwrap_or(&goals);
         let both = from.iter().zip(&goals).zip(&self.cut.rooms);
@@ -748,6 +778,7 @@ impl Worn {
             top,
             near,
             ground,
+            forces,
             old,
         });
         Some(went)

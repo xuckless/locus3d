@@ -118,7 +118,7 @@ Begun: terrain and sky (branch `world`).
 - [ ] Hair, further: its own shadow by depth, so that it is less hard; pictures for its colour; its cost in a crowd
 - [x] Jiggle: chains of bones for ponytails, tails, ears and scarves, by the component `Jiggle`, on the CPU, for any rig; they keep off the body and the ground
 - [x] Jiggle set up in the editor by a click on a bone
-- [ ] All three: set up in the editor and by commands, asleep when still or unseen, whole after a teleport, and together with the ragdoll
+- [x] All three: set up in the editor and by commands, asleep when still or unseen, whole after a teleport, and together with the ragdoll; a loaded game begins them anew
 - [x] Particles as files (`.effect.json`, on Hanabi): sparks, dust, smoke, fire and the trail of a weapon, by the component `Effect` or once by `burst`; on the ground, lit by the sun and the sky; the same in every run, but for the order in which clouds cover each other
 - [ ] Particles that point lights and shadow maps light, that haze covers, and that walls stop as well as the ground
 - [x] Sounds: the component `Sound`, or once by `play_sound`; from where they are by HRTF (Firewheel), dull behind walls, on buses; played by any signal, such as "struck", which says where a body or a bone of a ragdoll struck and how hard; read by `sounds` and recorded by the ticks with `record_sound`
