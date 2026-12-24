@@ -9,16 +9,16 @@ from mathutils import Matrix, Quaternion, Vector
 
 # How thick the body is around the deform bones, by how their names begin. The rest of them move it, but are not seen.
 THICK = {
-    "spine": 0.11,
+    "spine": 0.125,
     "spine.004": 0.05,
     "spine.005": 0.05,
-    "spine.006": 0.1,
-    "shoulder": 0.05,
-    "upper_arm": 0.045,
-    "forearm": 0.038,
+    "spine.006": 0.095,
+    "shoulder": 0.06,
+    "upper_arm": 0.052,
+    "forearm": 0.043,
     "hand": 0.035,
-    "thigh": 0.075,
-    "shin": 0.05,
+    "thigh": 0.085,
+    "shin": 0.058,
     "foot": 0.042,
     "toe": 0.035,
 }
@@ -71,14 +71,25 @@ def body_around(rig):
     return body
 
 
+# What covers the bones; the rest is bare.
+CLOTHES = {
+    "Shirt": ("spine", "spine.001", "spine.002", "spine.003", "shoulder", "breast", "upper_arm"),
+    "Trousers": ("pelvis", "thigh", "shin"),
+}
+COLOURS = {"Skin": (0.8, 0.5, 0.35, 1), "Shirt": (0.1, 0.25, 0.6, 1), "Trousers": (0.08, 0.08, 0.1, 1)}
+
+
 def dress(body):
-    for name, colour in (("Skin", (0.8, 0.5, 0.35, 1)), ("Shirt", (0.1, 0.25, 0.6, 1)), ("Trousers", (0.08, 0.08, 0.1, 1))):
+    for name, colour in COLOURS.items():
         material = bpy.data.materials.new(name)
         material.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = colour
         body.data.materials.append(material)
     for face in body.data.polygons:
-        x, _, z = face.center
-        face.material_index = 1 if 1.0 < z < 1.45 and abs(x) < 0.5 else 2 if 0.12 < z <= 1.0 and abs(x) < 0.3 else 0
+        heaviest = max(body.data.vertices[face.vertices[0]].groups, key=lambda group: group.weight)
+        bone = body.vertex_groups[heaviest.group].name.removeprefix("DEF-")
+        names = (bone, bone.split(".")[0] if not bone.startswith("spine") else bone)
+        cover = (cover for cover, bones in CLOTHES.items() if any(name in bones for name in names))
+        face.material_index = list(COLOURS).index(next(cover, "Skin"))
 
 
 def shape_keys(body):

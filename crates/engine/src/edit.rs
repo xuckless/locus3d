@@ -225,6 +225,12 @@ impl Draft<'_> {
                 }
             }
         }
+        let plays = |record: &Record| {
+            ["Animation", "Model"].map(|name| record.components.get(name).cloned())
+        };
+        if was.as_ref().map(plays) != Some(plays(&record)) {
+            (self.templates.check_animation(&record.components)).map_err(CommandError::BadValue)?;
+        }
         self.changed.insert(id, Some(record));
         Ok(())
     }

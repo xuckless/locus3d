@@ -1,6 +1,7 @@
 """The bridge from outside: python3 -m unittest discover blender/tests. Every Blender here has settings of its own."""
 
 import json
+import math
 import os
 import struct
 import subprocess
@@ -33,6 +34,24 @@ def bounds(gltf, name):
     return position["min"], position["max"]
 
 
+def places(entities):
+    """Where entities are in the world, by name: turned, scaled and moved by all that they are below."""
+    of = {entity["id"]: entity for entity in entities}
+
+    def out(entity, point):
+        if entity is None:
+            return point
+        transform = entity["components"]["Transform"]
+        x, y, z, w = transform["rotation"]
+        a, b, c = (part * scale for part, scale in zip(point, transform["scale"]))
+        # Of a quaternion q and a point p, q p q'.
+        s, t, u = 2 * (y * c - z * b), 2 * (z * a - x * c), 2 * (x * b - y * a)
+        turned = (a + w * s + y * u - z * t, b + w * t + z * s - x * u, c + w * u + x * t - y * s)
+        return out(of.get(entity["parent"]), [part + move for part, move in zip(turned, transform["translation"])])
+
+    return {entity["name"]: out(entity, (0, 0, 0)) for entity in entities}
+
+
 class Bridge(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -48,8 +67,9 @@ class Bridge(unittest.TestCase):
             "TMPDIR": str(self.root / "temporary"),
         }
 
-    def blender(self, script, *args):
-        command = ["blender", "-q", "-b", "--factory-startup", "--python-exit-code", "1", "--python", HERE / script]
+    def blender(self, script, *args, blend=None):
+        opened = [blend] if blend else []
+        command = ["blender", "-q", "-b", "--factory-startup", *opened, "--python-exit-code", "1", "--python", HERE / script]
         done = subprocess.run([*command, "--", *args], env=self.env, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
@@ -70,6 +90,23 @@ class Bridge(unittest.TestCase):
         self.addCleanup(engine.wait)
         self.addCleanup(engine.kill)
         self.assertEqual(engine.stdout.readline(), "ready\n")
+
+    def real_engine(self):
+        """How to give it a command, and its log."""
+        log = self.root / "engine.log"
+        with log.open("w") as out:
+            engine = subprocess.Popen([ENGINE, "--headless"], cwd=self.project, env=self.env, stdout=out, stderr=out)
+        self.addCleanup(engine.wait)
+        self.addCleanup(engine.kill)
+        socket = self.root / "runtime/locus3d" / f"{engine.pid}.sock"
+        while not socket.exists():
+            self.assertIsNone(engine.poll(), log.read_text())
+            time.sleep(0.05)
+
+        def do(what, **arguments):
+            return projects.ask(socket, {"do": what, **arguments}, 60)
+
+        return do, log
 
     def test_everything_comes_through(self):
         code, report = self.job(self.make("everything"))
@@ -227,21 +264,37 @@ class Bridge(unittest.TestCase):
         self.blender("addon.py", self.project, PACKAGE)
 
     @unittest.skipUnless(ENGINE.is_file(), "needs an engine: cargo build -p locus-engine, or LOCUS_ENGINE")
+    def test_the_engine_has_every_bone_where_blender_has_it(self):
+        blend, poses = self.make("character"), self.root / "poses.json"
+        self.job(blend)
+        self.blender("poses.py", poses, blend=blend)
+        do, _ = self.real_engine()
+        do("new_scene")
+        hero = do("spawn", components={"Model": "models/character.glb"})
+        self.assertEqual([action["name"] for action in do("animations", id=hero)], ["Walk", "Wave"])
+        worst = (0,)
+        for name, frames in json.loads(poses.read_text()).items():
+            do("insert", id=hero, components={"Animation": {"name": name}})
+            do("pause")
+            tick = 0
+            for frame, bones in frames.items():
+                # 60 ticks for 24 frames; the first tick shows the first frame.
+                now = int(frame) * 60 // 24 + 1
+                do("step", ticks=now - tick)
+                tick = now
+                there = places(do("query", fetch=["Transform"]))
+                for bone, (x, y, z) in bones.items():
+                    # The front, -Y in Blender, is -Z in the engine.
+                    worst = max(worst, (math.dist(there[bone], (-x, z, y)), bone, name, frame))
+            do("stop")
+        print(f"\nthe largest difference is {worst[0] * 1000:.3f} mm: {worst[1:]}", file=sys.stderr)
+        self.assertLess(worst[0], 0.0002, worst)
+
+    @unittest.skipUnless(ENGINE.is_file(), "needs an engine: cargo build -p locus-engine, or LOCUS_ENGINE")
     def test_a_save_shows_in_the_running_engine(self):
         blend = self.make("yard")
         model = self.project / "assets/models/yard.glb"
-        log = self.root / "engine.log"
-        with log.open("w") as out:
-            engine = subprocess.Popen([ENGINE, "--headless"], cwd=self.project, env=self.env, stdout=out, stderr=out)
-        self.addCleanup(engine.wait)
-        self.addCleanup(engine.kill)
-        socket = self.root / "runtime/locus3d" / f"{engine.pid}.sock"
-        while not socket.exists():
-            self.assertIsNone(engine.poll(), log.read_text())
-            time.sleep(0.05)
-
-        def do(what, **arguments):
-            return projects.ask(socket, {"do": what, **arguments}, 60)
+        do, log = self.real_engine()
 
         def save(change):
             self.blender("save.py", blend, PACKAGE, change)

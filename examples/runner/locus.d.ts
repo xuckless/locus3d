@@ -87,6 +87,7 @@ declare const console: Record<"debug" | "log" | "info" | "warn" | "error", (...p
 declare module "locus" {
   /** The components scripts and commands know, by name. */
   export interface Components {
+    "Animation": Animation;
     "Camera3d": Camera3d;
     "Connections": Connections;
     "DirectionalLight": DirectionalLight;
@@ -105,6 +106,7 @@ declare module "locus" {
     "Visibility": Visibility;
   }
 
+  export type Animation = { name: string; speed: number; looped: boolean };
   export type Camera3d = { depth_load_op: Camera3dDepthLoadOp; depth_texture_usages: number };
   export type Camera3dDepthLoadOp = { Clear: number } | "Load";
   export type Color = { Srgba: Srgba } | { LinearRgba: LinearRgba } | { Hsla: Hsla } | { Hsva: Hsva } | { Hwba: Hwba } | { Laba: Laba } | { Lcha: Lcha } | { Oklaba: Oklaba } | { Oklcha: Oklcha } | { Xyza: Xyza } | { Okhsla: Okhsla } | { Okhsva: Okhsva } | { Okhwba: Okhwba };

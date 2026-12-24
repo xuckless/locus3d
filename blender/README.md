@@ -67,7 +67,8 @@ Put the file on an entity: `{"Model": "models/tree.glb"}`. Its objects and bones
 - An engine that runs, also one that plays, shows every save at once. A file it can't read leaves the last good one, and the log says why.
 - What a scene changes on an object stays with that object's name. Rename it in Blender, and the change is dropped with a warning; the scene's file still has it until the scene is saved.
 - `"Solid": "AsSeen"` takes the object's mesh: every triangle if its `RigidBody` is `Static`, the convex hull if it moves. A flat mesh can't be the solid of a body that moves. On the entity with the `Model` it takes all objects without a `Solid` of their own.
-- `locus do '{"do": "animations", "id": 7}'` lists the actions by name.
+- `locus do '{"do": "animations", "id": 7}'` lists the actions by name, and `{"Animation": {"name": "Walk", "speed": 1, "looped": true}}` beside the `Model` plays one, shape keys included, while the game runs. In Edit the model stands in its rest pose. Its poses are those of Blender's frames, straight in between.
+- Each bone's joint is where Blender has it, to a tenth of a millimetre; a test measures it.
 
 ## Later steps
 
@@ -76,4 +77,4 @@ Put the file on an entity: `{"Model": "models/tree.glb"}`. Its objects and bones
 
 ## Tests
 
-`python3 -m unittest discover blender/tests` runs Blender in the background, with settings of its own. `tests/character.py` makes a character on a Rigify rig. `tests/types.json` is what a real engine answered to `types`. The test with a running engine takes `target/debug/locus-engine`, or the one that `LOCUS_ENGINE` names.
+`python3 -m unittest discover blender/tests` runs Blender in the background, with settings of its own. `tests/character.py` makes a character on a Rigify rig, and `tests/poses.py` says where Blender has its bones. `tests/types.json` is what a real engine answered to `types`. The test with a running engine takes `target/debug/locus-engine`, or the one that `LOCUS_ENGINE` names.

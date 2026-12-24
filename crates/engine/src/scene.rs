@@ -85,6 +85,14 @@ pub fn open(world: &mut World, path: &Path) -> Result<(), CommandError> {
     let records = from_text(&text, source.kinds, &registry, next).and_then(|records| {
         let scene = instance::name_in(project, path);
         templates.need_all(&records, scene.as_deref(), source)?;
+        for (id, saved) in &records {
+            // Renamed in Blender since; the rest of the scene is as good as ever.
+            if let Some(Saved::Own(record)) = saved
+                && let Err(error) = templates.check_animation(&record.components)
+            {
+                warn!("entity {}: {error}", id.0);
+            }
+        }
         Ok(records)
     });
     drop(registry);

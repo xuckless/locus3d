@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use bevy::gltf::Gltf;
@@ -16,6 +17,7 @@ use bevy::prelude::*;
 use bevy::reflect::TypeRegistry;
 use locus_protocol::{Animation, CommandError, Components, Id, Mode};
 
+use crate::animation::Clip;
 use crate::author::Authored;
 use crate::edit::{self, History, Record, Records, Saved};
 use crate::ids::{Ids, SceneId};
@@ -131,8 +133,8 @@ struct Template {
     records: BTreeMap<Id, (Record, Option<Node>)>,
     /// Itself and all that stand in it, or that a model needs beside it.
     files: BTreeSet<String>,
-    /// A model's.
-    animations: Vec<Animation>,
+    /// A model's animations.
+    clips: Vec<Arc<Clip>>,
     /// Keeps what a model looks like loaded while the scene may need it.
     _look: Option<Handle<Gltf>>,
     /// Why its newest version can't be read. What stands in the scene is still the last good one.
@@ -156,9 +158,34 @@ pub struct Source<'a> {
 }
 
 impl Templates {
-    /// Those of a file that `need` has let in.
-    pub fn animations(&self, file: &str) -> &[Animation] {
-        &self.read[file].animations
+    /// The animation of that name in a file.
+    pub fn clip(&self, file: &str, name: &str) -> Option<Arc<Clip>> {
+        let mut clips = self.read.get(file)?.clips.iter();
+        clips.find(|clip| clip.about.name == name).cloned()
+    }
+
+    /// Refuses an entity that would play what its model does not have.
+    pub fn check_animation(&self, components: &Components) -> Result<(), String> {
+        let name = components
+            .get("Animation")
+            .and_then(|of| of["name"].as_str());
+        let Some(name) = name.filter(|name| !name.is_empty()) else {
+            return Ok(());
+        };
+        let path = components.get("Model").and_then(|path| path.as_str());
+        let file = path
+            .map(model::name_of)
+            .and_then(|file| self.read.get(&file));
+        let file = file.ok_or("an Animation plays what the Model of its own entity has: put it on the entity with the Model, and take it off first")?;
+        let names: Vec<&str> = (file.clips.iter())
+            .map(|clip| clip.about.name.as_str())
+            .collect();
+        match names.contains(&name) {
+            true => Ok(()),
+            false => Err(format!(
+                "the model has no animation {name:?}; it has {names:?}"
+            )),
+        }
     }
 
     /// The files that one of them is made of, itself among them.
@@ -210,14 +237,14 @@ impl Templates {
             self.stamps.insert(file.into(), stamp(source.project, file));
             let within = |error| format!("{}: {error}", above.join(" > "));
             let mut files = BTreeSet::from([file.to_owned()]);
-            let (records, animations, look) = if model::is_model(file) {
+            let (records, clips, look) = if model::is_model(file) {
                 let model = model::read(file, source).map_err(within)?;
                 for beside in model.beside {
                     let stamp = stamp(source.project, &beside);
                     self.stamps.insert(beside.clone(), stamp);
                     files.insert(beside);
                 }
-                (model.records, model.animations, Some(model.look))
+                (model.records, model.clips, Some(model.look))
             } else {
                 let text = fs::read_to_string(source.project.join(file));
                 let records = (text.map_err(|error| error.to_string()))
@@ -247,7 +274,7 @@ impl Templates {
             let template = Template {
                 records: placed.map(part).collect(),
                 files,
-                animations,
+                clips,
                 _look: look.clone(),
                 trouble: None,
             };
@@ -507,10 +534,12 @@ pub fn animations(world: &World, id: Id) -> Result<Vec<Animation>, CommandError>
     let path = path.ok_or_else(|| CommandError::NoComponent("Model".into()))?;
     Ok(match path {
         "" => Vec::new(),
-        path => (world
-            .resource::<Templates>()
-            .animations(&model::name_of(path)))
-        .to_vec(),
+        path => {
+            let template = &world.resource::<Templates>().read[&model::name_of(path)];
+            (template.clips.iter())
+                .map(|clip| clip.about.clone())
+                .collect()
+        }
     })
 }
 

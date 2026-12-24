@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use bevy::asset::{AssetLoadFailedEvent, AssetPath, AssetTrackingSystems, LoadContext};
 use bevy::ecs::entity::EntityHashMap;
@@ -17,9 +18,10 @@ use bevy::math::Affine3A;
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAsset;
-use locus_protocol::{Animation, Components, Id};
+use locus_protocol::{Components, Id};
 use serde_json::{Value, json};
 
+use crate::animation::{self, Clip};
 use crate::edit::{Record, Records, Saved, complete};
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Source, Templates};
@@ -101,7 +103,7 @@ pub fn is_model(name: &str) -> bool {
 /// What is read of a file without loading it.
 pub struct Read {
     pub records: Records,
-    pub animations: Vec<Animation>,
+    pub clips: Vec<Arc<Clip>>,
     /// The files it needs beside it, by their paths in the project.
     pub beside: Vec<String>,
     pub look: Handle<Gltf>,
@@ -140,7 +142,11 @@ pub fn read(name: &str, source: Source) -> Result<Read, String> {
         ),
     ]);
     add(ROOT, None, root);
-    for Node { node, key, parent } in nodes(&scene)? {
+    let nodes = nodes(&scene)?;
+    let keys: HashMap<usize, Id> = (nodes.iter())
+        .map(|node| (node.node.index(), node.key))
+        .collect();
+    for Node { node, key, parent } in nodes {
         let (translation, rotation, scale) = node.transform().decomposed();
         let place = json!({"translation": translation, "rotation": rotation, "scale": scale});
         let mut components = Components::from([
@@ -165,16 +171,10 @@ pub fn read(name: &str, source: Source) -> Result<Read, String> {
         }
         add(key, Some(parent), components);
     }
-    let animations = gltf.animations().map(|animation| Animation {
-        name: (animation.name())
-            .map_or_else(|| format!("Animation{}", animation.index()), str::to_owned),
-        seconds: (animation.channels())
-            .filter_map(|channel| channel.sampler().input().max()?.get(0)?.as_f64())
-            .fold(0.0, f64::max) as f32,
-    });
+    let key = |node| keys.get(&node).copied();
     Ok(Read {
         records,
-        animations: animations.collect(),
+        clips: animation::read(source.project, file, &bytes, &gltf, key)?,
         beside: locus_cook::beside(file, &bytes)?,
         look: load(source.assets, source.project, file),
     })
@@ -408,6 +408,26 @@ pub fn settle(world: &mut World) -> bool {
     true
 }
 
+/// The entities that a model's nodes are, by their ids in its file. Those that the game put elsewhere are not among them.
+pub fn nodes_of(world: &World, model: Id, entity: Entity) -> BTreeMap<Id, Entity> {
+    let mut nodes = BTreeMap::new();
+    let mut below = vec![entity];
+    while let Some(entity) = below.pop() {
+        for child in world.get::<Children>(entity).into_iter().flatten() {
+            if world.get::<Part>(*child).is_some() {
+                continue;
+            }
+            below.push(*child);
+            if let Some(node) = world.get::<Inner>(*child).and_then(|inner| inner.node)
+                && node.model == Some(model)
+            {
+                nodes.insert(node.key, *child);
+            }
+        }
+    }
+    nodes
+}
+
 /// Hangs what the loader made on the nodes of a model, in place of what hung there.
 fn dress(world: &mut World, model: Id, entity: Entity, look: &Handle<Gltf>) {
     let Some(Model(path)) = world.get(entity) else {
@@ -419,23 +439,12 @@ fn dress(world: &mut World, model: Id, entity: Entity, look: &Handle<Gltf>) {
     else {
         return;
     };
-    let mut nodes: BTreeMap<Id, Entity> = BTreeMap::new();
-    let mut old = Vec::new();
-    let mut below = vec![entity];
-    while let Some(entity) = below.pop() {
-        for child in world.get::<Children>(entity).into_iter().flatten() {
-            if world.get::<Part>(*child).is_some() {
-                old.push(*child);
-                continue;
-            }
-            below.push(*child);
-            if let Some(node) = world.get::<Inner>(*child).and_then(|inner| inner.node)
-                && node.model == Some(model)
-            {
-                nodes.insert(node.key, *child);
-            }
-        }
-    }
+    let nodes = nodes_of(world, model, entity);
+    let old: Vec<Entity> = (nodes.values())
+        .flat_map(|node| world.get::<Children>(*node).into_iter().flatten())
+        .copied()
+        .filter(|child| world.get::<Part>(*child).is_some())
+        .collect();
     for part in old {
         world.despawn(part);
     }

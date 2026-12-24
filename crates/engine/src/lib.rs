@@ -1,6 +1,7 @@
 //! The engine: Bevy and Avian set up the way every locus3d process runs them, and the commands that drive it.
 
 pub mod action;
+pub mod animation;
 pub mod author;
 mod cameras;
 mod cooked;
@@ -39,6 +40,7 @@ use bevy::render::settings::{Backends, RenderCreation, WgpuSettings};
 use bevy::window::{ExitCondition, WindowResolution};
 use bevy::winit::WinitPlugin;
 
+use animation::Animation;
 use author::{Author, Authored};
 use execute::Inbox;
 use instance::Instance;
@@ -166,7 +168,7 @@ impl Plugin for EnginePlugin {
                 script::plugin,
                 signal::plugin,
                 instance::plugin,
-                model::plugin,
+                (model::plugin, animation::plugin),
                 server::plugin,
             ));
         app.author::<Name>()
@@ -182,6 +184,7 @@ impl Plugin for EnginePlugin {
             .author_checked::<Shape>(shape::check_shape)
             .author::<Surface>()
             .author_checked::<Model>(model::check_model)
+            .author_checked::<Animation>(animation::check_animation)
             .author_checked::<Script>(script::check_script)
             .author::<Connections>()
             .author_checked::<Instance>(instance::check_instance);
