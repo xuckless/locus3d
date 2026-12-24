@@ -137,6 +137,26 @@ struct Puppet {
     walker: Option<Entity>,
 }
 
+/// Moves what ragdolls remember of the world.
+pub fn move_by(world: &mut World, by: Vec3) {
+    for mut puppet in world.query::<&mut Puppet>().iter_mut(world) {
+        let Puppet {
+            target,
+            shown,
+            hits,
+            lay,
+            ..
+        } = &mut *puppet;
+        let goals = target.iter_mut().chain(shown).map(|goal| &mut goal.at);
+        for place in goals.chain(lay) {
+            place.translation += Vec3A::from(by);
+        }
+        for (.., at) in hits {
+            *at += by;
+        }
+    }
+}
+
 enum Event {
     Hit,
     /// It has got over that.

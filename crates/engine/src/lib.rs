@@ -23,6 +23,7 @@ mod look;
 pub mod material;
 mod mode;
 pub mod model;
+mod origin;
 mod picture;
 mod pointer;
 pub mod preview;
@@ -174,6 +175,7 @@ impl Plugin for EnginePlugin {
         };
         app.insert_resource(Project(project))
             .insert_resource(cameras::Canvas(target))
+            .init_resource::<origin::Origin>()
             .init_resource::<ids::Ids>()
             .init_resource::<edit::History>()
             .init_resource::<look::Selection>()

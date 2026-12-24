@@ -86,7 +86,7 @@ Begun: terrain and sky (branch `world`).
 - [x] Streaming: a world cut into cells by a grid (`Cells`), in files of their own; loaded and let go around whoever looks or plays, read on other threads, made a few milliseconds a frame; ids, references, signals, undo and saves hold across cells
 - [ ] Streaming, further: terrain in tiles, with its pictures compressed by the cooker; putting a full cell of a running game away takes up to 6 ms at once; `Cells` in an `Instance`; the cells drawn in the editor
 - [ ] Far things: levels of detail for every model, made by the cooker; whole cells as one far mesh (HLOD); far trees as pictures
-- [ ] Large coordinates: no shaking 100 km from the middle, in physics and picture
+- [x] Large coordinates: no shaking 100 km from the middle, in physics and picture. The engine's own zero moves along with the camera (`origin.rs`), unseen from outside; `big_space` would have made every Transform another, and Avian does not know it
 - [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget
 - [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles
 - [ ] Ray tracing on the desktop (Solari): light that bounces, soft shadows, reflections, with a denoiser of a permissive licence; a choice in `Environment`, and the plain picture wherever the GPU can't

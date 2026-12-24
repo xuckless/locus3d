@@ -16,9 +16,11 @@ struct Place {
 fn tick(mine: &[Id], dt: f32) {
     let ticks = TICKS.fetch_add(1, Relaxed) + 1;
     for &id in mine {
-        let Some(place) = get::<Place>(id, "Transform").unwrap() else { continue };
-        let (x, y, z) = place.translation;
-        set(id, "Transform", json!({"translation": [x, y + dt, z]})).unwrap(); // the other fields stay
+        // It counts from the entity above.
+        let Some(transform) = get::<Place>(id, "Transform").unwrap() else { continue };
+        let (right, up, back) = transform.translation;
+        let (x, y, z) = place(id).unwrap(); // in the world
+        set(id, "Transform", json!({"translation": [right, up + dt, back]})).unwrap(); // the other fields stay
         add(id, json!({"PointLight": {"intensity": 5000}})).unwrap();
         remove(id, &["PointLight"]).unwrap();
 

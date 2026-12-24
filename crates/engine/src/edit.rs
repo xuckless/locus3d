@@ -18,6 +18,7 @@ use crate::instance::{self, Inner, Placed, Source, Templates};
 use crate::look::Selection;
 use crate::material::{self, Texts};
 use crate::mode::Game;
+use crate::origin;
 use crate::scene::SceneFile;
 use crate::script::Project;
 use crate::shape;
@@ -718,11 +719,12 @@ pub fn read(world: &World, id: Id) -> Option<Record> {
     let parent = world
         .get::<ChildOf>(entity)
         .and_then(|child| world.get::<SceneId>(child.parent()));
+    let kinds = world.resource::<Authored>();
+    let mut components = kinds.capture(&registry, world.entity(entity));
+    origin::out(world, entity, &mut components);
     Some(Record {
         parent: parent.map(|id| id.0),
-        components: world
-            .resource::<Authored>()
-            .capture(&registry, world.entity(entity)),
+        components,
     })
 }
 
@@ -836,13 +838,14 @@ pub fn realise(
                 .map(move |(id, made)| (id, &made.record, places))
         }) {
             let entity = world.resource::<Ids>().get(*id).expect("made above");
-            let mut entity = world.entity_mut(entity);
             let values = record.components.iter();
             for (name, value) in values.filter(|(name, _)| (*name == place) == places) {
                 let kind = kinds.find(name).expect("records hold authored types");
-                if kind.capture(&registry, (&entity).into()).as_ref() != Some(value) {
+                let value = origin::given(world, entity, name, value);
+                let mut entity = world.entity_mut(entity);
+                if kind.capture(&registry, (&entity).into()).as_ref() != Some(&value) {
                     let value = kind
-                        .read(&registry, value)
+                        .read(&registry, &value)
                         .expect("records hold checked values");
                     component_of(&registry, kind.type_id).insert(
                         &mut entity,
@@ -854,6 +857,7 @@ pub fn realise(
             if places {
                 continue;
             }
+            let mut entity = world.entity_mut(entity);
             // Also what Bevy added along with the others, if it had been taken off.
             for kind in kinds.kinds() {
                 if !record.components.contains_key(kind.name) {
@@ -965,6 +969,7 @@ pub fn make(world: &mut World, ready: Ready, registry: &TypeRegistry) {
             }
         }
     });
+    origin::came_in(world, entity);
 }
 
 /// Makes the scene exactly these records, from new entities: nothing of the old ones' derived state lives on.

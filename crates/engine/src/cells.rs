@@ -26,6 +26,7 @@ use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Source as Reading, Templates};
 use crate::look::Selection;
 use crate::mode::{self, Game};
+use crate::origin::{self, Origin};
 use crate::scene::{self, SceneFile};
 use crate::script::Project;
 use crate::server;
@@ -123,7 +124,7 @@ pub struct Streamed {
     store: Store,
     /// Those that are not away.
     states: BTreeMap<Spot, State>,
-    /// From where a command looked last while editing.
+    /// From where in the world a command looked last while editing.
     seen_from: Option<Vec3>,
     /// What edits changed since the scene was shown or saved.
     touched: BTreeSet<Id>,
@@ -143,6 +144,8 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<Streamed>().add_systems(
         PreUpdate,
         (|world: &mut World| {
+            let first = lookers(world)[0];
+            origin::follow(world, first);
             stream(world, Wait::Nothing);
         })
         .run_if(|game: Res<Game>| game.mode() == Mode::Edit)
@@ -152,6 +155,8 @@ pub fn plugin(app: &mut App) {
 
 /// At the start of a tick.
 pub fn tick(world: &mut World) {
+    let first = lookers(world)[0];
+    origin::follow(world, first);
     stream(
         world,
         match world.resource::<Game>().mode() {
@@ -448,9 +453,10 @@ fn grids(world: &mut World) -> Vec<(Id, Cells, GlobalTransform)> {
         .collect()
 }
 
-/// Where somebody is for whom there has to be a world.
+/// Where somebody is for whom there has to be a world, the camera first. There is always one.
 fn lookers(world: &mut World) -> Vec<Vec3> {
-    let camera = cameras::eye_in_use(world).or_else(|| cameras::scene_camera(world));
+    let eye = cameras::eye_in_use(world);
+    let camera = eye.or_else(|| cameras::scene_camera(world));
     let mut lookers: Vec<Entity> = camera.into_iter().collect();
     if world.resource::<Game>().mode() != Mode::Edit {
         let mut characters = world.query_filtered::<Entity, (With<Character>, With<SceneId>)>();
@@ -466,7 +472,13 @@ fn lookers(world: &mut World) -> Vec<Vec3> {
         .map(|entity| place(world, entity).translation())
         .collect();
     if world.resource::<Game>().mode() == Mode::Edit {
-        from.extend(world.resource::<Streamed>().seen_from);
+        let seen_from = world.resource::<Streamed>().seen_from;
+        if let Some(at) = seen_from {
+            let at = at - world.resource::<Origin>().0;
+            // Where nobody is but who sends commands, that counts first.
+            let place = if eye.is_some() { from.len() } else { 0 };
+            from.insert(place, at);
+        }
     }
     if from.is_empty() {
         from.push(Vec3::ZERO);
@@ -868,8 +880,12 @@ pub fn store(world: &mut World) -> Store {
 /// Puts a scene with these cells in place of the one that is there.
 pub fn show(world: &mut World, records: &Records, store: Store) {
     let selected = world.resource::<Selection>().0.clone();
+    // So that every game begins the same.
+    origin::shift(world, Vec3::ZERO);
     *world.resource_mut::<Streamed>() = Streamed { store, ..default() };
     edit::replace_all(world, records);
+    let first = lookers(world)[0];
+    origin::follow(world, first);
     stream(world, Wait::All);
     let ids = world.resource::<Ids>();
     let there = selected.into_iter().filter(|id| ids.get(*id).is_some());
@@ -904,6 +920,8 @@ pub fn settle(world: &mut World, command: &Command) -> bool {
     };
     if let Some(from) = from {
         world.resource_mut::<Streamed>().seen_from = Some(from.into());
+        let first = lookers(world)[0];
+        origin::follow(world, first);
     }
     stream(world, Wait::Nothing)
 }

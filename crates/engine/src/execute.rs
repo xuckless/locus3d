@@ -6,13 +6,16 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
-use locus_protocol::{Command, CommandError, Id, Mode, Reply, Status, Stroke, Tool, Type};
+use locus_protocol::{
+    Command, CommandError, Hit, Id, Mode, Picked, Reply, Status, Stroke, Tool, Type, Viewpoint,
+};
 
 use crate::animation::pose::{self, Posed};
 use crate::author::Authored;
 use crate::edit::{self, Gesture, History};
 use crate::look::{self, Selection};
 use crate::mode::{self, Game, Order};
+use crate::origin::Origin;
 use crate::picture::Picture;
 use crate::scene::{self, SceneFile};
 use crate::schema::schema;
@@ -239,17 +242,37 @@ fn observe(world: &mut World, command: Command) -> Progress {
     if !is_there || !settled {
         return Progress::Later(Job::Settling(command));
     }
+    let origin = world.resource::<Origin>().0;
+    let to_here = |place: [f32; 3]| (Vec3::from(place) - origin).to_array();
+    let to_world = |place: [f32; 3]| (Vec3::from(place) + origin).to_array();
+    let viewpoint = |from: Viewpoint| Viewpoint {
+        eye: to_here(from.eye),
+        at: to_here(from.at),
+    };
     Progress::Done(match command {
-        Command::Pick { x, y } => look::pick(world, vec2(x, y)).map(Reply::Picked),
-        Command::Look { from } => look::look(world, from).map(Reply::Seen),
+        Command::Pick { x, y } => look::pick(world, vec2(x, y)).map(|picked| {
+            Reply::Picked(picked.map(|picked| Picked {
+                point: to_world(picked.point),
+                ..picked
+            }))
+        }),
+        Command::Look { from } => look::look(world, from.map(viewpoint)).map(Reply::Seen),
         Command::Cast { from, direction } => {
-            look::cast(world, from.into(), direction.into()).map(Reply::Hit)
+            let hit = look::cast(world, to_here(from).into(), direction.into());
+            hit.map(|hit| {
+                Reply::Hit(hit.map(|hit| Hit {
+                    point: to_world(hit.point),
+                    ..hit
+                }))
+            })
         }
         Command::Focus { ids } => pointer::focus(world, &ids).map(|()| Reply::Done),
-        Command::Screenshot { path, from } => match Picture::start(world, path, from) {
-            Ok(picture) => return Progress::Later(Job::Picture(picture)),
-            Err(error) => Err(error),
-        },
+        Command::Screenshot { path, from } => {
+            match Picture::start(world, path, from.map(viewpoint)) {
+                Ok(picture) => return Progress::Later(Job::Picture(picture)),
+                Err(error) => Err(error),
+            }
+        }
         _ => unreachable!("execute sends only the commands above here"),
     })
 }
@@ -313,15 +336,13 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             along,
             radius,
             strength,
-        } => terrain::sculpt(
-            world,
-            id,
-            brush,
-            Along::Line(&along),
-            radius,
-            strength,
-            gesture,
-        ),
+        } => {
+            let origin = world.resource::<Origin>().0;
+            let along = along.iter().map(|at| (Vec3::from(*at) - origin).to_array());
+            let along: Vec<_> = along.collect();
+            let along = Along::Line(&along);
+            terrain::sculpt(world, id, brush, along, radius, strength, gesture)
+        }
         Command::Undo {} => edit::undo(world),
         Command::Redo {} => edit::redo(world),
         Command::Play {} => go(world, Order::Play),
