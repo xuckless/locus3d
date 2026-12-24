@@ -1,11 +1,13 @@
-//! The ground of a terrain is where its file says, for lines, for bodies, and after undo.
+//! The ground of a terrain is where its file says, for lines, for bodies, and after undo; and what sculpting
+//! make of it.
 
 mod common;
 
 use std::fs;
 use std::path::Path;
 
-use common::Engine;
+use common::{Engine, command};
+use locus_engine::edit::Gesture;
 use locus_engine::script::Project;
 use locus_protocol::{Hit, Id, Mode, Reply};
 use serde_json::{Value, json};
@@ -156,4 +158,238 @@ fn what_no_terrain_can_be_is_refused() {
     // A file may come later: it is not shown, and nothing waits for it.
     engine.spawn(terrain("none.png", 10.0));
     assert_eq!(down(&mut engine, 0.0, 0.0).map(|hit| hit.id), None);
+}
+
+fn height(engine: &mut Engine, x: f32, z: f32) -> f32 {
+    100.0 - down(engine, x, z).expect("ground").distance
+}
+
+/// With a radius of 10 m.
+fn sculpt(id: Id, brush: Value, along: Value, strength: f32) -> Value {
+    json!({"do": "sculpt", "id": id, "brush": brush, "along": along, "radius": 10, "strength": strength})
+}
+
+#[test]
+fn a_brush_changes_the_ground_and_only_save_the_file() {
+    let (mut engine, project) = engine();
+    let file = project.path().join("assets/step.r16");
+    let scene = project.path().join("hills.bsn");
+    let id = engine.spawn(terrain("step.r16", 40.0));
+    let first = fs::read(&file).unwrap();
+    engine.call(json!({"do": "save", "path": scene}));
+    assert_eq!(fs::read(&file).unwrap(), first, "nothing was sculpted");
+
+    // Back of the step it is 0 high, and in front 40. A line of 20 m, then a place at its side.
+    engine.call(sculpt(
+        id,
+        json!("raise"),
+        json!([[-10, 0, -32], [10, 7, -32]]),
+        6.0,
+    ));
+    let places = [
+        (-10.0, -32.0, 6.0),
+        (0.0, -32.0, 6.0),
+        (10.0, -32.0, 6.0),
+        // Half way to the rim.
+        (0.0, -27.0, 3.0),
+        (0.0, -22.0, 0.0),
+        (-20.0, -32.0, 0.0),
+        (0.0, 32.0, 40.0),
+    ];
+    let check = |engine: &mut Engine, times: f32| {
+        for (x, z, expected) in places {
+            let expected = if z > 0.0 { expected } else { expected * times };
+            // The ground between two heights is straight, and the brush is round.
+            let far = (height(engine, x, z) - expected).abs();
+            assert!(far < 0.3, "{x} {z}: {far} from {expected}");
+        }
+    };
+    check(&mut engine, 1.0);
+    assert!(engine.status().unsaved);
+    engine.call(json!({"do": "undo"}));
+    check(&mut engine, 0.0);
+    assert!(!engine.status().unsaved);
+    engine.call(json!({"do": "redo"}));
+    check(&mut engine, 1.0);
+    assert_eq!(fs::read(&file).unwrap(), first, "not saved yet");
+
+    engine.call(json!({"do": "save"}));
+    let saved: Vec<u16> = (fs::read(&file).unwrap().as_chunks::<2>().0.iter())
+        .map(|bytes| u16::from_le_bytes(*bytes))
+        .collect();
+    // The middle column, 32 m to the back: 16 rows from the middle.
+    let share = f32::from(saved[16 * usize::from(SIDE) + 32]) / f32::from(u16::MAX);
+    near(share * 40.0, 6.0, "in the file");
+    let ground = |engine: &mut Engine| -> Vec<f32> {
+        (-60..60).map(|x| height(engine, x as f32, -30.3)).collect()
+    };
+    let before = ground(&mut engine);
+    engine.call(json!({"do": "open", "path": scene}));
+    assert_eq!(ground(&mut engine), before, "as the file has it");
+
+    // What is not saved goes with the scene.
+    engine.call(sculpt(id, json!("lower"), json!([[0, 0, -32]]), 50.0));
+    near(
+        height(&mut engine, 0.0, -32.0),
+        0.0,
+        "no lower than the lowest",
+    );
+    engine.call(json!({"do": "open", "path": scene}));
+    assert_eq!(ground(&mut engine), before, "the file is as it was");
+}
+
+#[test]
+fn a_stroke_of_many_passes_is_undone_at_once() {
+    let (mut engine, _project) = engine();
+    let id = engine.spawn(terrain("step.r16", 40.0));
+    let gesture = Some(Gesture {
+        client: 1,
+        number: 1,
+    });
+    for x in 0..8 {
+        let pass = sculpt(id, json!("raise"), json!([[x * 8 - 32, 0, -32]]), 2.0);
+        engine
+            .ask_in(gesture, vec![command(pass)])
+            .remove(0)
+            .unwrap();
+    }
+    let high = height(&mut engine, 0.0, -32.0);
+    assert!(high > 2.0, "they add up: {high}");
+    engine.call(json!({"do": "undo"}));
+    for x in -40..40 {
+        near(height(&mut engine, x as f32, -32.0), 0.0, "all of it");
+    }
+    engine.call(json!({"do": "redo"}));
+    near(height(&mut engine, 0.0, -32.0), high, "done again");
+}
+
+#[test]
+fn flatten_and_smooth_level_the_ground() {
+    let (mut engine, _project) = engine();
+    let id = engine.spawn(terrain("slope.png", 32.0));
+    engine.call(sculpt(
+        id,
+        json!({"flatten": {"height": 5}}),
+        json!([[20, 0, 0]]),
+        1.0,
+    ));
+    near(
+        height(&mut engine, 20.0, 0.0),
+        5.0,
+        "at the height that was said",
+    );
+    let there = height(&mut engine, -20.0, 0.0);
+    engine.call(sculpt(
+        id,
+        json!({"flatten": {}}),
+        json!([[-20, 0, 0], [-10, 0, 0]]),
+        1.0,
+    ));
+    near(
+        height(&mut engine, -10.0, 0.0),
+        there,
+        "at that of the first place",
+    );
+
+    engine.call(json!({"do": "insert", "id": id, "components": terrain("step.r16", 40.0)}));
+    // The step is between z = 0 and 2.
+    let jump = |engine: &mut Engine| height(engine, 0.0, 2.0) - height(engine, 0.0, 0.0);
+    let steep = jump(&mut engine);
+    engine.call(sculpt(id, json!("smooth"), json!([[0, 0, 0]]), 1.0));
+    let smooth = jump(&mut engine);
+    assert!(
+        smooth < steep / 2.0 && smooth > 0.0,
+        "{steep}, then {smooth}"
+    );
+}
+
+#[test]
+fn a_terrain_without_pictures_gets_them_when_it_is_sculpted() {
+    let (mut engine, project) = engine();
+    let scene = project.path().join("new.bsn");
+    let mut plain = terrain("", 40.0);
+    plain["Terrain"]["surfaces"] = json!([{}, {}]);
+    let id = engine.spawn(plain);
+    let names = |engine: &mut Engine| {
+        let terrain = engine.get(id).components["Terrain"].clone();
+        (terrain["heights"].clone(), terrain["weights"].clone())
+    };
+    engine.call(sculpt(id, json!("raise"), json!([[0, 0, 0]]), 4.0));
+    near(height(&mut engine, 0.0, 0.0), 4.0, "raised");
+    assert_eq!(
+        names(&mut engine),
+        (json!("terrain/heights.png"), json!(""))
+    );
+    engine.call(sculpt(
+        id,
+        json!({"paint": {"surface": 1}}),
+        json!([[0, 0, 0]]),
+        1.0,
+    ));
+    engine.call(json!({"do": "undo"}));
+    engine.call(json!({"do": "undo"}));
+    assert_eq!(names(&mut engine), (json!(""), json!("")));
+    near(height(&mut engine, 0.0, 0.0), 0.0, "flat again");
+    engine.call(json!({"do": "save", "path": scene}));
+    let directory = project.path().join("assets/terrain");
+    assert!(!directory.exists(), "nothing names them");
+
+    engine.call(json!({"do": "redo"}));
+    engine.call(json!({"do": "redo"}));
+    near(height(&mut engine, 0.0, 0.0), 4.0, "raised again");
+    engine.call(json!({"do": "save"}));
+    let weights = image::open(directory.join("weights.png"))
+        .unwrap()
+        .into_rgba8();
+    let (middle, corner) = (weights.width() / 2, 0);
+    let [first, second, ..] = weights.get_pixel(middle, middle).0;
+    assert!(second > 230 && first < 25, "{first} {second}");
+    assert_eq!(weights.get_pixel(corner, corner).0, [255, 0, 0, 0]);
+    engine.call(json!({"do": "open", "path": scene}));
+    near(height(&mut engine, 0.0, 0.0), 4.0, "from the file");
+}
+
+#[test]
+fn what_no_brush_can_do_is_refused_and_changes_nothing() {
+    let (mut engine, _project) = engine();
+    let id = engine.spawn(terrain("slope.png", 32.0));
+    let box_ = engine.spawn(json!({"Shape": {}}));
+    let here = json!([[0, 0, 0]]);
+    let before = height(&mut engine, 0.0, 0.0);
+    let revision = engine.status().revision;
+    let mut wide = sculpt(id, json!("raise"), here.clone(), 1.0);
+    wide["radius"] = json!(0);
+    let rows = [
+        sculpt(box_, json!("raise"), here.clone(), 1.0),
+        sculpt(Id(99), json!("raise"), here.clone(), 1.0),
+        sculpt(id, json!("raise"), json!([]), 1.0),
+        sculpt(id, json!("smooth"), here.clone(), 1.5),
+        sculpt(id, json!({"paint": {"surface": 1}}), here.clone(), 1.0),
+        json!({"do": "batch", "edits": [sculpt(id, json!("raise"), here, 1.0)]}),
+        wide,
+    ];
+    for row in rows {
+        engine.refused(row);
+    }
+    assert_eq!(engine.status().revision, revision);
+    near(height(&mut engine, 0.0, 0.0), before, "as it was");
+}
+
+#[test]
+fn a_file_that_another_program_changes_shows_by_itself() {
+    let (mut engine, project) = engine();
+    let id = engine.spawn(terrain("step.r16", 40.0));
+    near(height(&mut engine, 0.0, -32.0), 0.0, "at first");
+    engine.call(sculpt(id, json!("raise"), json!([[0, 0, -32]]), 5.0));
+    // Of another length, for file systems whose times are coarse.
+    let heights = vec![u8::MAX; 129 * 129 * 2];
+    fs::write(project.path().join("assets/step.r16"), heights).unwrap();
+    engine.0.update();
+    near(height(&mut engine, 0.0, -32.0), 40.0, "the new file");
+    engine.call(json!({"do": "undo"}));
+    near(
+        height(&mut engine, 0.0, -32.0),
+        40.0,
+        "the stroke was on another",
+    );
 }

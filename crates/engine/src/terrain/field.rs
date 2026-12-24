@@ -1,14 +1,18 @@
 //! The heights of a terrain, on a square grid, and what can be asked of them. The triangles of a square are the same here, in
 //! the picture and for bodies.
 
+use std::io::Cursor;
 use std::path::Path;
+use std::sync::OnceLock;
 
-use avian3d::parry::query::{Ray, RayCast};
 use avian3d::parry::shape::{HeightField, HeightFieldFlags, SharedShape};
 use avian3d::parry::utils::Array2;
 use avian3d::prelude::Collider;
 use bevy::prelude::*;
+use image::ImageFormat;
 use rayon::prelude::*;
+
+use super::files::Raster;
 
 /// A terrain is drawn in at most this many tiles to a side.
 const TILES: u32 = 32;
@@ -22,7 +26,10 @@ pub struct Field {
     pub tile: u32,
     /// In metres.
     pub size: Vec2,
-    shape: SharedShape,
+    /// In rows along X, the first at the back.
+    heights: Vec<f32>,
+    /// For bodies. Made when it is first asked for after a change.
+    shape: OnceLock<SharedShape>,
 }
 
 /// Where a line meets the ground, as the terrain's entity sees it.
@@ -45,37 +52,25 @@ impl Field {
             true => heights,
             false => refine(&heights, count, cells + 1),
         };
-        let side = cells as usize + 1;
-        let by_column = (0..side * side)
-            .into_par_iter()
-            .map(|index| heights[index % side * side + index / side])
-            .collect();
-        let shape = HeightField::with_flags(
-            Array2::new(side, side, by_column),
-            vec3(size.x, 1.0, size.y),
-            // As for meshes: else a body that slides over it stumbles at the edges between its triangles.
-            HeightFieldFlags::FIX_INTERNAL_EDGES,
-        );
         Self {
             cells,
             tile,
             size,
-            shape: SharedShape::new(shape),
+            heights,
+            shape: OnceLock::new(),
         }
     }
 
+    /// About a square a metre, to be sculpted.
     pub fn flat(size: Vec2) -> Self {
-        Self::new(vec![0.0; (SMALL as usize + 1).pow(2)], size)
-    }
-
-    fn shape(&self) -> &HeightField {
-        self.shape.as_heightfield().expect("made as one")
+        let cells = (size.max_element().ceil() as usize).next_power_of_two();
+        Self::new(vec![0.0; (cells.clamp(64, 2048) + 1).pow(2)], size)
     }
 
     /// One of the grid; beyond its border that of the border.
     pub fn height(&self, x: i32, z: i32) -> f32 {
         let [x, z] = [x, z].map(|at| at.clamp(0, self.cells as i32) as usize);
-        self.shape().heights()[(z, x)]
+        self.heights[z * (self.cells as usize + 1) + x]
     }
 
     /// The metres between two heights.
@@ -83,44 +78,148 @@ impl Field {
         self.size / self.cells as f32
     }
 
-    /// The height below or above a place, and which way the ground faces there. None beyond the border.
-    pub fn at(&self, place: Vec2) -> Option<(f32, Vec3)> {
-        let step = self.step();
-        let on_grid = (place + self.size / 2.0) / step;
-        if on_grid.min_element() < 0.0 || on_grid.max_element() > self.cells as f32 {
-            return None;
+    /// Heights side by side along X, from there on.
+    pub fn set(&mut self, x: u32, z: u32, heights: impl Iterator<Item = f32>) {
+        let from = (z * (self.cells + 1) + x) as usize;
+        for (height, new) in self.heights[from..].iter_mut().zip(heights) {
+            *height = new;
         }
-        let from = on_grid.floor().min(Vec2::splat(self.cells as f32 - 1.0));
-        let part = on_grid - from;
-        let (x, z) = (from.x as i32, from.y as i32);
-        // The two triangles of a square meet between the corner right behind and the one left in front.
+        self.shape.take();
+    }
+
+    /// One of the two triangles of a square, which meet between the corner right behind and the one left in front: the
+    /// height that its plane has at the corner left behind, and how much it rises along the whole square.
+    fn triangle(&self, square: IVec2, is_first: bool) -> (f32, Vec2) {
+        let IVec2 { x, y: z } = square;
         let (right, front) = (self.height(x + 1, z), self.height(x, z + 1));
-        let (corner, slope, part) = match part.element_sum() <= 1.0 {
+        match is_first {
             true => {
                 let corner = self.height(x, z);
-                (corner, vec2(right - corner, front - corner), part)
+                (corner, vec2(right - corner, front - corner))
             }
             false => {
                 let corner = self.height(x + 1, z + 1);
-                (corner, vec2(corner - front, corner - right), part - 1.0)
+                (right + front - corner, vec2(corner - front, corner - right))
             }
-        };
-        let rise = slope / step;
-        let normal = vec3(-rise.x, 1.0, -rise.y).normalize();
-        Some((corner + slope.dot(part), normal))
+        }
     }
 
+    fn normal(&self, slope: Vec2) -> Vec3 {
+        let rise = slope / self.step();
+        vec3(-rise.x, 1.0, -rise.y).normalize()
+    }
+
+    /// The height below or above a place, and which way the ground faces there. None beyond the border.
+    pub fn at(&self, place: Vec2) -> Option<(f32, Vec3)> {
+        let on_grid = (place + self.size / 2.0) / self.step();
+        if on_grid.min_element() < 0.0 || on_grid.max_element() > self.cells as f32 {
+            return None;
+        }
+        let square = on_grid.floor().min(Vec2::splat(self.cells as f32 - 1.0));
+        let part = on_grid - square;
+        let (height, slope) = self.triangle(square.as_ivec2(), part.element_sum() <= 1.0);
+        Some((height + slope.dot(part), self.normal(slope)))
+    }
+
+    /// Where a line comes down on the ground first. From below it meets nothing, as nothing is seen from there.
     pub fn ray(&self, from: Vec3, direction: Vec3) -> Option<Met> {
-        let ray = Ray::new(from, direction);
-        let hit = (self.shape()).cast_local_ray_and_get_normal(&ray, f32::MAX, true)?;
-        Some(Met {
-            distance: hit.time_of_impact,
-            normal: hit.normal,
-        })
+        /// Between two triangles rounding must not let it through. In metres.
+        const GAP: f32 = 0.002;
+        let most = self.cells as f32;
+        // In squares, as it goes over the grid.
+        let start = (from.xz() + self.size / 2.0) / self.step();
+        let way = direction.xz() / self.step();
+        let (mut now, mut end) = (0.0_f32, f32::INFINITY);
+        for (start, way) in [(start.x, way.x), (start.y, way.y)] {
+            if way == 0.0 {
+                if !(0.0..=most).contains(&start) {
+                    return None;
+                }
+                continue;
+            }
+            let (a, b) = (-start / way, (most - start) / way);
+            (now, end) = (now.max(a.min(b)), end.min(a.max(b)));
+        }
+        let mut square = (start + way * now).floor();
+        square = square.clamp(Vec2::ZERO, Vec2::splat(most - 1.0));
+        while now <= end {
+            let leaves = |start: f32, way: f32, square: f32| match way {
+                0.0 => f32::INFINITY,
+                way => (square + if way > 0.0 { 1.0 } else { 0.0 } - start) / way,
+            };
+            let out = vec2(
+                leaves(start.x, way.x, square.x),
+                leaves(start.y, way.y, square.y),
+            );
+            let next = out.min_element().min(end).max(now);
+            let sum = |at: f32| (start + way * at - square).element_sum();
+            // Where it goes from one triangle to the other.
+            let turn = now + (1.0 - sum(now)) / way.element_sum();
+            let turn = if turn > now && turn < next {
+                turn
+            } else {
+                next
+            };
+            for (now, next) in [(now, turn), (turn, next)] {
+                let middle = if next.is_finite() {
+                    now.midpoint(next)
+                } else {
+                    now
+                };
+                let (height, slope) = self.triangle(square.as_ivec2(), sum(middle) <= 1.0);
+                let above = |at: f32| {
+                    let part = start + way * at - square;
+                    from.y + direction.y * at - height - slope.dot(part)
+                };
+                let (gap, sinks) = (above(now), slope.dot(way) - direction.y);
+                if gap < -GAP || sinks <= 0.0 {
+                    continue;
+                }
+                let distance = now + gap.max(0.0) / sinks;
+                if distance <= next + GAP / sinks {
+                    let normal = self.normal(slope);
+                    return Some(Met { distance, normal });
+                }
+            }
+            if next >= end {
+                return None;
+            }
+            now = next;
+            match out.x <= out.y {
+                true => square.x += way.x.signum(),
+                false => square.y += way.y.signum(),
+            }
+            if square.min_element() < 0.0 || square.max_element() > most - 1.0 {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// As shares of this height.
+    pub fn raster(&self, height: f32) -> Raster {
+        Raster {
+            side: self.cells + 1,
+            parts: 1,
+            values: self.heights.par_iter().map(|one| one / height).collect(),
+        }
     }
 
     pub fn collider(&self) -> Collider {
-        self.shape.clone().into()
+        let shape = self.shape.get_or_init(|| {
+            let side = self.cells as usize + 1;
+            let by_column = (0..side * side)
+                .into_par_iter()
+                .map(|index| self.heights[index % side * side + index / side])
+                .collect();
+            SharedShape::new(HeightField::with_flags(
+                Array2::new(side, side, by_column),
+                vec3(self.size.x, 1.0, self.size.y),
+                // As for meshes: else a body that slides over it stumbles at the edges between its triangles.
+                HeightFieldFlags::FIX_INTERNAL_EDGES,
+            ))
+        });
+        shape.clone().into()
     }
 }
 
@@ -170,4 +269,27 @@ pub fn read(path: &Path) -> Result<Vec<f32>, String> {
     Ok(heights
         .map(|height| f32::from(height) / f32::from(u16::MAX))
         .collect())
+}
+
+/// Heights from 0 to 1 as `read` reads them from a file of this name.
+pub fn write(name: &str, side: u32, heights: &[f32]) -> Result<Vec<u8>, String> {
+    let numbers: Vec<u16> = heights.par_iter().map(|height| number(*height)).collect();
+    if !name.ends_with(".png") {
+        return Ok(numbers.into_iter().flat_map(u16::to_le_bytes).collect());
+    }
+    let picture = image::ImageBuffer::<image::Luma<u16>, _>::from_raw(side, side, numbers);
+    let mut bytes = Vec::new();
+    (picture.expect("a square"))
+        .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
+/// The same height as a file holds it.
+pub fn as_in_file(height: f32) -> f32 {
+    f32::from(number(height)) / f32::from(u16::MAX)
+}
+
+fn number(height: f32) -> u16 {
+    (height * f32::from(u16::MAX)).round() as u16
 }

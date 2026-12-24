@@ -139,7 +139,7 @@ fn every_command_in_every_mode() {
         (json!({"do": "quit"}), ALWAYS),
     ];
     // These are refused in every mode, for reasons of their own.
-    const REFUSED: [&str; 5] = ["screenshot", "focus", "revert", "preview", "sculpt"];
+    const REFUSED: [&str; 4] = ["screenshot", "focus", "revert", "preview"];
     let schema = schema_for!(Command).to_value();
     let all: BTreeSet<&str> = (schema["oneOf"].as_array().unwrap().iter())
         .map(|of| of["properties"]["do"]["const"].as_str().unwrap())
@@ -157,7 +157,7 @@ fn every_command_in_every_mode() {
     engine.0.insert_resource(Project(dir.path().into()));
     // `animations` is asked of it.
     engine
-        .call(json!({"do": "insert", "id": 0, "components": {"Model": "", "AnimationGraph": {}}}));
+        .call(json!({"do": "insert", "id": 0, "components": {"Model": "", "AnimationGraph": {}, "Terrain": {}}}));
     engine.call(json!({"do": "save", "path": file}));
     for (row, works) in rows {
         for (mode, works) in MODES.into_iter().zip(works) {

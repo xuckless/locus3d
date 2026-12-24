@@ -151,61 +151,74 @@ pub fn of_layers(layers: &[Layer], assets: &Path) -> Result<[Image; 2], String> 
 
 /// How much of each surface there is where: red, green, blue and alpha are the first to the fourth. A picture without alpha
 /// has nothing of the fourth.
-pub fn of_weights(file: &str, assets: &Path) -> Result<Image, String> {
-    let mut weights = match file {
-        "" => RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 0])),
-        file => {
-            let picture = open(&assets.join(file))?;
-            let has_alpha = picture.color().has_alpha();
-            let side = picture.width().max(picture.height());
-            if picture.width() != picture.height() {
-                return Err(format!("{file}: weights are a square picture"));
-            }
-            let side = side.next_power_of_two();
-            let mut weights = match picture.width() == side {
-                true => picture.to_rgba8(),
-                false => picture
-                    .resize_exact(side, side, FilterType::Triangle)
-                    .to_rgba8(),
-            };
-            if !has_alpha {
-                weights.pixels_mut().for_each(|weight| weight.0[3] = 0);
-            }
-            weights
-        }
-    };
-    // Where nothing is said it is the first.
-    for weight in weights.pixels_mut().filter(|weight| weight.0 == [0; 4]) {
-        weight.0[0] = 255;
+pub fn read_weights(file: &str, assets: &Path) -> Result<RgbaImage, String> {
+    let picture = open(&assets.join(file))?;
+    if picture.width() != picture.height() {
+        return Err(format!("{file}: weights are a square picture"));
     }
+    let side = picture.width().next_power_of_two();
+    let has_alpha = picture.color().has_alpha();
+    let mut weights = match picture.width() == side {
+        true => picture.into_rgba8(),
+        false => picture
+            .resize_exact(side, side, FilterType::Triangle)
+            .into_rgba8(),
+    };
+    for weight in weights.pixels_mut() {
+        if !has_alpha {
+            weight.0[3] = 0;
+        }
+        // Where nothing is said it is the first.
+        if weight.0 == [0; 4] {
+            weight.0[0] = 255;
+        }
+    }
+    Ok(weights)
+}
+
+pub fn of_weights(weights: RgbaImage) -> Image {
     let side = weights.width();
     let texels = with_smaller(weights, Meaning::Number);
     let mut weights = picture(side, 1, versions(side), texels, TextureFormat::Rgba8Unorm);
     weights.sampler = ImageSampler::linear();
-    Ok(weights)
+    weights
 }
 
-/// The heights, one number a texel.
-pub fn of_heights(field: &Field) -> Image {
-    let side = field.cells + 1;
+/// A square of the weights with its smaller versions, to be put over the old.
+pub fn weights_from(side: u32, weight: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
+    let square = RgbaImage::from_fn(side, side, |x, z| image::Rgba(weight(x, z)));
+    with_smaller(square, Meaning::Number)
+}
+
+/// The heights of a square from there on, one number a texel.
+pub fn heights_from(field: &Field, from: UVec2, side: u32) -> Vec<u8> {
     let heights: Vec<f32> = (0..side * side)
         .into_par_iter()
-        .map(|index| field.height((index % side) as i32, (index / side) as i32))
+        .map(|index| {
+            let at = from + uvec2(index % side, index / side);
+            field.height(at.x as i32, at.y as i32)
+        })
         .collect();
-    let texels = bytemuck::cast_slice(&heights).to_vec();
+    bytemuck::cast_slice(&heights).to_vec()
+}
+
+pub fn of_heights(field: &Field) -> Image {
+    let side = field.cells + 1;
+    let texels = heights_from(field, UVec2::ZERO, side);
     picture(side, 1, 1, texels, TextureFormat::R32Float)
 }
 
-/// How much the ground rises a metre along X and Z, where the heights are, with smaller versions. Slopes and not
-/// directions, as the mean of slopes is the slope of the whole.
-pub fn of_slopes(field: &Field) -> Image {
+/// How much the ground rises a metre along X and Z, in a square from there on, where the heights are, with smaller
+/// versions. Slopes and not directions, as the mean of slopes is the slope of the whole.
+pub fn slopes_from(field: &Field, from: UVec2, side: u32) -> Vec<u8> {
     let cells = field.cells as i32;
     let step = field.step();
-    let mut side = cells as usize + 1;
+    let mut side = side as usize;
     let mut last: Vec<Vec2> = (0..side * side)
         .into_par_iter()
         .map(|index| {
-            let (x, z) = ((index % side) as i32, (index / side) as i32);
+            let IVec2 { x, y: z } =
+                from.as_ivec2() + ivec2((index % side) as i32, (index / side) as i32);
             let rise = vec2(
                 field.height(x + 1, z) - field.height(x - 1, z),
                 field.height(x, z + 1) - field.height(x, z - 1),
@@ -216,15 +229,13 @@ pub fn of_slopes(field: &Field) -> Image {
         })
         .collect();
     let mut texels: Vec<u8> = Vec::new();
-    let mut levels = 0;
     loop {
         let halves: Vec<[f16; 2]> = (last.par_iter())
             .map(|slope| slope.to_array().map(f16::from_f32))
             .collect();
         texels.extend_from_slice(bytemuck::cast_slice(&halves));
-        levels += 1;
         if side == 1 {
-            break;
+            return texels;
         }
         let half = side / 2;
         last = (0..half * half)
@@ -237,8 +248,12 @@ pub fn of_slopes(field: &Field) -> Image {
             .collect();
         side = half;
     }
+}
+
+pub fn of_slopes(field: &Field) -> Image {
     let side = field.cells + 1;
-    let mut slopes = picture(side, 1, levels, texels, TextureFormat::Rg16Float);
+    let texels = slopes_from(field, UVec2::ZERO, side);
+    let mut slopes = picture(side, 1, versions(side), texels, TextureFormat::Rg16Float);
     slopes.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         mipmap_filter: ImageFilterMode::Linear,
         ..ImageSamplerDescriptor::linear()

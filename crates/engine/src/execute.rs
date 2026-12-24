@@ -173,6 +173,7 @@ fn waits(world: &mut World, command: &Command) -> bool {
         }
         Command::Scripts {} | Command::Connections {} => !script::checked(world),
         Command::Preview { file } => !preview::ready(world, file),
+        Command::Sculpt { id, .. } => terrain::waits(world, *id),
         _ => false,
     }
 }
@@ -289,7 +290,13 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         | Command::Revert { .. }
         | Command::Reparent { .. }
         | Command::Batch { .. } => edit::perform(world, &command, gesture),
-        Command::Sculpt { .. } => Err(CommandError::BadValue("sculpting is on its way".into())),
+        Command::Sculpt {
+            id,
+            brush,
+            along,
+            radius,
+            strength,
+        } => terrain::sculpt(world, id, brush, &along, radius, strength, gesture),
         Command::Undo {} => edit::undo(world),
         Command::Redo {} => edit::redo(world),
         Command::Play {} => go(world, Order::Play),

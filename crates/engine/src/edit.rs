@@ -17,6 +17,7 @@ use crate::mode::Game;
 use crate::scene::SceneFile;
 use crate::script::Project;
 use crate::signal;
+use crate::terrain::{self, Squares};
 
 /// An entity as people and agents made it.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,29 +42,39 @@ pub enum Saved {
 /// Entities by id; `None` for one that is not there.
 pub type Records = BTreeMap<Id, Option<Saved>>;
 
+/// What an edit changes, as it is before or after it.
+#[derive(Clone, Default, PartialEq)]
+pub struct State {
+    pub records: Records,
+    /// Of the pictures of terrains.
+    pub ground: Squares,
+}
+
 struct Edit {
-    before: Records,
-    after: Records,
+    before: State,
+    after: State,
 }
 
 impl Edit {
     /// `None` if nothing changed.
-    fn new(before: Records, mut after: Records) -> Option<Self> {
+    fn new(mut before: State, mut after: State) -> Option<Self> {
         // Made and unmade within one edit.
-        after.retain(|id, record| record.is_some() || before[id].is_some());
-        let before: Records = before
-            .into_iter()
-            .filter(|(id, _)| after.contains_key(id))
-            .collect();
+        let was_there = |id: &Id| before.records[id].is_some();
+        (after.records).retain(|id, record| record.is_some() || was_there(id));
+        (before.records).retain(|id, _| after.records.contains_key(id));
         (before != after).then_some(Self { before, after })
     }
 
     /// Both as one.
     fn then(mut self, next: Self) -> Option<Self> {
-        for (id, record) in next.before {
-            self.before.entry(id).or_insert(record);
+        for (id, record) in next.before.records {
+            self.before.records.entry(id).or_insert(record);
         }
-        self.after.extend(next.after);
+        for (place, square) in next.before.ground {
+            self.before.ground.entry(place).or_insert(square);
+        }
+        self.after.records.extend(next.after.records);
+        self.after.ground.extend(next.after.ground);
         Self::new(self.before, self.after)
     }
 }
@@ -414,6 +425,16 @@ pub fn carry_out(
     command: &Command,
     gesture: Option<Gesture>,
 ) -> Result<Reply, CommandError> {
+    let (reply, before, after) = change(world, command)?;
+    record(world, before, after, gesture);
+    Ok(reply)
+}
+
+/// Carries out an edit without noting it: the answer, and the entities before and after it.
+pub fn change(
+    world: &mut World,
+    command: &Command,
+) -> Result<(Reply, Records, Records), CommandError> {
     // Out of the world while the draft reads files into it.
     let mut templates = std::mem::take(&mut *world.resource_mut::<Templates>());
     let drafted = draft(world, command, &mut templates);
@@ -444,8 +465,7 @@ pub fn carry_out(
         }
     }
     apply(world, &after);
-    record(world, before, after, gesture);
-    Ok(reply)
+    Ok((reply, before, after))
 }
 
 type Drafted = (Reply, BTreeMap<Id, Option<Record>>, u64);
@@ -480,8 +500,16 @@ fn draft(
     Ok((reply, draft.changed, draft.next))
 }
 
-/// Notes a change that is already in the world.
+/// Notes a change of entities that is already in the world.
 pub fn record(world: &mut World, before: Records, after: Records, gesture: Option<Gesture>) {
+    let [before, after] = [before, after].map(|records| State {
+        records,
+        ..default()
+    });
+    note(world, before, after, gesture);
+}
+
+pub fn note(world: &mut World, before: State, after: State, gesture: Option<Gesture>) {
     let edits = world.resource::<Game>().mode() == Mode::Edit;
     let mut history = world.resource_mut::<History>();
     if edits && history.gesture != gesture {
@@ -506,21 +534,22 @@ pub fn undo(world: &mut World) -> Result<Reply, CommandError> {
 
 pub fn redo(world: &mut World) -> Result<Reply, CommandError> {
     travel(world, |history| {
-        let records = history.edits.get(history.done)?.after.clone();
+        let state = history.edits.get(history.done)?.after.clone();
         history.done += 1;
-        Some(records)
+        Some(state)
     })
 }
 
 fn travel(
     world: &mut World,
-    records: fn(&mut History) -> Option<Records>,
+    state: fn(&mut History) -> Option<State>,
 ) -> Result<Reply, CommandError> {
     let mut history = world.resource_mut::<History>();
-    let records = records(&mut history).ok_or(CommandError::NoHistory)?;
+    let state = state(&mut history).ok_or(CommandError::NoHistory)?;
     history.gesture = None;
     history.revision += 1;
-    apply(world, &records);
+    apply(world, &state.records);
+    terrain::put(world, &state.ground);
     Ok(Reply::Done)
 }
 
