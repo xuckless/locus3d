@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use avian3d::prelude::{ColliderOf, PhysicsSystems, RigidBody, SpatialQuery, SpatialQueryFilter};
 use bevy::ecs::system::SystemState;
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::reflect::TypeRegistry;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures::check_ready};
@@ -25,9 +26,10 @@ use crate::ids::{Ids, SceneId, owner};
 use crate::mode::{self, Game};
 use crate::model::ASSETS;
 use crate::origin::Origin;
-use crate::script::{self, Project, inside};
+use crate::script::{Project, inside};
+use crate::senses::{self, Presence};
 use crate::terrain::scatter::Chance;
-use crate::{Screen, TICK_HZ, cameras, follow, server, signal};
+use crate::{Screen, TICK_HZ, cameras, server, signal, strike};
 use file::{ENDINGS, Head, Samples};
 use mix::{Heard, Mixer};
 
@@ -153,6 +155,8 @@ fn all(project: &Path) -> Vec<String> {
 /// A sound of an entity, or one of none.
 struct Playing {
     owner: Option<Entity>,
+    /// Who made it, if that is not its owner.
+    by: Option<Entity>,
     sound: Sound,
     state: State,
     /// Another one each time it begins.
@@ -193,9 +197,23 @@ enum Loading {
     Failed,
 }
 
+/// What others can hear of one with a `Presence`.
+pub struct Noise {
+    key: u64,
+    tick: u64,
+    pub maker: Id,
+    /// In the world.
+    pub at: DVec3,
+    /// How far it is heard by what it is and how loud, in metres.
+    pub reach: f32,
+    pub muffles: bool,
+}
+
 #[derive(Resource, Default)]
 pub struct Sounds {
     playing: Vec<Playing>,
+    /// Those of the last `senses::EVERY` ticks, as each one listens only so often.
+    noises: Vec<Noise>,
     known: BTreeMap<String, Known>,
     /// How many began in this game.
     begun: u64,
@@ -220,8 +238,8 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             FixedPostUpdate,
             tick.after(PhysicsSystems::Last)
-                .after(follow::follow)
-                .before(script::deliver),
+                .after(strike::strike)
+                .before(senses::notice),
         )
         .add_systems(Last, hear);
 }
@@ -230,6 +248,7 @@ impl Playing {
     fn new(owner: Option<Entity>, sound: Sound) -> Self {
         Self {
             owner,
+            by: None,
             sound,
             state: State::Silent,
             key: 0,
@@ -280,6 +299,10 @@ impl Sounds {
         one.muffled = f32::NAN;
     }
 
+    pub fn noises(&self) -> &[Noise] {
+        &self.noises
+    }
+
     pub fn is_heard(&self) -> bool {
         self.playing.iter().any(|one| one.state == State::Plays)
     }
@@ -292,8 +315,15 @@ fn tick(world: &mut World) {
         follow_entities(world, &mut sounds, &mut playing);
         let ear = ear(world);
         let mut ended = Vec::new();
+        let tick = world.resource::<Game>().tick();
+        let noises = &mut sounds.noises;
+        noises.retain(|noise| noise.tick + senses::EVERY > tick);
         for one in playing.iter_mut().filter(|one| one.state == State::Plays) {
             listen(world, ear, one);
+            if let Some(noise) = noise(world, one, tick) {
+                noises.retain(|other| other.key != noise.key);
+                noises.push(noise);
+            }
             one.clock += f64::from(one.pitch()) / TICK_HZ;
             if one.sound.looped {
                 one.clock %= one.length;
@@ -359,14 +389,15 @@ fn ear(world: &mut World) -> Option<GlobalTransform> {
     Some(cameras::place(world, camera))
 }
 
+/// What is left of the loudness behind a wall.
+pub const THROUGH: f32 = 0.45;
+
 /// How one is heard from there.
 fn listen(world: &mut World, ear: Option<GlobalTransform>, one: &mut Playing) {
     /// Walls are looked for every so many ticks.
     const LOOKS: u64 = 6;
     /// How long it takes to be heard that one came between, in seconds.
     const EASES: f32 = 0.2;
-    /// What is left of the loudness behind one.
-    const THROUGH: f32 = 0.45;
     if let Some(owner) = one.owner {
         one.at = cameras::place(world, owner).translation();
     }
@@ -400,27 +431,58 @@ fn listen(world: &mut World, ear: Option<GlobalTransform>, one: &mut Playing) {
     one.loudness = loudness * (1.0 + (THROUGH - 1.0) * one.muffled);
 }
 
-/// Whether something that stands still is between. What moves, such as the character before its camera, is no wall.
+/// What others can hear of it now. Whose it is: that of the nearest one with a `Presence`, from who made it upwards.
+fn noise(world: &World, one: &Playing, tick: u64) -> Option<Noise> {
+    let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
+    let maker = std::iter::successors(one.owner.or(one.by), above)
+        .find(|entity| world.get::<Presence>(*entity).is_some())?;
+    let reach = one.sound.reach * one.sound.volume;
+    (reach > 0.0).then_some(Noise {
+        key: one.key,
+        tick,
+        maker: world.get::<SceneId>(maker)?.0,
+        at: one.at.as_dvec3() + world.resource::<Origin>().0.as_dvec3(),
+        reach,
+        muffles: one.sound.muffles,
+    })
+}
+
 fn is_behind(world: &mut World, ear: Vec3, one: &Playing) -> bool {
-    /// It may lie on the floor, or hang on a wall.
-    const BESIDE: f32 = 0.2;
-    let way = one.at - ear;
-    let Ok(towards) = Dir3::new(way) else {
-        return false;
-    };
     let mut state = SystemState::<SpatialQuery>::new(world);
     let world = &*world;
     let bodies = state.get(world).expect("the engine has physics");
     let own = one.owner.and_then(|entity| owner(world, entity));
+    is_wall_between(
+        world,
+        &bodies,
+        &SpatialQueryFilter::default(),
+        [ear, one.at],
+        own,
+    )
+}
+
+/// Whether something that stands still is between an ear and what one of `own` makes heard. What moves, such as the character
+/// before its camera, is no wall.
+pub fn is_wall_between(
+    world: &World,
+    bodies: &SpatialQuery,
+    all: &SpatialQueryFilter,
+    [ear, at]: [Vec3; 2],
+    own: Option<Id>,
+) -> bool {
+    /// It may lie on the floor, or hang on a wall.
+    const BESIDE: f32 = 0.2;
+    let way = at - ear;
+    let Ok(towards) = Dir3::new(way) else {
+        return false;
+    };
     let is_wall = |entity| {
         let body = world.get::<ColliderOf>(entity);
         let body = body.and_then(|of| world.get::<RigidBody>(of.body));
         body.is_some_and(RigidBody::is_static) && (own.is_none() || owner(world, entity) != own)
     };
-    let all = SpatialQueryFilter::default();
     let reach = way.length() - BESIDE;
-    (reach > 0.0)
-        && (bodies.cast_ray_predicate(ear, towards, reach, true, &all, &is_wall)).is_some()
+    (reach > 0.0) && (bodies.cast_ray_predicate(ear, towards, reach, true, all, &is_wall)).is_some()
 }
 
 /// Once a frame: lets those hear it who can.
@@ -543,7 +605,8 @@ fn load(world: &mut World, waits: bool) {
     }
 }
 
-/// Plays a file once: at a place, or without one everywhere alike. `with` are fields of a `Sound`.
+/// Plays a file once: at a place, or without one everywhere alike. `with` are fields of a `Sound`, and in `by` the id of who
+/// makes it.
 pub fn play(
     world: &mut World,
     file: String,
@@ -554,6 +617,17 @@ pub fn play(
     if mode == Mode::Edit {
         return Err(CommandError::WrongMode(mode));
     }
+    let mut with = with.clone();
+    let by = with.as_object_mut().and_then(|with| with.remove("by"));
+    let by = by.map(serde_json::from_value::<Id>).transpose();
+    let by = by.map_err(|error| CommandError::BadValue(format!("by: {error}")))?;
+    let find = |id: Id| {
+        world
+            .resource::<Ids>()
+            .get(id)
+            .ok_or(CommandError::NoEntity(id))
+    };
+    let by = by.map(find).transpose()?;
     let registry = world.resource::<AppTypeRegistry>().clone();
     let given = match with {
         Value::Null => "{}".into(),
@@ -571,7 +645,7 @@ pub fn play(
     world.resource_scope(|world, mut sounds: Mut<Sounds>| {
         (sounds.know(&project, &sound.file).head.clone()).map_err(CommandError::BadValue)?;
         let mut one = Playing::new(None, sound);
-        one.at = at.unwrap_or_default();
+        (one.at, one.by) = (at.unwrap_or_default(), by);
         sounds.begin(world, &mut one);
         sounds.playing.push(one);
         Ok(())
@@ -600,7 +674,7 @@ pub fn hears(world: &mut World, entity: Entity, signal: &str, data: &Value) {
             sound.volume *= speed.map_or(1.0, |speed| (speed / HARD).min(1.0)) as f32;
             sound.looped = false;
             let mut one = Playing::new(None, sound);
-            one.at = at;
+            (one.at, one.by) = (at, Some(entity));
             sounds.begin(world, &mut one);
             playing.push(one);
         } else if let Some(one) = playing.iter_mut().find(|one| one.owner == Some(entity)) {
