@@ -7,6 +7,7 @@ mod android;
 pub mod animation;
 pub mod author;
 pub mod behaviour;
+pub mod bones;
 mod brush;
 mod cameras;
 mod catch;
@@ -241,7 +242,7 @@ impl Plugin for EnginePlugin {
                 signal::plugin,
                 (instance::plugin, cells::plugin),
                 (
-                    (model::plugin, levels::plugin),
+                    (model::plugin, bones::plugin, levels::plugin),
                     material::plugin,
                     animation::plugin,
                     (animation::pose::plugin, animation::posing::plugin),

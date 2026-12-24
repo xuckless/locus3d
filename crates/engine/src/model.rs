@@ -25,6 +25,7 @@ use locus_protocol::{Components, Id};
 use serde_json::{Value, json};
 
 use crate::animation::{self, Clip};
+use crate::bones::{Bones, Skeleton};
 use crate::edit::{Record, Records, Saved, complete};
 use crate::ids::{Ids, SceneId};
 use crate::instance::{self, Inner, Source, Templates};
@@ -140,6 +141,7 @@ pub fn is_model(name: &str) -> bool {
 pub struct Read {
     pub records: Records,
     pub clips: Vec<Arc<Clip>>,
+    pub skeleton: Option<Arc<Skeleton>>,
     /// What it calls its materials.
     pub materials: Vec<String>,
     /// The files it needs beside it, by their paths in the project.
@@ -184,6 +186,10 @@ pub fn read(name: &str, source: Source) -> Result<Read, String> {
     let keys: HashMap<usize, Id> = (nodes.iter())
         .map(|node| (node.node.index(), node.key))
         .collect();
+    let skeleton = Skeleton::read(
+        &gltf,
+        nodes.iter().map(|node| (node.node.index(), node.key)),
+    );
     for Node { node, key, parent } in nodes {
         let (translation, rotation, scale) = node.transform().decomposed();
         let place = json!({"translation": translation, "rotation": rotation, "scale": scale});
@@ -213,6 +219,7 @@ pub fn read(name: &str, source: Source) -> Result<Read, String> {
     Ok(Read {
         records,
         clips: animation::read(source.project, file, &bytes, &gltf, key)?,
+        skeleton,
         materials: (gltf.materials().filter_map(|material| material.name()))
             .map(str::to_owned)
             .collect(),
@@ -320,7 +327,7 @@ pub fn plugin(app: &mut App) {
         .add_observer(|model: On<Remove<Model>>, mut commands: Commands| {
             commands
                 .entity(model.entity)
-                .try_remove::<(Look, Loading)>();
+                .try_remove::<(Look, Loading, Bones)>();
         })
         .add_systems(
             PreUpdate,
@@ -570,6 +577,11 @@ fn dress(world: &mut World, model: Id, entity: Entity, look: &Handle<Gltf>) {
         return;
     };
     let nodes = nodes_of(world, model, entity);
+    let file = name_of(path);
+    if let Some(skeleton) = world.resource::<Templates>().skeleton(&file) {
+        let bones = Bones::new(skeleton, |key| nodes.get(&key).copied());
+        world.entity_mut(entity).insert(bones);
+    }
     let old: Vec<Entity> = (nodes.values())
         .flat_map(|node| world.get::<Children>(*node).into_iter().flatten())
         .copied()

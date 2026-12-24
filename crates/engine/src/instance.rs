@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::animation::Clip;
 use crate::author::Authored;
+use crate::bones::Skeleton;
 use crate::cells;
 use crate::edit::{self, History, Record, Records, Saved};
 use crate::ids::{Ids, SceneId};
@@ -159,6 +160,8 @@ struct Template {
     files: BTreeSet<String>,
     /// A model's animations.
     clips: Vec<Arc<Clip>>,
+    /// A model's bones.
+    skeleton: Option<Arc<Skeleton>>,
     /// What a model calls its materials.
     materials: Vec<String>,
     /// Keeps what a model looks like loaded while the scene may need it.
@@ -202,6 +205,11 @@ impl Templates {
     /// The animations of a file, if it is in use.
     pub fn clips(&self, file: &str) -> Option<&[Arc<Clip>]> {
         Some(&self.read.get(file)?.clips)
+    }
+
+    /// The bones of a model's file, if it is in use and has any.
+    pub fn skeleton(&self, file: &str) -> Option<Arc<Skeleton>> {
+        self.read.get(file)?.skeleton.clone()
     }
 
     /// What a model's file calls its materials, if it is in use.
@@ -303,7 +311,7 @@ impl Templates {
             self.stamps.insert(file.into(), stamp(source.project, file));
             let within = |error| format!("{}: {error}", above.join(" > "));
             let mut files = BTreeSet::from([file.to_owned()]);
-            let (records, clips, materials, look) = if model::is_model(file) {
+            let (records, clips, skeleton, materials, look) = if model::is_model(file) {
                 let model = model::read(file, source).map_err(within)?;
                 for beside in model.beside {
                     let stamp = stamp(source.project, &beside);
@@ -313,6 +321,7 @@ impl Templates {
                 (
                     model.records,
                     model.clips,
+                    model.skeleton,
                     model.materials,
                     Some(model.look),
                 )
@@ -321,7 +330,7 @@ impl Templates {
                 let records = (text.map_err(|error| error.to_string()))
                     .and_then(|text| scene::from_text(&text, source.kinds, source.registry, 0))
                     .map_err(within)?;
-                (records, Vec::new(), Vec::new(), None)
+                (records, Vec::new(), None, Vec::new(), None)
             };
             let has_cells = |saved: &Option<Saved>| matches!(saved, Some(Saved::Own(record)) if record.components.contains_key("Cells"));
             if records.values().any(has_cells) {
@@ -352,6 +361,7 @@ impl Templates {
                 records: placed.map(part).collect(),
                 files,
                 clips,
+                skeleton,
                 materials,
                 _look: look.clone(),
                 moved: BTreeMap::new(),
