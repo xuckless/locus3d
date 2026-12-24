@@ -102,7 +102,10 @@ fn all_that_the_guide_shows_works() {
         }
         let blocks = blocks(&guide);
         let kinds: Vec<&str> = blocks.iter().map(|(kind, _)| *kind).collect();
-        assert_eq!(kinds, ["sh", "sh", "bsn", "json", extension, "sh", "jsonl"]);
+        assert_eq!(
+            kinds,
+            ["sh", "sh", "bsn", "json", "json", extension, "sh", "jsonl"]
+        );
         for (kind, code) in blocks {
             match kind {
                 "sh" => {

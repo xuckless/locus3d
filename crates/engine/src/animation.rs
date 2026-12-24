@@ -20,6 +20,8 @@ use locus_protocol::{Animation as About, Components, Id};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::cameras::{place, place_below};
+use crate::character::{self, Drive, Steer};
 use crate::graph::{self, AnimationGraph, Graph, Graphs, Layer, Point, State, Transition};
 use crate::ids::SceneId;
 use crate::instance::{self, Templates};
@@ -61,7 +63,8 @@ pub enum RootMotion {
     /// The mesh goes it, and the entity stays.
     #[default]
     Mesh,
-    /// The entity goes it, a body by its velocity, and turns with it. Up and down stay with the mesh.
+    /// The entity goes it, a body by its velocity, and turns with it. On a `Character` or below one, that walks it: its
+    /// `Steer` is driven. Up and down stay with the mesh.
     Entity,
     /// Nobody by itself: the `velocity` and `turn` of `AnimationState` tell it, for a script or a controller to use.
     Told,
@@ -489,19 +492,6 @@ impl Root<'_> {
     }
 }
 
-/// The product of the places from a node up to below `top`, or to the world.
-pub fn place_below(world: &World, node: Entity, top: Option<Entity>) -> Affine3A {
-    let mut place = Affine3A::IDENTITY;
-    let mut next = Some(node).filter(|node| Some(*node) != top);
-    while let Some(node) = next {
-        let local = world.get::<Transform>(node).copied().unwrap_or_default();
-        place = local.compute_affine() * place;
-        let above = world.get::<ChildOf>(node).map(ChildOf::parent);
-        next = above.filter(|above| Some(*above) != top);
-    }
-    place
-}
-
 /// An `Animation` as a graph: a state for each name that still plays, and a way to the one that is to.
 fn graph_of(animation: &Animation, now: &AnimationState) -> Graph {
     let playing = now.layers.iter().flat_map(|layer| &layer.playing);
@@ -565,7 +555,11 @@ pub fn play(world: &mut World) {
                 Err(_) => continue,
             },
         };
-        let values = graph.values(&given.parameters);
+        let mut values = graph.values(&given.parameters);
+        if let Some(stance) = character::above(world, entity).and_then(|walker| world.get(walker)) {
+            let measured = graph.character.iter();
+            values.extend(measured.map(|(name, what)| (name.clone(), what.of(stance))));
+        }
         let file = instance::file_at(world, entity).unwrap_or_default();
         let nodes = model::nodes_of(world, id, entity);
         let casts = advance(
@@ -768,10 +762,10 @@ fn advance(
         casts.push(each.filter(|cast| cast.weight > 0.0).collect());
     }
     let step = step as f32;
-    now.velocity = place_below(world, entity, None).transform_vector3(way) / step;
+    let ways = place(world, entity).affine();
+    now.velocity = ways.transform_vector3(way) / step;
     now.turn = turn / step;
     if moves {
-        ease(world, entity);
         go(world, entity, now, way, turn);
     }
     for (event, action) in heard {
@@ -791,6 +785,15 @@ pub fn ease(world: &mut World, entity: Entity) {
 
 /// Moves an entity by the root motion of a tick.
 fn go(world: &mut World, entity: Entity, now: &AnimationState, way: Vec3, turn: f32) {
+    let walker = character::above(world, entity);
+    if let Some(mut steer) = walker.and_then(|walker| world.get_mut::<Steer>(walker)) {
+        steer.drive = Some(Drive {
+            velocity: now.velocity,
+            turn: now.turn,
+        });
+        return;
+    }
+    ease(world, entity);
     let mut entity = world.entity_mut(entity);
     if entity
         .get::<RigidBody>()
@@ -822,7 +825,7 @@ fn root<'a>(
     let above = world.get::<ChildOf>(live)?.parent();
     let above = match above == entity {
         true => Affine3A::IDENTITY,
-        false => place_below(world, above, Some(entity)),
+        false => place_below(world, above, Some(entity)).affine(),
     };
     Some(Root {
         clip,

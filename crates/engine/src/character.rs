@@ -26,6 +26,8 @@ const TICK: f32 = 1.0 / TICK_HZ as f32;
 #[type_path = "locus"]
 #[require(
     Transform,
+    // For the model below it.
+    Visibility,
     Solid,
     Steer,
     Stance,
@@ -98,6 +100,19 @@ pub struct Steer {
     pub jump: bool,
     /// It stands up again when this is false and there is room.
     pub crouch: bool,
+    /// On the ground this goes before `go`, for one tick: how the root motion of an animation, or a script, moves it.
+    pub drive: Option<Drive>,
+}
+
+/// A way that is given, and not one that it gets to by its own speed.
+#[derive(Reflect, Clone, Debug, Default)]
+#[reflect(Default)]
+#[type_path = "locus"]
+pub struct Drive {
+    /// Metres a second along the axes of the world. Up and down are the ground's.
+    pub velocity: Vec3,
+    /// Radians a second to the left.
+    pub turn: f32,
 }
 
 /// How a `Character` is after the last tick: all that the next one goes on from.
@@ -212,6 +227,13 @@ fn all(world: &mut World) -> Vec<Entity> {
     all.into_iter().map(|(_, entity)| entity).collect()
 }
 
+/// The character that an entity is, or is below.
+pub fn above(world: &World, entity: Entity) -> Option<Entity> {
+    let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
+    let mut line = std::iter::successors(Some(entity), above);
+    line.find(|entity| world.get::<Character>(*entity).is_some())
+}
+
 /// Its own parts, which are nothing it could bump into.
 pub fn others(world: &World, entity: Entity) -> SpatialQueryFilter {
     let own = world
@@ -298,6 +320,7 @@ fn walk(world: &mut World, space: &mut SystemState<MoveAndSlide>) {
         let mut entity = world.entity_mut(entity);
         if let Some(mut steer) = entity.get_mut::<Steer>() {
             steer.jump = false;
+            steer.drive = None;
         }
         if let Some(mut stance) = entity.get_mut::<Stance>() {
             *stance = went.stance;
@@ -402,6 +425,7 @@ impl Walker<'_, '_, '_> {
                 .get(locus_protocol::Id(ground.entity));
             body.map_or(Vec3::ZERO, |body| self.ride(body, self.under(at)).0 / TICK)
         });
+        let drive = steer.drive.as_ref().filter(|_| stood);
         let jumps = stance.wants_jump > 0 && (stood || stance.may_jump > 0);
         let mut velocity = stance.velocity;
         // What it wants, whatever is in the way.
@@ -413,7 +437,10 @@ impl Walker<'_, '_, '_> {
                 } else {
                     speed
                 };
-                velocity = (velocity.with_y(0.0)).move_towards(wish * speed, acceleration * TICK);
+                velocity = match drive {
+                    Some(drive) => drive.velocity.with_y(0.0),
+                    None => (velocity.with_y(0.0)).move_towards(wish * speed, acceleration * TICK),
+                };
                 pushing = velocity;
                 let went = self.go(at, velocity, ground.normal);
                 at = went.0;
@@ -459,7 +486,9 @@ impl Walker<'_, '_, '_> {
         let near = self.near(at);
         let pushes = self.pushes(&near, pushing);
         let mut yaw = place.rotation.to_euler(EulerRot::YXZ).0;
-        if wish != Vec3::ZERO {
+        if let Some(drive) = drive {
+            yaw += drive.turn * TICK;
+        } else if wish != Vec3::ZERO {
             let left = angle(f32::atan2(-wish.x, -wish.z) - yaw);
             let most = turn_speed.to_radians() * TICK;
             yaw += left.clamp(-most, most);

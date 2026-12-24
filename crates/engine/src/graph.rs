@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use crate::animation::RootMotion;
+use crate::character::Stance;
 use crate::instance::{Stamp, stamp};
 use crate::script::{Project, inside};
 
@@ -47,8 +48,34 @@ pub struct Graph {
     pub parameters: BTreeMap<String, f32>,
     /// Those that go back to that value once a tick has seen them, such as "strike".
     pub once: BTreeSet<String>,
+    /// Those that are measured, in every tick, on the `Character` that the model is on or below.
+    pub character: BTreeMap<String, Measure>,
     /// Each covers those before it, on its bones.
     pub layers: Vec<Layer>,
+}
+
+/// What a character's `Stance` tells.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub enum Measure {
+    /// Along the ground, in metres a second: how fast it really gets on.
+    Speed,
+    /// Up, in metres a second; below 0 it falls.
+    Rise,
+    /// 1 in the air, 0 on the ground.
+    Airborne,
+    /// 1 or 0.
+    Crouching,
+}
+
+impl Measure {
+    pub fn of(self, stance: &Stance) -> f32 {
+        match self {
+            Self::Speed => stance.velocity.with_y(0.0).length(),
+            Self::Rise => stance.velocity.y,
+            Self::Airborne => f32::from(stance.ground.is_none()),
+            Self::Crouching => f32::from(stance.crouching),
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -165,8 +192,7 @@ impl Graph {
         if self.layers.is_empty() {
             return Err("it has no layers".into());
         }
-        self.once
-            .iter()
+        (self.once.iter().chain(self.character.keys()))
             .try_for_each(|name| self.check_parameter(name))?;
         for (index, layer) in self.layers.iter().enumerate() {
             let within = |error| format!("layer {:?}: {error}", layer.name);

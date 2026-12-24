@@ -111,7 +111,34 @@ An action that walks away from its place has root motion: with `"root_motion": "
 
 Moments of an action that have names, pose markers in Blender, are signals of the entity: a marker "footstep" calls what its `Connections` say for "footstep", with `{"action": "Walk"}` as data. Of mixed actions the strongest tells its own.
 
-`{"Feet": {}}` beside the `Model` puts its feet on uneven ground: each on the `Solid` below it, up to `reach` metres above or below the entity, turned to the slope, the hips lowered as far as they have to. The entity's place is the level ground of the animations. It finds the bones of a Rigify rig; name the `hips` and `legs` of any other.
+`{"Feet": {}}` beside the `Model` puts its feet on uneven ground: each on the `Solid` below it, up to `reach` metres above or below the entity, turned to the slope, the hips lowered as far as they have to. The entity's place is the level ground of the animations. It finds the bones of Rigify and CloudRig characters; name the `legs` of any other.
+
+### A character that walks
+
+The controller is on one entity, `{"Character": {}, "Solid": {"Of": {"Capsule": {"radius": 0.4, "length": 1.0}}}}`, and the model on a child of it, `{"Model": "models/hero.glb", "AnimationGraph": {"file": "animations/hero.json"}, "Feet": {}, "Transform": {"translation": [0, -0.91, 0]}}`: as far below as the middle of the capsule is above the ground. Scripts steer the parent as if there were no model.
+
+`character` in the graph's file has the engine set parameters in every tick by what the character really does: `Speed` along the ground and `Rise` in metres a second, `Airborne` and `Crouching` 1 or 0. No script is needed for this:
+
+```json
+{
+  "parameters": {"speed": 0, "air": 0},
+  "character": {"speed": "Speed", "air": "Airborne"},
+  "layers": [{
+    "states": [
+      {"name": "Move", "along": ["speed"], "actions": [{"action": "Idle", "at": [0]}, {"action": "Walk", "at": [1.5]}, {"action": "Run", "at": [4]}]},
+      {"name": "Air", "actions": [{"action": "Fall"}]},
+      {"name": "Land", "actions": [{"action": "Land"}], "looped": false}
+    ],
+    "transitions": [
+      {"to": "Air", "when": {"air": {"above": 0}}},
+      {"from": "Air", "to": "Land", "when": {"air": {"below": 1}}, "fade": 0.1},
+      {"from": "Land", "to": "Move", "after": 0.7}
+    ]
+  }]
+}
+```
+
+Give `at` the speed that each action was made for, or the feet slide. An action with `"root_motion": "Entity"` walks the character while it stands on the ground, before what `go` says; walls and steps count as ever. A script does the same with `drive` in the `Steer`: `{"velocity": [0, 0, -3], "turn": 0}`, for one tick, along the axes of the world.
 
 ## Scripts
 

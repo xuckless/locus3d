@@ -20,9 +20,15 @@ def lies_at(bone, other):
     return all(abs(a - b) < 1e-3 for row in pairs for a, b in zip(*row))
 
 
-def parents(bones):
+# Of the size of a skeleton: how long a bone is at least that others are hung on by where it lies, and how near an end is.
+LIMB = 0.05
+NEAR = 0.005
+
+
+def parents(bones, skins):
     """The parent of each bone among these alone, or None; parents come first. In a control rig a thigh often hangs on a
-    bone that controls the hip, and not on the one that deforms it, though both lie in the same place."""
+    bone that controls the hip, and not on the one that deforms it, though both lie in the same place. `skins` are the names
+    of those that a mesh hangs on."""
     bones = dict.fromkeys(bones)
     stands_for = {}
     found = {}
@@ -37,8 +43,44 @@ def parents(bones):
             if parent and not line:
                 found[bone] = parent
                 break
+    join(found, [bone for bone in bones if bone.name in skins])
     names = {bone.name: parent and parent.name for bone, parent in found.items()}
     return {name: names[name] for name in sorted(names, key=lambda name: depth(names, name))}
+
+
+def join(found, skins):
+    """Makes one piece of a skeleton whose parts only controls hold together: a foot goes on the shin that ends where it
+    begins, and what is left over on the nearest limb. It changes no pose, but what bends a leg has to find it whole."""
+    ends = [end for bone in found for end in (bone.head_local, bone.tail_local)]
+    size = max((max(axis) - min(axis) for axis in zip(*ends)), default=0)
+    limbs = [bone for bone in skins if bone.length >= size * LIMB]
+
+    def line(bone):
+        while bone:
+            yield bone
+            bone = found[bone]
+
+    for bone in found:
+        for limb in limbs:
+            # Not on one that is beside what the rig itself says.
+            if (limb.tail_local - bone.head_local).length < size * NEAR and bone not in line(limb):
+                if found[bone] is None or found[bone] in line(limb):
+                    found[bone] = limb
+    parts = {}
+    for bone in found:
+        parts.setdefault(list(line(bone))[-1], []).append(bone)
+    whole, *rest = sorted(parts, key=lambda top: -sum(bone.length for bone in parts[top])) or [None]
+    held = [bone for bone in parts.get(whole, ()) if bone in limbs]
+    for top in rest if held else ():
+        found[top] = min(held, key=lambda limb: distance(top.head_local, limb))
+        held += [bone for bone in parts[top] if bone in limbs]
+
+
+def distance(point, bone):
+    """From a point to the line of a bone."""
+    way = bone.tail_local - bone.head_local
+    along = (point - bone.head_local).dot(way) / max(way.length_squared, 1e-12)
+    return (bone.head_local + way * min(max(along, 0), 1) - point).length
 
 
 def depth(names, name):

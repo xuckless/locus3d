@@ -152,9 +152,14 @@ pub fn put(world: &mut World, entity: Entity, to: Transform) {
 
 /// Where an entity is in the world, by the Transforms as they are now. Bevy works its own answer out late in each frame.
 pub fn place(world: &World, entity: Entity) -> GlobalTransform {
+    place_below(world, entity, None)
+}
+
+/// Where an entity is, as one that it is below sees it.
+pub fn place_below(world: &World, entity: Entity, top: Option<Entity>) -> GlobalTransform {
     let mut place = GlobalTransform::IDENTITY;
     let mut above = Some(entity);
-    while let Some(entity) = above {
+    while let Some(entity) = above.filter(|above| Some(*above) != top) {
         if let Some(transform) = world.get::<Transform>(entity) {
             place = *transform * place;
         }

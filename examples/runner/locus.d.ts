@@ -134,10 +134,11 @@ declare module "locus" {
   export type Connection = { signal: string; target: number; function: string };
   export type Connections = Array<Connection>;
   export type DirectionalLight = { color: Color; illuminance: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number };
-  export type Feet = { hips: string; legs: Array<Leg>; reach: number; steepest: number };
+  export type Drive = { velocity: Vec3; turn: number };
+  export type Feet = { legs: Array<Leg>; reach: number; steepest: number };
   export type Follow = { target: number; height: number; distance: number; turned_by: string; lowest: number; highest: number; room: number; lag: number };
   export type Foothold = { height: number; normal: Vec3 };
-  export type Footing = Array<Foothold>;
+  export type Footing = { place: null | number; feet: Array<Foothold> };
   export type Ground = { entity: number; point: Vec3; normal: Vec3 };
   export type Hsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Hsva = { hue: number; saturation: number; value: number; alpha: number };
@@ -166,7 +167,7 @@ declare module "locus" {
   export type SpotLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number; outer_angle: number; inner_angle: number };
   export type Srgba = { red: number; green: number; blue: number; alpha: number };
   export type Stance = { velocity: Vec3; ground: null | Ground; crouching: boolean; may_jump: number; wants_jump: number };
-  export type Steer = { go: Vec2; heading: number; jump: boolean; crouch: boolean };
+  export type Steer = { go: Vec2; heading: number; jump: boolean; crouch: boolean; drive: null | Drive };
   export type Surface = { base_color: Color; metallic: number; roughness: number; emissive: LinearRgba };
   export type Transform = { translation: Vec3; rotation: Quat; scale: Vec3 };
   export type Trigger = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };

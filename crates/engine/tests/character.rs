@@ -829,6 +829,7 @@ fn the_same_input_gives_the_same_path() {
                                 heading: input["heading"].as_f64().unwrap_or_default() as f32,
                                 jump: input["jump"] == true,
                                 crouch: input["crouch"] == true,
+                                ..default()
                             };
                         }
                     },

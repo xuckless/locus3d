@@ -233,6 +233,7 @@ class Bridge(unittest.TestCase):
         materials = {material["name"]: material for material in gltf["materials"]}
         meshes = {mesh["name"]: mesh for mesh in gltf["meshes"]}
         targets = [gltf["accessors"][target["POSITION"]] for target in meshes["Lashes"]["primitives"][0]["targets"]]
+        above = {gltf["nodes"][child]["name"]: name for name, node in nodes.items() for child in node.get("children", ())}
         moved = {animation["name"]: {channel["target"]["path"] for channel in animation["channels"]} for animation in gltf["animations"]}
         rows = [
             ("both halves, with a shape key", bounds(gltf, "Lashes"), ([-2.5, -0.5, -0.5], [2.5, 0.5, 0.5])),
@@ -241,6 +242,7 @@ class Bridge(unittest.TestCase):
             ("and its action", moved.get("Wink"), {"weights"}),
             ("a driver of a shape key", [round(weight, 4) for weight in meshes["Lid"]["weights"]], [0.5]),
             ("an action with a lost bone", "translation" in moved.get("Sneer", ()), True),
+            ("a leg in one piece", [above.get(bone) for bone in ("Foot", "Shin", "Pocket", "Thigh")], ["Shin", "Thigh", "Thigh", "Leg"]),
             ("nothing that is off", "Spare" in nodes, False),
             ("glass is nearly clear", round(materials["Cornea"]["pbrMetallicRoughness"]["baseColorFactor"][3], 3), 0.1),
             ("partly clear", materials["Veil"]["pbrMetallicRoughness"]["baseColorFactor"][3], 0.25),

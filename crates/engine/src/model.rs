@@ -211,7 +211,7 @@ struct Node<'a> {
 }
 
 /// The id in the file of what stands above its nodes.
-const ROOT: Id = key("");
+pub const ROOT: Id = key("");
 
 /// FNV-1a. Scene files hold what follows from it: this function must never change.
 pub const fn key(name: &str) -> Id {

@@ -209,7 +209,13 @@ def skeleton_of(rig):
     carry = {child.parent_bone for child in rig.children if child.parent_type == "BONE"}
     for bone in rig.data.bones:
         bone.use_deform |= bone.name in carry or COMPONENTS in bone
-    return skeleton.parents([bone for bone in rig.data.bones if bone.use_deform])
+    skins = {
+        group.name
+        for owner in bpy.data.objects
+        if any(modifier.type == "ARMATURE" and modifier.object == rig for modifier in owner.modifiers)
+        for group in owner.vertex_groups
+    }
+    return skeleton.parents([bone for bone in rig.data.bones if bone.use_deform], skins)
 
 
 def limit_joints(rig):

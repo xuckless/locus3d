@@ -591,7 +591,10 @@ fn a_graph_that_makes_no_sense_is_refused() {
     };
     let mut boneless = moves();
     boneless["layers"][1]["bones"] = json!(["Tail"]);
+    let mut measured = moves();
+    measured["character"] = json!({"pace": "Speed"});
     let rows = [
+        (measured, r#"no parameter "pace"; there are"#),
         (
             state(json!({"name": "Move", "actions": [{"action": "Hop"}]})),
             r#"no animation "Hop"; there are ["Idle""#,
@@ -754,6 +757,132 @@ fn root_motion_moves_the_entity() {
         stage.step(10);
         assert_eq!(stage.component(stage.puppet, "Transform"), rests, "{what}");
     }
+}
+
+/// A character with the walker as its child, whose graph goes by what the character does.
+fn hero(states: Value, transitions: Value) -> (Stage, Id) {
+    let graph = json!({
+        "parameters": {"pace": 0, "air": 0, "strike": 0},
+        "once": ["strike"],
+        "character": {"pace": "Speed", "air": "Airborne"},
+        "layers": [{"states": states, "transitions": transitions}],
+    });
+    let mut stage = Stage::graph(&graph, json!({}));
+    stage.engine.spawn(
+        json!({"Shape": {"Plane": {"size": [60, 60]}}, "Solid": "AsSeen", "RigidBody": "Static"}),
+    );
+    let wall = json!({"Shape": {"Cuboid": {"size": [20, 4, 1]}}, "Solid": "AsSeen", "RigidBody": "Static", "Transform": {"translation": [0, 2, -8.5]}});
+    stage.engine.spawn(wall);
+    let hero = stage.engine.spawn(json!({"Character": {"speed": 4}, "Shape": {"Capsule": {"radius": 0.4, "length": 1}}, "Transform": {"translation": [0, 0.91, 0]}}));
+    let model = stage.puppet;
+    stage
+        .engine
+        .call(json!({"do": "reparent", "id": model, "parent": hero}));
+    stage.engine.call(json!({"do": "set", "id": model, "component": "Transform", "path": "translation.y", "value": -0.91}));
+    stage.engine.call(json!({"do": "pause"}));
+    stage.step(2);
+    (stage, hero)
+}
+
+#[test]
+fn a_graph_follows_the_character_that_the_model_is_below() {
+    let (mut stage, hero) = hero(
+        json!([
+            {"name": "Move", "along": ["pace"], "actions": [
+                {"action": "Idle", "at": [0]}, {"action": "Walk", "at": [2]}, {"action": "Run", "at": [6]},
+            ]},
+            {"name": "Air", "actions": [{"action": "Fall"}], "looped": false},
+            {"name": "Land", "actions": [{"action": "Strike"}], "looped": false},
+        ]),
+        json!([
+            {"to": "Air", "when": {"air": {"above": 0}}},
+            {"from": "Air", "to": "Land", "when": {"air": {"below": 1}}},
+            {"from": "Land", "to": "Move", "after": 1},
+        ]),
+    );
+    let steer = |stage: &mut Stage, steer: Value| {
+        stage
+            .engine
+            .call(json!({"do": "insert", "id": hero, "components": {"Steer": steer}}));
+    };
+    let state = |stage: &mut Stage| stage.playing(0)[0].0.clone();
+    // Half walk and half run, three quarters of a second a round: 30 ticks are two thirds of it.
+    steer(&mut stage, json!({"go": [0, 1]}));
+    stage.step(30);
+    let before = stage.playing(0)[0].1;
+    stage.step(30);
+    assert_eq!((stage.playing(0)[0].1 - before).rem_euclid(1000), 667);
+    // Against the wall it stands, whatever is asked of it.
+    stage.step(120);
+    assert_eq!(
+        numbers::<3>(&stage.component(hero, "Stance")["velocity"]),
+        [0; 3]
+    );
+    let before = stage.playing(0)[0].1;
+    stage.step(30);
+    assert_eq!(
+        (stage.playing(0)[0].1 - before).rem_euclid(1000),
+        250,
+        "a quarter of the idle one"
+    );
+
+    steer(&mut stage, json!({"jump": true}));
+    let mut seen = vec![state(&mut stage)];
+    for _ in 0..120 {
+        stage.step(1);
+        let now = state(&mut stage);
+        if seen.last() != Some(&now) {
+            seen.push(now);
+        }
+    }
+    assert_eq!(seen, ["Move", "Air", "Land", "Move"]);
+}
+
+#[test]
+fn root_motion_walks_a_character() {
+    let (mut stage, hero) = hero(
+        json!([
+            {"name": "Stand", "actions": [{"action": "Idle"}]},
+            {"name": "Lunge", "actions": [{"action": "Walk"}], "root_motion": "Entity"},
+            {"name": "Spin", "actions": [{"action": "Turn"}], "root_motion": "Entity"},
+        ]),
+        json!([
+            {"to": "Lunge", "when": {"strike": {"above": 0, "below": 2}}, "fade": 0},
+            {"to": "Spin", "when": {"strike": {"above": 2}}, "fade": 0},
+        ]),
+    );
+    let place =
+        |stage: &mut Stage| numbers::<3>(&stage.component(hero, "Transform")["translation"]);
+    let near =
+        |now: [i32; 3], then: [i32; 3]| now.iter().zip(then).all(|(a, b)| (a - b).abs() <= 3);
+    // The 2 m a second of the action, and not the 4 of the character; what is asked of it does not count.
+    stage.animate(json!({"strike": 1}));
+    stage.step(1);
+    let begun = place(&mut stage);
+    stage
+        .engine
+        .call(json!({"do": "insert", "id": hero, "components": {"Steer": {"go": [1, 0]}}}));
+    stage.step(60);
+    let now = place(&mut stage);
+    assert!(
+        near(now, [begun[0], 910, begun[2] - 2000]),
+        "{begun:?} {now:?}"
+    );
+    assert_eq!(stage.place("Hips"), [0, 1000, 0]);
+    // A wall stops it as it does any character.
+    stage.step(240);
+    let now = place(&mut stage);
+    assert!(near(now, [begun[0], 910, -7590]), "{now:?}");
+    // It turns the character too, which then goes on where that looks.
+    stage.animate(json!({"strike": 3}));
+    stage.step(61);
+    let turned = &stage.component(hero, "Transform")["rotation"];
+    let angle = 2.0
+        * turned[1]
+            .as_f64()
+            .unwrap()
+            .atan2(turned[3].as_f64().unwrap());
+    assert!((angle.to_degrees() - 90.0).abs() < 0.2, "{turned}");
 }
 
 #[test]

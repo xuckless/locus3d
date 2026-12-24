@@ -199,6 +199,20 @@ def studio():
     bpy.ops.object.mode_set(mode="OBJECT")
     lashes.parent = rig
 
+    # A leg in pieces: only the controls of its rig would hold it together.
+    leg = bpy.data.objects.new("Leg", bpy.data.armatures.new("Leg"))
+    context.scene.collection.objects.link(leg)
+    context.view_layer.objects.active = leg
+    bpy.ops.object.mode_set(mode="EDIT")
+    for name, *ends in (("Foot", (0, 0, 0.1), (0, -0.2, 0)), ("Shin", (0, 0, 1), (0, 0, 0.1)), ("Thigh", (0, 0, 2), (0, 0, 1)), ("Pocket", (0.2, 0, 1.6), (0.2, 0, 1.55))):
+        bone = leg.data.edit_bones.new(name)
+        bone.head, bone.tail = ends
+    bpy.ops.object.mode_set(mode="OBJECT")
+    trousers = mesh("Trousers")
+    trousers.modifiers.new("Armature", "ARMATURE").object = leg
+    for name in ("Thigh", "Shin", "Foot"):
+        trousers.vertex_groups.new(name=name).add(range(8), 0.3, "REPLACE")
+
     def material(name):
         made = bpy.data.materials.new(name)
         mesh(name).data.materials.append(made)

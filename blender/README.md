@@ -30,7 +30,7 @@ One Blender unit is a metre. Z up becomes Y up, and the front (-Y, what the Fron
 | Cameras | no: the game has its own |
 | Armatures | the bones with Deform ticked, and those that carry an object or components. Bones that only control stay behind |
 | IK, constraints, drivers | what they do, written into every frame of every action |
-| A control rig, such as Rigify's | one skeleton in one piece, each bone below the one that deforms its parent. The bone template, which nothing uses, is left out with a note |
+| A control rig, such as Rigify's | one skeleton in one piece, each bone below the one that deforms its parent, or else below the limb that ends where it begins. The bone template, which nothing uses, is left out with a note |
 | Actions | all by name, whether in use or not, each from its own first frame. A control without keys in an action stands at its rest, not where it was left in Blender. One that moves a rig and shape keys (two slots) is one animation |
 | Pose markers of an action | signals of the entity that plays it, by their names, such as "footstep" |
 | Shape keys | all, with their values and their animation, by actions or by drivers |
@@ -96,7 +96,7 @@ Put the file on an entity: `{"Model": "models/tree.glb"}`. Its objects and bones
 - `locus do '{"do": "animations", "id": 7}'` lists the actions by name, and `{"Animation": {"name": "Walk", "speed": 1, "looped": true}}` beside the `Model` plays one, shape keys included, while the game runs. In Edit the model stands in its rest pose. Its poses are those of Blender's frames, straight in between.
 - An `AnimationGraph` in its place mixes actions and goes from one to another, by a file of the project; the project's `AGENTS.md` shows one. Actions that are mixed, such as a walk and a run, should begin with the same foot.
 - An action that gets on, instead of walking on the spot: `"root_motion": "Entity"` on the `Animation` moves the entity by its topmost bone. In a Rigify rig animate the control `root`, and tick Deform on that bone once the mesh is bound, or it stays behind and the hips stand in for it, sway and all.
-- `{"Feet": {}}` beside the `Model` puts the feet of a Rigify rig on uneven ground.
+- `{"Feet": {}}` beside the `Model` puts the feet of a Rigify or CloudRig character on uneven ground.
 - Each bone's joint is where Blender has it, to a tenth of a millimetre; a test measures it.
 
 ## Later steps

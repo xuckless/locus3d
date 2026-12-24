@@ -1,28 +1,32 @@
-//! Feet on uneven ground: after each tick a ray looks for the ground under every foot, the hips come down as far as the lowest
-//! foot has to, and the legs bend until each foot is on its ground, turned to the slope. The pose that the animation gave
-//! comes back before the next one, so that nothing adds up, and `Footing` holds all that goes on from tick to tick.
+//! Feet on uneven ground: after each tick a ray looks for the ground under every foot, the model comes down as far as the
+//! lowest foot has to, and the legs bend until each foot is on its ground, turned to the slope. The pose that the animation
+//! gave comes back before the next one, so that nothing adds up, and `Footing` holds all that goes on from tick to tick.
 
-use avian3d::prelude::{PhysicsSystems, RigidBody, Sensor, SpatialQuery, SpatialQueryFilter};
+use avian3d::prelude::{
+    LinearVelocity, PhysicsSystems, RigidBody, Sensor, SpatialQuery, SpatialQueryFilter,
+};
 use bevy::ecs::system::SystemState;
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use locus_protocol::{Components, Id};
 use serde::Deserialize;
 
-use crate::animation::{ease, place_below, play};
-use crate::ids::SceneId;
+use crate::animation::{ease, play};
+use crate::cameras::place;
+use crate::character::{self, Stance};
+use crate::ids::{Ids, SceneId};
 use crate::instance::Templates;
 use crate::{model, script};
 
 /// Puts the feet of the entity's `Model` on the ground while the game runs. The entity's own place counts as the level
-/// ground that its animations were made on. For what comes from a Rigify rig nothing needs to be said.
+/// ground that its animations were made on. Below a `Character` it does so only on the ground. The legs of some rigs are
+/// found by themselves.
 #[derive(Component, Reflect, Clone, Debug, Deserialize)]
 #[reflect(Component, Default)]
 #[type_path = "locus"]
 pub struct Feet {
-    /// The bone that all legs hang on. Empty: that of Rigify, "DEF-spine".
-    pub hips: String,
-    /// Empty: those of Rigify, "DEF-thigh.L", "DEF-shin.L" and "DEF-foot.L", and the same on the right.
+    /// Empty: those of Rigify ("DEF-thigh.L", "DEF-shin.L", "DEF-foot.L" and the same on the right) or of Blender Studio's
+    /// CloudRig ("DEF-Thigh1.L", "DEF-Shin1.L", "DEF-Foot.L").
     pub legs: Vec<Leg>,
     /// How far above and below the entity a foot finds ground, in metres.
     pub reach: f32,
@@ -43,7 +47,6 @@ pub struct Leg {
 impl Default for Feet {
     fn default() -> Self {
         Self {
-            hips: String::new(),
             legs: Vec::new(),
             reach: 0.4,
             steepest: 40.0,
@@ -55,13 +58,18 @@ impl Default for Feet {
 #[derive(Component, Reflect, Clone, Debug, Default)]
 #[reflect(Component, Default)]
 #[type_path = "locus"]
-pub struct Footing(pub Vec<Foothold>);
+pub struct Footing {
+    /// How high a character was on the ground. None in the air.
+    pub place: Option<f32>,
+    /// In the order of the legs.
+    pub feet: Vec<Foothold>,
+}
 
 #[derive(Reflect, Clone, Debug)]
 #[reflect(Default)]
 #[type_path = "locus"]
 pub struct Foothold {
-    /// How far the ground under this foot is above the entity's place. It follows the ground at a walking pace.
+    /// How far the ground under this foot is above the entity's place. It follows the ground bit by bit.
     pub height: f32,
     /// Which way that ground faces.
     pub normal: Vec3,
@@ -76,9 +84,17 @@ impl Default for Foothold {
     }
 }
 
-/// How fast a foothold changes: in metres and radians a second. A foot that comes over an edge goes there and does not jump.
+/// How a foothold follows the ground: by this much of what is left, or at least as fast as this, in metres and radians a
+/// second. A foot that comes over an edge goes there and does not jump.
+const SHARE: f32 = 0.2;
 const PACE: f32 = 1.5;
 const TURN: f32 = 6.0;
+
+/// The legs of known rigs, without the side.
+const RIGS: [[&str; 3]; 2] = [
+    ["DEF-thigh", "DEF-shin", "DEF-foot"],
+    ["DEF-Thigh1", "DEF-Shin1", "DEF-Foot"],
+];
 
 /// The bones it moved, as the animation had them.
 #[derive(Component)]
@@ -93,19 +109,26 @@ pub fn check_feet(feet: &mut Feet) -> Result<(), String> {
     }
 }
 
-/// The names of the hips and the legs, Rigify's where none are given.
-fn bones(feet: &Feet) -> (String, Vec<Leg>) {
-    let of = |side: &str| {
-        let [thigh, shin, foot] =
-            ["thigh", "shin", "foot"].map(|bone| format!("DEF-{bone}.{side}"));
-        Leg { thigh, shin, foot }
-    };
-    let hips = Some(&feet.hips).filter(|name| !name.is_empty()).cloned();
-    let legs = match feet.legs.is_empty() {
-        true => ["L", "R"].map(of).to_vec(),
-        false => feet.legs.clone(),
-    };
-    (hips.unwrap_or_else(|| "DEF-spine".into()), legs)
+/// The legs that are given or, without any, those of the first known rig that the model `has` all bones of.
+fn legs(feet: &Feet, has: impl Fn(&str) -> bool) -> Vec<Leg> {
+    if !feet.legs.is_empty() {
+        return feet.legs.clone();
+    }
+    let rigs = RIGS.map(|bones| {
+        ["L", "R"].map(|side| {
+            let [thigh, shin, foot] = bones.map(|bone| format!("{bone}.{side}"));
+            Leg { thigh, shin, foot }
+        })
+    });
+    let mut rigs = rigs.into_iter();
+    let whole = rigs.find(|legs| legs.iter().flat_map(Leg::bones).all(|bone| has(bone)));
+    whole.map(Vec::from).unwrap_or_default()
+}
+
+impl Leg {
+    fn bones(&self) -> [&String; 3] {
+        [&self.thigh, &self.shin, &self.foot]
+    }
 }
 
 /// Refuses bones that the model of the entity doesn't have.
@@ -120,18 +143,20 @@ pub fn check(templates: &Templates, components: &Components) -> Result<(), Strin
     if templates.clips(&model).is_none() {
         return Ok(());
     }
-    let (hips, legs) = bones(&feet);
-    let mut names = std::iter::once(hips).chain(
-        legs.into_iter()
-            .flat_map(|leg| [leg.thigh, leg.shin, leg.foot]),
-    );
-    match names.find(|name| !templates.has_node(&model, model::key(name))) {
-        None => Ok(()),
-        Some(name) => Err(format!(
-            "Feet move the bones of the Model of their own entity, and it has no {name:?}; it has {:?}",
-            templates.node_names(&model)
-        )),
-    }
+    let has = |bone: &str| templates.has_node(&model, model::key(bone));
+    let legs = legs(&feet, has);
+    let missing = legs.iter().flat_map(Leg::bones).find(|bone| !has(bone));
+    let trouble = match missing {
+        Some(bone) => format!("the model has no bone {bone:?}"),
+        None if legs.is_empty() => {
+            r#"no legs of a known rig were found: name them, {"legs": [{"thigh": ..., "shin": ..., "foot": ...}]}"#.into()
+        }
+        None => return Ok(()),
+    };
+    Err(format!(
+        "{trouble}; it has {:?}",
+        templates.node_names(&model)
+    ))
 }
 
 pub fn plugin(app: &mut App) {
@@ -165,43 +190,57 @@ fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
     for (id, entity, feet) in all {
         let nodes = model::nodes_of(world, id, entity);
         let node = |name: &String| nodes.get(&model::key(name)).copied();
-        let (hips, legs) = bones(&feet);
-        let legs = legs
-            .iter()
-            .map(|leg| Some([node(&leg.thigh)?, node(&leg.shin)?, node(&leg.foot)?]));
+        let legs = legs(&feet, |bone| nodes.contains_key(&model::key(bone)));
+        let legs = legs.iter().map(|leg| {
+            let [thigh, shin, foot] = leg.bones().map(node);
+            Some([thigh?, shin?, foot?])
+        });
         // The game may have taken a leg away.
-        let (Some(hips), Some(legs)) = (node(&hips), legs.collect::<Option<Vec<[Entity; 3]>>>())
-        else {
+        let (Some(top), Some(legs)) = (
+            nodes.get(&model::ROOT).copied(),
+            legs.collect::<Option<Vec<[Entity; 3]>>>(),
+        ) else {
             continue;
         };
-        let Footing(mut footing) = world.get(entity).cloned().unwrap_or_default();
+        let Footing {
+            place: was,
+            feet: mut footing,
+        } = world.get(entity).cloned().unwrap_or_default();
         footing.resize_with(legs.len(), Foothold::default);
-        let base = place_below(world, entity, None);
+        let base = place(world, entity).affine();
+        let step = world.resource::<Time>().delta_secs();
+        let walker = character::above(world, entity).and_then(|walker| world.get::<Stance>(walker));
+        let floor = walker.and_then(|stance| stance.ground.as_ref());
+        let stands = walker.is_none() || floor.is_some();
+        // A character that goes up or down on its own takes a step or a slope, and its feet stay where they are. What it
+        // stands on lifts them too.
+        let now = floor.map(|_| base.translation.y);
+        let floor = floor.and_then(|floor| world.resource::<Ids>().get(Id(floor.entity)));
+        let lift = floor.and_then(|floor| world.get::<LinearVelocity>(floor));
+        let lift = lift.map_or(0.0, |velocity| velocity.y * step);
+        let rise = now.zip(was).map_or(0.0, |(now, was)| now - was - lift);
+        // Farther than that it was put somewhere else.
+        let rise = if rise.abs() < feet.reach { rise } else { 0.0 };
         for (foothold, [.., foot]) in footing.iter_mut().zip(&legs) {
-            follow(world, space, entity, &feet, base, *foot, foothold);
+            foothold.height = (foothold.height - rise).clamp(-feet.reach, feet.reach);
+            let ground = match stands {
+                true => ground(world, space, entity, &feet, base, *foot),
+                false => Foothold::default(),
+            };
+            foothold.follow(ground, step);
         }
 
-        let moved = std::iter::once(hips).chain(legs.iter().flatten().copied());
+        let moved = std::iter::once(top).chain(legs.iter().flatten().copied());
         let before = moved.filter_map(|bone| Some((bone, *world.get(bone)?)));
         let before = Unbent(before.collect());
-        // Asked for before the hips move.
-        let feet: Vec<Affine3A> = legs
-            .iter()
-            .map(|[.., foot]| place_below(world, *foot, None))
+        // Asked for before the model moves.
+        let feet: Vec<Affine3A> = (legs.iter())
+            .map(|[.., foot]| place(world, *foot).affine())
             .collect();
-        let lowest = footing
-            .iter()
-            .map(|foothold| foothold.height)
-            .fold(0.0, f32::min);
-        let above = place_below(world, hips, None)
-            * world
-                .get::<Transform>(hips)
-                .copied()
-                .unwrap_or_default()
-                .compute_affine()
-                .inverse();
-        if let Some(mut place) = world.get_mut::<Transform>(hips) {
-            place.translation += above.inverse().transform_vector3(Vec3::Y * lowest);
+        let heights = footing.iter().map(|foothold| foothold.height);
+        let lowest = heights.reduce(f32::min).unwrap_or_default();
+        if let Some(mut top) = world.get_mut::<Transform>(top) {
+            top.translation += base.inverse().transform_vector3(Vec3::Y * lowest);
         }
         let ahead = base.transform_vector3(Vec3::NEG_Z).normalize_or_zero();
         for ((leg, foothold), foot) in legs.iter().zip(&footing).zip(feet) {
@@ -210,31 +249,43 @@ fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
             let sole = (ankle.y - base.translation.y).max(0.0) * (1.0 / foothold.normal.y - 1.0);
             let slope = Quat::from_rotation_arc(Vec3::Y, foothold.normal);
             let turned = slope * foot.to_scale_rotation_translation().1;
-            bend(
-                world,
-                *leg,
-                ankle + Vec3::Y * (foothold.height + sole),
-                turned,
-                ahead,
-            );
+            let goal = ankle + Vec3::Y * (foothold.height + sole);
+            bend(world, *leg, goal, turned, ahead);
         }
         for (bone, _) in &before.0 {
             ease(world, *bone);
         }
-        world.entity_mut(entity).insert((Footing(footing), before));
+        let footing = Footing {
+            place: now,
+            feet: footing,
+        };
+        world.entity_mut(entity).insert((footing, before));
     }
 }
 
-/// Moves a foothold towards the ground under the foot, by as much as it goes in a tick.
-fn follow(
+impl Foothold {
+    fn follow(&mut self, to: Self, seconds: f32) {
+        let left = to.height - self.height;
+        let most = (PACE * seconds).max(left.abs() * SHARE);
+        self.height += left.clamp(-most, most);
+        let turned = self.normal.rotate_towards(to.normal, TURN * seconds);
+        self.normal = turned.normalize();
+    }
+}
+
+/// How far ahead of the ankle a foot ends, where 1 is the bone of its toes.
+const TIP: f32 = 1.6;
+
+/// What is under a foot, its heel or its toes, whichever is higher: on stairs it stands with both on one step. Where there
+/// is nothing, the ground is level at the entity's place.
+fn ground(
     world: &World,
     space: &mut SystemState<SpatialQuery>,
     entity: Entity,
     feet: &Feet,
     base: Affine3A,
     foot: Entity,
-    foothold: &mut Foothold,
-) {
+) -> Foothold {
     let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
     let mut line = std::iter::successors(Some(entity), above);
     let body = line
@@ -244,45 +295,48 @@ fn follow(
         world.get::<Sensor>(collider).is_none()
             && std::iter::successors(Some(collider), above).all(|part| part != body)
     };
-    let ankle = place_below(world, foot, None).translation;
-    let from = vec3(ankle.x, base.translation.y + feet.reach, ankle.z);
+    let ankle = place(world, foot).translation();
+    let toes = world.get::<Children>(foot).into_iter().flatten();
+    let toes = toes.map(|bone| (place(world, *bone).translation() - ankle).with_y(0.0) * TIP);
+    let toes = toes.max_by(|a, b| a.length().total_cmp(&b.length()));
     let filter = SpatialQueryFilter::default();
-    let hit = space.get(world).ok().and_then(|space| {
-        space.cast_ray_predicate(
+    let below = |ahead: Vec3| {
+        let from = (ankle + ahead).with_y(base.translation.y + feet.reach);
+        let most = 2.0 * feet.reach;
+        let hit = (space.get(world).ok()?).cast_ray_predicate(
             from,
             Dir3::NEG_Y,
-            2.0 * feet.reach,
+            most,
             true,
             &filter,
             &is_ground,
-        )
-    });
-    // One that begins inside of something tells nothing.
-    let hit = hit.filter(|hit| hit.distance > 0.0 && hit.normal.y > 0.0);
-    let (height, normal) = hit.map_or((0.0, Vec3::Y), |hit| {
-        let steep = hit.normal.angle_between(Vec3::Y);
-        let most = feet.steepest.to_radians().min(steep);
-        (
-            feet.reach - hit.distance,
-            Vec3::Y.rotate_towards(hit.normal, most),
-        )
-    });
-    let step = world.resource::<Time>().delta_secs();
-    foothold.height += (height - foothold.height).clamp(-PACE * step, PACE * step);
-    foothold.normal = foothold
-        .normal
-        .rotate_towards(normal, TURN * step)
-        .normalize();
+        )?;
+        // One that begins inside of something tells nothing.
+        (hit.distance > 0.0 && hit.normal.y > 0.0).then(|| {
+            let steep = hit.normal.angle_between(Vec3::Y);
+            let most = feet.steepest.to_radians().min(steep);
+            Foothold {
+                // Of that ground where the ankle is.
+                height: feet.reach - hit.distance + hit.normal.dot(ahead) / hit.normal.y,
+                normal: Vec3::Y.rotate_towards(hit.normal, most),
+            }
+        })
+    };
+    let found = [Some(Vec3::ZERO), toes]
+        .into_iter()
+        .flatten()
+        .filter_map(below);
+    let found = found.filter(|foothold| foothold.height <= feet.reach);
+    let highest = found.max_by(|a, b| a.height.total_cmp(&b.height));
+    highest.unwrap_or_default()
 }
 
 /// Turns a bone where it is, by a turn told in the axes of the world.
 fn turn(world: &mut World, bone: Entity, by: impl FnOnce(Quat) -> Quat) {
-    let place = place_below(world, bone, None)
-        .to_scale_rotation_translation()
-        .1;
+    let now = place(world, bone).rotation();
     if let Some(mut local) = world.get_mut::<Transform>(bone) {
-        let above = place * local.rotation.inverse();
-        local.rotation = (above.inverse() * by(place)).normalize();
+        let above = now * local.rotation.inverse();
+        local.rotation = (above.inverse() * by(now)).normalize();
     }
 }
 
@@ -295,7 +349,7 @@ fn bend(
     turned: Quat,
     ahead: Vec3,
 ) {
-    let at = |bone| Vec3::from(place_below(world, bone, None).translation);
+    let at = |bone| place(world, bone).translation();
     let (hip, knee, ankle) = (at(thigh), at(shin), at(foot));
     let (upper, lower) = (knee - hip, ankle - knee);
     let (long, short) = (upper.length(), lower.length());

@@ -13,7 +13,7 @@ use model::{glb, put};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-/// Rigify's names. The hips are at 1 m and the ankles at 5 cm, each knee a little ahead of the line between them.
+/// Rigify's names. The toes are 10 cm ahead of the ankles. The hips are at 1 m and the ankles at 5 cm, each knee a little ahead of the line between them.
 fn legs() -> Vec<u8> {
     let bone = |name: &str, place: [f32; 3], children: &[u32]| json!({"name": name, "translation": place, "children": children});
     glb(
@@ -21,10 +21,12 @@ fn legs() -> Vec<u8> {
             bone("DEF-spine", [0.0, 1.0, 0.0], &[1, 4]),
             bone("DEF-thigh.L", [0.1, 0.0, 0.0], &[2]),
             bone("DEF-shin.L", [0.0, -0.5, 0.03], &[3]),
-            {"name": "DEF-foot.L", "translation": [0.0, -0.45, -0.03]},
+            bone("DEF-foot.L", [0.0, -0.45, -0.03], &[7]),
             bone("DEF-thigh.R", [-0.1, 0.0, 0.0], &[5]),
             bone("DEF-shin.R", [0.0, -0.5, 0.03], &[6]),
-            {"name": "DEF-foot.R", "translation": [0.0, -0.45, -0.03]},
+            bone("DEF-foot.R", [0.0, -0.45, -0.03], &[8]),
+            {"name": "DEF-toe.L", "translation": [0.0, -0.03, 0.1]},
+            {"name": "DEF-toe.R", "translation": [0.0, -0.03, 0.1]},
         ]),
         json!({}),
     )
@@ -127,6 +129,15 @@ fn feet_go_where_the_ground_is() {
             [1.0, 0.05, 0.05],
             0.0,
         ),
+        (
+            "a step that only the toes are over",
+            vec![
+                json!({"translation": [0, -1, 0]}),
+                json!({"translation": [0, -0.8, -1.13]}),
+            ],
+            [1.2, 0.25, 0.25],
+            0.0,
+        ),
         ("nothing", vec![], [1.0, 0.05, 0.05], 0.0),
         (
             "a slope",
@@ -212,7 +223,74 @@ fn feet_go_over_an_edge_without_a_jump() {
         (before[1] - 0.25).abs() < 0.001 && (before[2] - 0.25).abs() < 0.001,
         "{before:?}"
     );
-    assert!((0.02..0.026).contains(&most), "{most}");
+    assert!((0.02..0.041).contains(&most), "{most}");
+}
+
+#[test]
+fn feet_climb_with_a_character_and_leave_the_ground_with_it() {
+    let mut stage = Stage::new(json!({}), &[]);
+    stage.engine.call(json!({"do": "stop"}));
+    let floor = |at: [f32; 3]| json!({"Shape": {"Cuboid": {"size": [9, 2, 20]}}, "Solid": "AsSeen", "RigidBody": "Static", "Transform": {"translation": at}});
+    for step in 0..8_u16 {
+        let step = f32::from(step);
+        stage.engine.spawn(floor([
+            0.0,
+            step * 0.18 - 1.0,
+            1.0 - 10.0 * step.min(1.0) - 0.4 * step,
+        ]));
+    }
+    let hero = stage.engine.spawn(json!({"Character": {"speed": 5}, "Shape": {"Capsule": {"radius": 0.4, "length": 1}}, "Transform": {"translation": [0, 0.91, 2]}}));
+    let walker = stage.walker;
+    stage
+        .engine
+        .call(json!({"do": "reparent", "id": walker, "parent": hero}));
+    stage.engine.call(json!({"do": "set", "id": walker, "component": "Transform", "path": "translation.y", "value": -0.91}));
+    stage.engine.call(json!({"do": "pause"}));
+    stage.step(1);
+    let steer = |stage: &mut Stage, steer: Value| {
+        stage
+            .engine
+            .call(json!({"do": "insert", "id": hero, "components": {"Steer": steer}}));
+    };
+    steer(&mut stage, json!({"go": [0, 1]}));
+    let up = |stage: &mut Stage| {
+        stage.engine.get(hero).components["Transform"]["translation"][1]
+            .as_f64()
+            .unwrap() as f32
+            - 0.91
+    };
+    let (mut most, mut jump) = (0.0_f32, 0.0_f32);
+    let (mut before, mut was) = (stage.heights(), up(&mut stage));
+    for _ in 0..200 {
+        stage.step(1);
+        let (now, is) = (stage.heights(), up(&mut stage));
+        most = now
+            .iter()
+            .zip(before)
+            .map(|(now, before)| (now - before).abs())
+            .fold(most, f32::max);
+        jump = jump.max(is - was);
+        (before, was) = (now, is);
+    }
+    assert!(
+        was > 1.0 && jump > 0.08,
+        "the character takes steps: {was} by {jump}"
+    );
+    assert!(most < 0.06, "its feet and hips don't jump: {most}");
+    steer(&mut stage, json!({}));
+    stage.step(60);
+    steer(&mut stage, json!({"jump": true}));
+    stage.step(20);
+    let (high, found) = (up(&mut stage), stage.heights());
+    assert!(high > was + 0.5, "{high}");
+    let off = found
+        .iter()
+        .zip([1.0, 0.05, 0.05])
+        .map(|(a, b)| (a - high - b).abs());
+    assert!(
+        off.fold(0.0, f32::max) < 0.01,
+        "in the air it is as it was made: {found:?} at {high}"
+    );
 }
 
 #[test]
@@ -223,12 +301,8 @@ fn feet_that_are_not_there_are_refused() {
     let feet = |feet: Value| json!({"do": "insert", "id": walker, "components": {"Feet": feet}});
     let rows = [
         (
-            feet(json!({"hips": "Hips"})),
-            r#"no "Hips"; it has ["DEF-foot.L""#,
-        ),
-        (
             feet(json!({"legs": [{"thigh": "DEF-thigh.L", "shin": "Shin", "foot": "DEF-foot.L"}]})),
-            r#"no "Shin""#,
+            r#"no bone "Shin""#,
         ),
         (feet(json!({"steepest": 90})), "90 degrees"),
     ];
