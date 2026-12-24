@@ -10,7 +10,7 @@ use std::process::{Command, Output, Stdio};
 pub struct Language {
     extension: &'static str,
     /// The first scripts, by name.
-    scripts: [(&'static str, &'static str); 2],
+    scripts: [(&'static str, &'static str); 3],
     /// The part of `AGENTS.md` about scripts.
     guide: &'static str,
 }
@@ -26,6 +26,10 @@ pub const TYPESCRIPT: Language = Language {
             "coin",
             include_str!("../../../examples/runner/scripts/coin.ts"),
         ),
+        (
+            "platform",
+            include_str!("../../../examples/runner/scripts/platform.ts"),
+        ),
     ],
     guide: include_str!("../template/typescript.md"),
 };
@@ -34,6 +38,7 @@ pub const RUST: Language = Language {
     scripts: [
         ("player", include_str!("../template/player.rs")),
         ("coin", include_str!("../template/coin.rs")),
+        ("platform", include_str!("../template/platform.rs")),
     ],
     guide: include_str!("../template/rust.md"),
 };
@@ -140,19 +145,16 @@ pub fn create(project: &Path, language: &Language, engine: &Path) -> io::Result<
 
     let project = absolute(project)?;
     let name = project.file_name().unwrap_or(project.as_os_str());
-    let [player, coin] = (language.scripts).map(|(name, _)| {
+    let scripts = (language.scripts).map(|(name, _)| {
         (
             format!("{name}.ts"),
             format!("{name}.{}", language.extension),
         )
     });
+    let name = name.to_string_lossy();
     // The guide first, as it has words to fill in too.
-    let words = [
-        ("{guide}", language.guide.trim_end()),
-        (&player.0, &player.1),
-        (&coin.0, &coin.1),
-        ("{name}", &name.to_string_lossy()),
-    ];
+    let mut words = vec![("{guide}", language.guide.trim_end()), ("{name}", &name)];
+    words.extend(scripts.iter().map(|(from, to)| (&**from, &**to)));
     for directory in DIRECTORIES {
         fs::create_dir_all(project.join(directory))?;
     }

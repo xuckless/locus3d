@@ -14,7 +14,7 @@ bevy_ecs::hierarchy::Children [
     --
     #Player
     locus::Id(1)
-    avian3d::dynamics::rigid_body::RigidBody::Dynamic
+    locus::Character
     locus::Script {
         file: "scripts/player.ts",
     }
@@ -27,7 +27,7 @@ bevy_ecs::hierarchy::Children [
         base_color: bevy_color::color::Color::Srgba(bevy_color::srgba::Srgba { red: 1.0, green: 0.3, blue: 0.1, alpha: 1.0 }),
     }
     bevy_transform::components::transform::Transform {
-        translation: glam::Vec3 { x: 0.0, y: 0.9, z: 4.0 },
+        translation: glam::Vec3 { x: 0.0, y: 0.91, z: 4.0 },
     }
     bevy_camera::visibility::Visibility::Inherited
     --
@@ -60,10 +60,13 @@ bevy_ecs::hierarchy::Children [
     #Camera
     locus::Id(4)
     bevy_camera::components::Camera3d
+    locus::Follow {
+        target: 1,
+    }
     locus::Lens
     bevy_transform::components::transform::Transform {
-        translation: glam::Vec3 { x: 0.0, y: 5.0, z: 12.0 },
-        rotation: glam::Quat { x: -0.17364818, y: 0.0, z: 0.0, w: 0.9848077 },
+        translation: glam::Vec3 { x: 0.0, y: 2.8040953, z: 8.829629 },
+        rotation: glam::Quat { x: -0.13052619, y: 0.0, z: 0.0, w: 0.9914449 },
     }
     bevy_camera::visibility::Visibility::Inherited
     --
@@ -72,6 +75,85 @@ bevy_ecs::hierarchy::Children [
     locus::Instance("scenes/coin.bsn")
     bevy_transform::components::transform::Transform {
         translation: glam::Vec3 { x: 1.5, y: 0.9, z: 4.0 },
+    }
+    bevy_camera::visibility::Visibility::Inherited
+    --
+    #Step
+    locus::Id(6)
+    avian3d::dynamics::rigid_body::RigidBody::Static
+    locus::Shape::Cuboid {
+        size: glam::Vec3 { x: 1.6, y: 0.25, z: 0.4 },
+    }
+    locus::Solid::AsSeen
+    locus::Surface {
+        base_color: bevy_color::color::Color::Srgba(bevy_color::srgba::Srgba { red: 0.6, green: 0.6, blue: 0.65, alpha: 1.0 }),
+    }
+    bevy_transform::components::transform::Transform {
+        translation: glam::Vec3 { x: -2.0, y: 0.125, z: 0.0 },
+    }
+    bevy_camera::visibility::Visibility::Inherited
+    --
+    #Step
+    locus::Id(7)
+    avian3d::dynamics::rigid_body::RigidBody::Static
+    locus::Shape::Cuboid {
+        size: glam::Vec3 { x: 1.6, y: 0.5, z: 0.4 },
+    }
+    locus::Solid::AsSeen
+    locus::Surface {
+        base_color: bevy_color::color::Color::Srgba(bevy_color::srgba::Srgba { red: 0.6, green: 0.6, blue: 0.65, alpha: 1.0 }),
+    }
+    bevy_transform::components::transform::Transform {
+        translation: glam::Vec3 { x: -2.0, y: 0.25, z: -0.4 },
+    }
+    bevy_camera::visibility::Visibility::Inherited
+    --
+    #Step
+    locus::Id(8)
+    avian3d::dynamics::rigid_body::RigidBody::Static
+    locus::Shape::Cuboid {
+        size: glam::Vec3 { x: 1.6, y: 0.75, z: 0.4 },
+    }
+    locus::Solid::AsSeen
+    locus::Surface {
+        base_color: bevy_color::color::Color::Srgba(bevy_color::srgba::Srgba { red: 0.6, green: 0.6, blue: 0.65, alpha: 1.0 }),
+    }
+    bevy_transform::components::transform::Transform {
+        translation: glam::Vec3 { x: -2.0, y: 0.375, z: -0.8 },
+    }
+    bevy_camera::visibility::Visibility::Inherited
+    --
+    #Ramp
+    locus::Id(9)
+    avian3d::dynamics::rigid_body::RigidBody::Static
+    locus::Shape::Cuboid {
+        size: glam::Vec3 { x: 1.6, y: 0.2, z: 2.236068 },
+    }
+    locus::Solid::AsSeen
+    locus::Surface {
+        base_color: bevy_color::color::Color::Srgba(bevy_color::srgba::Srgba { red: 0.6, green: 0.6, blue: 0.65, alpha: 1.0 }),
+    }
+    bevy_transform::components::transform::Transform {
+        translation: glam::Vec3 { x: 2.0, y: 0.41055727, z: -0.04472136 },
+        rotation: glam::Quat { x: 0.22975293, y: 0.0, z: 0.0, w: 0.97324896 },
+    }
+    bevy_camera::visibility::Visibility::Inherited
+    --
+    #Platform
+    locus::Id(10)
+    avian3d::dynamics::rigid_body::RigidBody::Kinematic
+    locus::Script {
+        file: "scripts/platform.ts",
+    }
+    locus::Shape::Cuboid {
+        size: glam::Vec3 { x: 1.6, y: 0.2, z: 1.6 },
+    }
+    locus::Solid::AsSeen
+    locus::Surface {
+        base_color: bevy_color::color::Color::Srgba(bevy_color::srgba::Srgba { red: 0.3, green: 0.8, blue: 0.4, alpha: 1.0 }),
+    }
+    bevy_transform::components::transform::Transform {
+        translation: glam::Vec3 { x: 4.0, y: 0.9, z: -2.0 },
     }
     bevy_camera::visibility::Visibility::Inherited
 ]
