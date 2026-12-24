@@ -99,7 +99,7 @@ interface sounds {
     type vec3 = tuple<f32, f32, f32>;
 
     /// Plays a sound file once, by its path in `assets/`: at a place, or without one everywhere alike. `sound` is the JSON
-    /// of fields of a Sound.
+    /// of fields of a Sound, and in `by` the id of who makes it, so that those with Senses hear that one.
     play: func(file: string, at: option<vec3>, sound: string) -> result<_, string>;
     /// How loud a bus is from now on, from 0 to 1: "All", "Music", "Effects" or "Voices".
     set-volume: func(bus: string, volume: f32) -> result<_, string>;

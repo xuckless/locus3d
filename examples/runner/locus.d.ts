@@ -68,9 +68,9 @@ declare module "locus" {
 
   /**
    * Plays a sound file once, such as "sounds/hit.wav": at a place, or without one everywhere alike. What stays, such as a
-   * fire, is a `Sound` of an entity.
+   * fire, is a `Sound` of an entity. `by` is who makes it, so that those with `Senses` hear that one.
    */
-  export function playSound(file: string, at?: Vec3, sound?: Partial<Omit<Sound, "file">>): void;
+  export function playSound(file: string, at?: Vec3, sound?: Partial<Omit<Sound, "file">> & { by?: Id }): void;
 
   /** How loud a bus is, from 0 to 1, until the game ends. */
   export function setVolume(bus: "All" | "Music" | "Effects" | "Voices", volume: number): void;
@@ -284,8 +284,8 @@ declare module "locus" {
   export type RouteState = "Idle" | "Seeking" | "Walking" | "AtDoor" | "Crossing" | "Arrived" | "Lost";
   export type Scatter = { density: number; seed: number; height: Vec2; slope: Vec2; scale: Vec2; lean: number; surface: null | number; sight: number };
   export type Script = { file: string };
-  export type Sense = "Sight" | "Touch";
-  export type Senses = { sight: number; cone: number; eyes: Vec3; reaction: number; memory: number; sides: Array<string> };
+  export type Sense = "Sight" | "Touch" | "Hearing";
+  export type Senses = { sight: number; cone: number; eyes: Vec3; hearing: number; reaction: number; memory: number; sides: Array<string> };
   export type Shape = { Cuboid: { size: Vec3 } } | { Sphere: { radius: number } } | { Capsule: { radius: number; length: number } } | { Cylinder: { radius: number; height: number } } | { Plane: { size: Vec2 } };
   export type ShotOf = { camera: number; seconds: number };
   export type Shots = { playing: boolean; looped: boolean; list: Array<ShotOf> };

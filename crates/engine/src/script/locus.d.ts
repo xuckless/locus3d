@@ -68,9 +68,9 @@ declare module "locus" {
 
   /**
    * Plays a sound file once, such as "sounds/hit.wav": at a place, or without one everywhere alike. What stays, such as a
-   * fire, is a `Sound` of an entity.
+   * fire, is a `Sound` of an entity. `by` is who makes it, so that those with `Senses` hear that one.
    */
-  export function playSound(file: string, at?: Vec3, sound?: Partial<Omit<Sound, "file">>): void;
+  export function playSound(file: string, at?: Vec3, sound?: Partial<Omit<Sound, "file">> & { by?: Id }): void;
 
   /** How loud a bus is, from 0 to 1, until the game ends. */
   export function setVolume(bus: "All" | "Music" | "Effects" | "Voices", volume: number): void;
