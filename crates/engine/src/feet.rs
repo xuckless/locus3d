@@ -73,6 +73,10 @@ pub struct Foothold {
     pub height: f32,
     /// Which way that ground faces.
     pub normal: Vec3,
+    /// Where the animation had this foot, along X and Z of the world.
+    pub place: Vec2,
+    /// How far from there it is held, as it stands on the ground and may not slide.
+    pub held: Vec2,
 }
 
 impl Default for Foothold {
@@ -80,9 +84,16 @@ impl Default for Foothold {
         Self {
             height: 0.0,
             normal: Vec3::Y,
+            place: Vec2::ZERO,
+            held: Vec2::ZERO,
         }
     }
 }
+
+/// A foot that the animation moves slower than this over the ground, in metres a second, is meant to stand still. It is
+/// held there up to this far away, in metres.
+const STILL: f32 = 0.4;
+const HOLD: f32 = 0.1;
 
 /// How a foothold follows the ground: by this much of what is left, or at least as fast as this, in metres and radians a
 /// second. A foot that comes over an edge goes there and does not jump.
@@ -216,15 +227,17 @@ fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
         // stands on lifts them too.
         let now = floor.map(|_| base.translation.y);
         let floor = floor.and_then(|floor| world.resource::<Ids>().get(Id(floor.entity)));
-        let lift = floor.and_then(|floor| world.get::<LinearVelocity>(floor));
-        let lift = lift.map_or(0.0, |velocity| velocity.y * step);
-        let rise = now.zip(was).map_or(0.0, |(now, was)| now - was - lift);
+        let rides = floor.and_then(|floor| world.get::<LinearVelocity>(floor));
+        let rides = rides.map_or(Vec3::ZERO, |velocity| velocity.0 * step);
+        let rise = now.zip(was).map_or(0.0, |(now, was)| now - was - rides.y);
         // Farther than that it was put somewhere else.
         let rise = if rise.abs() < feet.reach { rise } else { 0.0 };
         for (foothold, [.., foot]) in footing.iter_mut().zip(&legs) {
             foothold.height = (foothold.height - rise).clamp(-feet.reach, feet.reach);
+            let ankle = place(world, *foot).translation().xz();
+            foothold.hold(ankle, rides.xz(), step, stands);
             let ground = match stands {
-                true => ground(world, space, entity, &feet, base, *foot),
+                true => ground(world, space, entity, &feet, base, *foot, foothold.held),
                 false => Foothold::default(),
             };
             foothold.follow(ground, step);
@@ -249,7 +262,7 @@ fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
             let sole = (ankle.y - base.translation.y).max(0.0) * (1.0 / foothold.normal.y - 1.0);
             let slope = Quat::from_rotation_arc(Vec3::Y, foothold.normal);
             let turned = slope * foot.to_scale_rotation_translation().1;
-            let goal = ankle + Vec3::Y * (foothold.height + sole);
+            let goal = ankle + vec3(foothold.held.x, foothold.height + sole, foothold.held.y);
             bend(world, *leg, goal, turned, ahead);
         }
         for (bone, _) in &before.0 {
@@ -264,6 +277,15 @@ fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
 }
 
 impl Foothold {
+    fn hold(&mut self, place: Vec2, rides: Vec2, seconds: f32, stands: bool) {
+        let went = place - self.place - rides;
+        self.place = place;
+        self.held = match stands && went.length() < STILL * seconds {
+            true => (self.held - went).clamp_length_max(HOLD),
+            false => self.held * (1.0 - SHARE),
+        };
+    }
+
     fn follow(&mut self, to: Self, seconds: f32) {
         let left = to.height - self.height;
         let most = (PACE * seconds).max(left.abs() * SHARE);
@@ -285,6 +307,7 @@ fn ground(
     feet: &Feet,
     base: Affine3A,
     foot: Entity,
+    held: Vec2,
 ) -> Foothold {
     let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
     let mut line = std::iter::successors(Some(entity), above);
@@ -301,7 +324,8 @@ fn ground(
     let toes = toes.max_by(|a, b| a.length().total_cmp(&b.length()));
     let filter = SpatialQueryFilter::default();
     let below = |ahead: Vec3| {
-        let from = (ankle + ahead).with_y(base.translation.y + feet.reach);
+        let from =
+            (ankle + vec3(held.x, 0.0, held.y) + ahead).with_y(base.translation.y + feet.reach);
         let most = 2.0 * feet.reach;
         let hit = (space.get(world).ok()?).cast_ray_predicate(
             from,
@@ -319,6 +343,7 @@ fn ground(
                 // Of that ground where the ankle is.
                 height: feet.reach - hit.distance + hit.normal.dot(ahead) / hit.normal.y,
                 normal: Vec3::Y.rotate_towards(hit.normal, most),
+                ..default()
             }
         })
     };

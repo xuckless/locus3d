@@ -351,6 +351,23 @@ fn it_keeps_to_the_ground_downhill_and_leaves_it_at_a_cliff() {
 }
 
 #[test]
+fn it_climbs_stairs_however_slowly_it_gets_going() {
+    for speed in [0.5, 0.9, 1.3, 2.0, 3.1] {
+        for acceleration in [1.0, 3.0, 12.0] {
+            let settings = json!({"speed": speed, "acceleration": acceleration});
+            let mut world = World::with(stairs(0.16, 0.32, 6), [0.0, STANDS, 0.0], settings);
+            world.steer(json!({"go": [0, 1]}));
+            world.step((60.0 * (5.0 / speed + speed / acceleration)) as u32);
+            let me = world.me();
+            assert!(
+                me[1] > STANDS + 0.95 && me[2] < -4.0,
+                "{speed} {acceleration}: {me:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn it_slides_off_what_is_too_steep_and_stands_on_what_is_not() {
     for (degrees, stands) in [(30.0, true), (44.0, true), (50.0, false), (70.0, false)] {
         let mut world = World::new(vec![ramp(degrees)], [0.0, 6.0, -4.0]);

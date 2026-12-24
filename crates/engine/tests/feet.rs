@@ -227,6 +227,34 @@ fn feet_go_over_an_edge_without_a_jump() {
 }
 
 #[test]
+fn a_foot_that_stands_does_not_slide() {
+    let mut stage = Stage::new(json!({}), &[block(-1.0, 0.0), block(1.0, 0.0)]);
+    let mut z = 0.0_f32;
+    let mut go = |stage: &mut Stage, speed: f32, ticks: u32| {
+        for _ in 0..ticks {
+            z -= speed / 60.0;
+            let id = stage.walker;
+            stage.engine.call(json!({"do": "set", "id": id, "component": "Transform", "path": "translation.z", "value": z}));
+            stage.step(1);
+        }
+        z
+    };
+    // Moved on in its place; as far as it is held; and as the animation has it, when that takes it along.
+    for (speed, ticks, behind) in [
+        (0.0, 5, 0.0),
+        (0.2, 15, 0.05),
+        (0.2, 30, 0.1),
+        (1.0, 40, 0.0),
+    ] {
+        let z = go(&mut stage, speed, ticks);
+        for foot in ["DEF-foot.L", "DEF-foot.R"] {
+            let found = stage.place(foot).translation.z - z;
+            assert!((found - behind).abs() < 0.001, "{speed}: {foot} {found}");
+        }
+    }
+}
+
+#[test]
 fn feet_climb_with_a_character_and_leave_the_ground_with_it() {
     let mut stage = Stage::new(json!({}), &[]);
     stage.engine.call(json!({"do": "stop"}));

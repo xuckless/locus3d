@@ -629,7 +629,10 @@ impl Walker<'_, '_, '_> {
         let hit = self.sweep(from, Vec3::Y * height, &self.others);
         let rise = hit.map_or(height, |hit| hit.distance.min(height));
         let (over, _) = self.slide(from + Vec3::Y * rise, velocity, &[], &self.others);
-        let hit = self.sweep(over, Vec3::NEG_Y * rise, &self.others)?;
+        let Some(hit) = self.sweep(over, Vec3::NEG_Y * rise, &self.others) else {
+            // So little of a way that it is not over the step yet. It has to be gone, or a slow one never gets there.
+            return Some(over - Vec3::Y * rise);
+        };
         // Its round end could roll over an edge that is higher still.
         let fits = hit.point1.y - self.under(from).y <= height + SKIN;
         let is_flat = hit.normal1.y >= self.flat || self.edge(&hit).is_some();
