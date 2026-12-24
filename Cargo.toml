@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-exclude = ["spikes"]
+exclude = ["crates/dlss-wgpu", "spikes"]
 
 [workspace.package]
 version = "0.1.0"
@@ -108,6 +108,8 @@ opt-level = 3
 [patch.crates-io]
 # For Firewheel: the crate of this name is MPL-2.0.
 triple_buffer = { path = "crates/triple-buffer" }
+# For the engine's feature `dlss`: the released one calls NVIDIA unasked.
+dlss_wgpu = { path = "crates/dlss-wgpu" }
 # Parallax after 0.10.1, until its next release: commit bf147518 checked out in ../parallax-locus3d, where
 # scripts/apply-patches.sh makes these. Then these rows go, and the paths in the dependencies above.
 parallax-accesskit-atspi-common = { path = "../parallax-locus3d/build/parallax-gpui/parallax-accesskit-atspi-common" }

@@ -1,0 +1,28 @@
+# dlss_wgpu 6.0.1 with two things changed: it asks NVIDIA for newer versions of DLSS only when it is told to
+# (`check_for_updates` in src/sdk.rs), and what its errors say is written anew, as it was the text of NVIDIA's header. By way of [patch.crates-io] in ../../Cargo.toml, and no member of the workspace, as it
+# needs the SDK (../engine/DLSS.md). When dlss_wgpu can do it by itself, this goes.
+[package]
+name = "dlss_wgpu"
+version = "6.0.1"
+edition = "2024"
+categories = ["graphics", "rendering"]
+description = "Adds support for using DLSS with wgpu"
+repository = "https://github.com/bevyengine/dlss_wgpu"
+documentation = "https://docs.rs/dlss_wgpu"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+wgpu = { version = "30", default-features = false, features = ["vulkan"] }
+ash = "0.38"
+uuid = "1"
+bitflags = "2"
+thiserror = "2"
+
+[build-dependencies]
+bindgen = "0.73"
+cc = "1"
+
+[features]
+debug_overlay = []
+mock = []

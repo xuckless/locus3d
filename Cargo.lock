@@ -2597,7 +2597,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.5",
  "shlex 2.0.1",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3977,8 +3977,6 @@ dependencies = [
 [[package]]
 name = "dlss_wgpu"
 version = "6.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "352bee62bf92cc42f47a46495793578d6603e79e8de39103b1f9b9b6f5016dd8"
 dependencies = [
  "ash",
  "bindgen 0.73.2",
@@ -6438,6 +6436,7 @@ dependencies = [
  "blake3",
  "bytemuck",
  "claxon",
+ "dlss_wgpu",
  "firewheel",
  "firewheel-ircam-hrtf",
  "fluent-bundle",

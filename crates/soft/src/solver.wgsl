@@ -45,6 +45,7 @@ struct Goal {
     start: vec3f,
     room: f32,
     end: vec3f,
+    pull: f32,
 }
 
 struct Block {
@@ -170,7 +171,10 @@ fn go(@builtin(global_invocation_id) id: vec3u) {
     let face = states[id.x].face;
     // As air does, by the square of how fast it comes, but it takes nothing farther than along.
     let against = dot(face, thing.wind - velocity);
-    let blown = face * against * min(thing.drag * abs(against), 1.0 / step.seconds);
+    var blown = face * against * min(thing.drag * abs(against), 1.0 / step.seconds);
+    if fans[id.x] == fans[id.x + 1u] {
+        blown = (thing.wind - velocity) * thing.drag;
+    }
     velocity += (thing.gravity + blown) * step.seconds;
     velocity *= max(1.0 - thing.calm * step.seconds, 0.0);
     places[id.x] = vec4f(place.xyz + velocity * step.seconds, place.w);
@@ -346,6 +350,7 @@ fn keep(@builtin(global_invocation_id) id: vec3u) {
     }
     let goal = goals[id.x];
     let to = mix(goal.start, goal.end, step.end);
+    place = mix(place, to, min(goal.pull * step.seconds * step.seconds, 1.0));
     let far = distance(place, to);
     if far > goal.room {
         place = to + (place - to) * (goal.room / far);

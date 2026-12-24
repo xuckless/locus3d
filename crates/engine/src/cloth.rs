@@ -1,9 +1,10 @@
-//! Cloth: capes, skirts and flags that hang, fall and blow. After each tick this says where the animation wants every point of
-//! a cloth and what is around it; the GPU works out the rest (`locus_soft`), and `draw` puts that into the mesh. It is only
-//! for the eye: nothing in a game can depend on it, and without a GPU the cloth moves as its model has it.
+//! Cloth and hair: capes, skirts, flags and strands that hang, fall and blow. After each tick this says where the animation wants
+//! every point of them and what is around it; the GPU works out the rest (`locus_soft`), and `draw` puts that into the mesh. It
+//! is only for the eye: nothing in a game can depend on it, and without a GPU they move as the model has them.
 
 mod cut;
 mod draw;
+pub mod hair;
 
 use std::sync::Arc;
 
@@ -24,6 +25,7 @@ use crate::effect::ground;
 use crate::environment::Environment;
 use crate::ids::{Ids, SceneId};
 use crate::instance::Inner;
+use crate::mode::Game;
 use crate::model::{self, Part};
 use crate::ragdoll::pieces;
 use crate::shape::Shape;
@@ -31,6 +33,7 @@ use crate::{Screen, feet, jiggle, levels, script};
 
 use cut::Cut;
 pub use draw::places;
+use hair::{Hair, HairMaterial};
 
 /// Has what the entity shows move as cloth while the game runs: a cape, a skirt or a flag. It is on the node of a `Model`
 /// that is the cloth, or on a `Shape`, of which a Plane makes a flag. It keeps off the body of the figure that it is on, off
@@ -102,14 +105,19 @@ pub fn check_cloth(cloth: &mut Cloth) -> Result<(), String> {
 const STEPS: u32 = 12;
 /// What air does to a cloth of a kilogram a square metre: half its density, times how badly a sheet cuts through it.
 const AIR: f32 = 0.7;
-/// The forms of a body are a little thinner than the body in its clothes.
+/// The forms of a body are a little thinner than the body in its clothes. A strand may go into those a little.
 const CLOTHES: f32 = 1.15;
 const CALM: f32 = 0.5;
 const FRICTION: f32 = 0.4;
+/// Hair takes over so much of the wind in a second.
+const HAIR_AIR: f32 = 4.0;
+/// How far strands stay off a body.
+const HAIR_THICK: f32 = 0.004;
 /// Farther than this in one tick, in metres, nobody went: it was put somewhere else, and the cloth with it.
 const LEAP: f32 = 1.0;
-/// From here on, in metres, a cloth goes as its model has it; a little nearer it is cloth again.
+/// From here on, in metres, cloth and hair go as their model has them; a little nearer they are free again.
 const FAR: f32 = 40.0;
+const HAIR_FAR: f32 = 15.0;
 /// After so many ticks the ground is measured anew.
 const LOOKS: u32 = 30;
 
@@ -122,24 +130,85 @@ struct Form {
     radius: f32,
 }
 
-/// On a part whose mesh is a cloth now.
+/// What something that gives way is.
+#[derive(Clone, Debug, PartialEq)]
+enum Kind {
+    Cloth(Cloth),
+    Hair(Hair),
+}
+
+impl Kind {
+    /// Whether it can become the other without beginning anew.
+    fn goes_on_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            // What is asked of it may tear a cloth that hangs already.
+            (Self::Cloth(own), Self::Cloth(other)) => {
+                *own == Cloth {
+                    tears: own.tears,
+                    ..other.clone()
+                }
+            }
+            _ => self == other,
+        }
+    }
+
+    fn thick(&self) -> f32 {
+        match self {
+            Self::Cloth(cloth) => cloth.thick,
+            Self::Hair(_) => HAIR_THICK,
+        }
+    }
+
+    /// How much thicker than the forms of a body what is under it is.
+    fn clothes(&self) -> f32 {
+        match self {
+            Self::Cloth(_) => CLOTHES,
+            Self::Hair(_) => 1.0,
+        }
+    }
+
+    fn far(&self) -> f32 {
+        match self {
+            Self::Cloth(_) => FAR,
+            // A phone's GPU has enough to do.
+            Self::Hair(_) if cfg!(target_os = "android") => 0.0,
+            Self::Hair(_) => HAIR_FAR,
+        }
+    }
+}
+
+/// Which mesh is seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seen {
+    /// That of the model.
+    Own,
+    /// The one that the solver moves.
+    Free,
+    /// The one that stands for hair from afar.
+    Afar,
+}
+
+/// On a part whose mesh is a cloth or hair now.
 #[derive(Component)]
 pub struct Worn {
-    cloth: Cloth,
+    kind: Kind,
     /// The mesh that it was made from.
     from: Handle<Mesh>,
     cut: Arc<Cut>,
     /// Its place among all that the GPU has.
     slot: usize,
     shown: Entity,
+    afar: Option<Entity>,
+    seen: Seen,
     /// The figure that it is on, or itself.
     top: Entity,
     /// The body of that figure: bones with their forms.
     body: Vec<(Entity, Form)>,
     /// None until its first tick.
     last: Option<Last>,
-    /// Around the points that it hangs by.
+    /// Around the points that it hangs by, and where the part was then.
     around: ColliderAabb,
+    at: Vec3,
     /// By this the world was moved since the last tick.
     shifted: Vec3,
     is_far: bool,
@@ -157,11 +226,11 @@ struct Last {
     old: u32,
 }
 
-/// The mesh that shows a cloth, below the part that it takes the place of.
+/// A mesh that shows a cloth or hair, below the part that it takes the place of.
 #[derive(Component)]
 pub struct Shown;
 
-/// On a part that is shown as cloth, in place of itself.
+/// On a part that something else is shown for.
 #[derive(Component)]
 pub struct Draped;
 
@@ -202,18 +271,21 @@ pub fn plugin(app: &mut App) {
         )
         .add_systems(
             PostUpdate,
-            show.after(TransformSystems::Propagate)
+            (wear, show)
+                .chain()
+                .after(TransformSystems::Propagate)
                 .after(VisibilitySystems::VisibilityPropagate)
                 .before(levels::choose)
                 .before(VisibilitySystems::CheckVisibility),
         )
-        .add_plugins(draw::plugin);
+        .add_plugins((draw::plugin, hair::plugin));
 }
 
 /// Moves what cloths remember of the world. The points themselves come along in the next tick.
 pub fn move_by(world: &mut World, by: Vec3) {
     for mut worn in world.query::<&mut Worn>().iter_mut(world) {
         worn.around = ColliderAabb::from_min_max(worn.around.min + by, worn.around.max + by);
+        worn.at += by;
         worn.shifted += by;
         let Some(last) = &mut worn.last else {
             continue;
@@ -229,15 +301,13 @@ pub fn move_by(world: &mut World, by: Vec3) {
     }
 }
 
-/// The game is over: all is as the models have it.
+/// The game is over: all is as the models have it. Hair is seen as strands then too, but nothing moves it.
 pub fn end(world: &mut World) {
-    let mut worn = world.query_filtered::<Entity, With<Worn>>();
-    let worn: Vec<Entity> = worn.iter(world).collect();
-    for part in worn {
-        undress(world, part);
+    for mut worn in world.query::<&mut Worn>().iter_mut(world) {
+        worn.last = None;
     }
     if let Some(mut wardrobe) = world.get_resource_mut::<Wardrobe>() {
-        *wardrobe = Wardrobe::default();
+        wardrobe.ticks.clear();
     }
 }
 
@@ -248,11 +318,13 @@ fn undress(world: &mut World, part: Entity) {
         part.remove::<RenderLayers>();
     }
     if let Some(worn) = worn {
-        world.despawn(worn.shown);
+        for shown in [Some(worn.shown), worn.afar].into_iter().flatten() {
+            world.despawn(shown);
+        }
     }
 }
 
-/// The parts of an entity that are cloth, with the mesh of each.
+/// The parts of an entity, with the mesh of each.
 fn parts(world: &World, entity: Entity) -> Vec<(Entity, Handle<Mesh>)> {
     let children = world.get::<Children>(entity).into_iter().flatten().copied();
     let own = world.get::<Shape>(entity).map(|_| entity);
@@ -270,28 +342,28 @@ struct Job {
     went: Option<Went>,
 }
 
-fn drape(world: &mut World, space: &mut SystemState<SpatialQuery>) {
-    let mut all = world.query::<(&SceneId, Entity, &Cloth)>();
-    let mut all: Vec<(Id, Entity, Cloth)> = (all.iter(world))
-        .map(|(id, entity, cloth)| (id.0, entity, cloth.clone()))
-        .collect();
-    all.sort_unstable_by_key(|(id, ..)| *id);
-    let mut wanted: Vec<(Entity, Handle<Mesh>, Entity, Cloth)> = Vec::new();
-    for (_, entity, cloth) in all {
-        let parts = parts(world, entity).into_iter();
-        wanted.extend(parts.map(|(part, mesh)| (part, mesh, entity, cloth.clone())));
+/// Cuts what is new and puts away what is gone. Cloth is only cloth while the game runs.
+fn wear(world: &mut World) {
+    let runs = !matches!(world.resource::<Game>(), Game::Edit);
+    let mut all = world.query::<(&SceneId, Entity, Option<&Cloth>, Option<&Hair>)>();
+    let mut wanted: Vec<(Id, Entity, Kind)> = Vec::new();
+    for (id, entity, cloth, hair) in all.iter(world) {
+        let cloth = cloth.filter(|_| runs).cloned().map(Kind::Cloth);
+        let kind = cloth.or_else(|| hair.cloned().map(Kind::Hair));
+        wanted.extend(kind.map(|kind| (id.0, entity, kind)));
     }
+    wanted.sort_unstable_by_key(|(id, ..)| *id);
+    let mut parts_of_all: Vec<(Entity, Handle<Mesh>, Entity, Kind)> = Vec::new();
+    for (_, entity, kind) in wanted {
+        let parts = parts(world, entity).into_iter();
+        parts_of_all.extend(parts.map(|(part, mesh)| (part, mesh, entity, kind.clone())));
+    }
+    let wanted = parts_of_all;
     let mut known = world.query::<(Entity, &Worn)>();
     let gone: Vec<Entity> = (known.iter(world))
-        .filter(|(part, worn)| {
-            let is_same = |(other, mesh, _, cloth): &(Entity, Handle<Mesh>, Entity, Cloth)| {
-                // What is asked of it may tear a cloth that hangs already.
-                let tears = worn.cloth.tears;
-                let cloth = Cloth {
-                    tears,
-                    ..cloth.clone()
-                };
-                other == part && *mesh == worn.from && cloth == worn.cloth
+        .filter(|(own, worn)| {
+            let is_same = |(part, mesh, _, kind): &(Entity, Handle<Mesh>, Entity, Kind)| {
+                part == own && *mesh == worn.from && worn.kind.goes_on_as(kind)
             };
             !wanted.iter().any(is_same)
         })
@@ -300,19 +372,27 @@ fn drape(world: &mut World, space: &mut SystemState<SpatialQuery>) {
     for part in gone {
         undress(world, part);
     }
-    // Also those whose part is gone altogether.
-    let mut wardrobe = world.remove_resource::<Wardrobe>().expect("a GPU has it");
-    for slot in &mut wardrobe.slots {
-        slot.part = (slot.part).filter(|part| world.get::<Worn>(*part).is_some());
-    }
-    for (part, mesh, entity, cloth) in wanted {
-        if let Some(mut worn) = world.get_mut::<Worn>(part) {
-            worn.cloth.tears = cloth.tears;
-        } else if let Some(worn) = begin(world, &mut wardrobe, part, mesh, entity, cloth) {
-            world.entity_mut(part).insert(worn);
+    world.resource_scope(|world, mut wardrobe: Mut<Wardrobe>| {
+        // Also those whose part is gone altogether.
+        for slot in &mut wardrobe.slots {
+            slot.part = (slot.part).filter(|part| world.get::<Worn>(*part).is_some());
         }
-    }
+        if wanted.is_empty() {
+            wardrobe.slots.clear();
+        }
+        for (part, mesh, entity, kind) in wanted {
+            if let Some(mut worn) = world.get_mut::<Worn>(part) {
+                worn.kind = kind;
+            } else if let Some(worn) = begin(world, &mut wardrobe, part, mesh, entity, kind) {
+                world.entity_mut(part).insert(worn);
+            }
+        }
+    });
+}
 
+fn drape(world: &mut World, space: &mut SystemState<SpatialQuery>) {
+    wear(world);
+    let mut wardrobe = world.remove_resource::<Wardrobe>().expect("a GPU has it");
     let mut jobs: Vec<Job> = Vec::new();
     for slot in &wardrobe.slots {
         let Some(part) = slot.part else {
@@ -379,7 +459,7 @@ fn begin(
     part: Entity,
     from: Handle<Mesh>,
     entity: Entity,
-    cloth: Cloth,
+    kind: Kind,
 ) -> Option<Worn> {
     let binds = world.resource::<Assets<SkinnedMeshInverseBindposes>>();
     let matrices = matrices(world, binds, part);
@@ -387,9 +467,16 @@ fn begin(
     let (scale, ..) = matrices.first()?.to_scale_rotation_translation();
     let is_form = world.get::<Shape>(part).is_some();
     let name = world.get::<Name>(entity).map_or("nameless", Name::as_str);
-    let cut = Cut::new(mesh, &cloth, scale, is_form);
-    let (cut, mesh) = cut
-        .inspect_err(|reason| error_once!("{name} can't be cloth: {reason}"))
+    let cut = match &kind {
+        Kind::Cloth(cloth) => {
+            Cut::new(mesh, cloth, scale, is_form).map(|(cut, mesh)| (cut, mesh, None))
+        }
+        Kind::Hair(hair) => {
+            hair::cut(mesh, hair, scale).map(|(cut, mesh, afar)| (cut, mesh, Some(afar)))
+        }
+    };
+    let (cut, mesh, afar) = cut
+        .inspect_err(|reason| error_once!("{name} can't be cloth or hair: {reason}"))
         .ok()?;
     let of = world
         .get::<Inner>(entity)
@@ -402,15 +489,26 @@ fn begin(
         let forms = forms(&piece.form).unwrap_or_default().into_iter();
         forms.map(move |form| (bone, form))
     });
-    // The forms are thicker than the body in places. Where the model has the cloth it is not to be in them.
+    // The forms are thicker than the body in places. Where the model has the points they are not to be in them.
     let body = forms.map(|(bone, form)| {
         let at = place(world, bone).to_isometry() * form.at;
-        let depth = goals.iter().map(|goal| {
+        let free = goals
+            .iter()
+            .zip(&cut.rooms)
+            .filter(|(_, room)| **room > 0.0);
+        let depth = free.map(|(goal, _)| {
             let own = at.inverse() * *goal;
             own.distance(own.clamp(-form.half, form.half))
         });
-        let near = depth.fold(f32::MAX, f32::min) - cloth.thick;
-        let radius = (form.radius * CLOTHES).min(near).max(form.radius * 0.4);
+        let mut depth: Vec<f32> = depth.collect();
+        depth.sort_unstable_by(f32::total_cmp);
+        // But for a few that no body is made thin for.
+        let near = depth
+            .get(depth.len() / 20)
+            .map_or(f32::MAX, |near| near - kind.thick());
+        let radius = (form.radius * kind.clothes())
+            .min(near)
+            .max(form.radius * 0.4);
         (bone, Form { radius, ..form })
     });
     let body = body.collect();
@@ -433,25 +531,30 @@ fn begin(
             wardrobe.slots.len() - 1
         }
     };
-    let mesh = world.resource_mut::<Assets<Mesh>>().add(mesh);
-    let shown = (
-        Shown,
-        Mesh3d(mesh),
-        NoAutoAabb,
-        Aabb::default(),
-        ChildOf(part),
-    );
-    let shown = world.spawn((shown, RenderLayers::none())).id();
+    let skin = world.get::<SkinnedMesh>(part).cloned();
+    let mut show = |mesh: Mesh| {
+        let mesh = Mesh3d(world.resource_mut::<Assets<Mesh>>().add(mesh));
+        let shown = (Shown, mesh, NoAutoAabb, Aabb::default(), ChildOf(part));
+        world.spawn((shown, RenderLayers::none())).id()
+    };
+    let shown = show(mesh);
+    let afar = afar.map(show);
+    if let Some((afar, skin)) = afar.zip(skin) {
+        world.entity_mut(afar).insert(skin);
+    }
     Some(Worn {
-        cloth,
+        kind,
         from,
+        around: cut.around(&goals),
+        at: place(world, part).translation(),
         cut: Arc::new(cut),
         slot,
         shown,
+        afar,
+        seen: Seen::Own,
         top: figure.map_or(part, |(_, figure)| figure),
         body,
         last: None,
-        around: ColliderAabb::from_min_max(Vec3::ZERO, Vec3::ZERO),
         shifted: Vec3::ZERO,
         is_far: false,
         is_awake: true,
@@ -510,7 +613,8 @@ impl Worn {
         part: Entity,
         [gravity, wind]: [Vec3; 2],
     ) -> Option<Went> {
-        let goals = self.cut.goals(&matrices(world, binds, part));
+        let matrices = matrices(world, binds, part);
+        let goals = self.cut.goals(&matrices);
         let top = place(world, self.top).affine();
         let shift = std::mem::take(&mut self.shifted);
         let last = self.last.take();
@@ -534,14 +638,8 @@ impl Worn {
                 (Start::Goes, carried, (!is_leap).then_some(last))
             }
         };
-        let held = goals.iter().zip(&self.cut.rooms);
-        let held = held
-            .filter(|(_, room)| **room == 0.0)
-            .map(|(goal, _)| *goal);
-        let low = held.clone().fold(Vec3::INFINITY, Vec3::min);
-        let high = held.fold(Vec3::NEG_INFINITY, Vec3::max);
-        let reach = Vec3::splat(self.cut.reach);
-        self.around = ColliderAabb::from_min_max(low - reach, high + reach);
+        self.around = self.cut.around(&goals);
+        self.at = place(world, part).translation();
 
         let mut near: Vec<(Entity, Isometry3d)> = Vec::new();
         let mut blocks = Vec::new();
@@ -584,8 +682,9 @@ impl Worn {
             Some(last) => (Some(last.goals), last.old + 1, last.ground),
             None => (None, 0, None),
         };
-        let middle = (low + high) / 2.0;
-        let wide = self.cut.reach + (high - low).xz().max_element() / 2.0;
+        let middle = self.around.center();
+        let wide = self.around.size().xz().max_element() / 2.0;
+        let high = self.around.max.y - self.cut.reach;
         let is_there = |ground: &Ground| {
             let corner = middle - vec3(wide, 0.0, wide);
             old < LOOKS && (ground.corner - corner).xz().length() < ground.cell
@@ -593,7 +692,7 @@ impl Worn {
         let (ground, old) = match ground.filter(is_there) {
             _ if !is_rough => (None, 0),
             Some(ground) => (Some(ground), old),
-            None => (Some(measure(world, space, middle.with_y(high.y), wide)), 0),
+            None => (Some(measure(world, space, middle.with_y(high), wide)), 0),
         };
 
         let from = from.as_ref().unwrap_or(&goals);
@@ -602,6 +701,17 @@ impl Worn {
         let uneven = |point: usize| match start {
             Start::Anew => (vec3(3.1, 5.3, 7.7) * (point + 1) as f32).map(f32::sin) * 0.001,
             _ => Vec3::ZERO,
+        };
+        let (pull, drag, tears, gravity) = match &self.kind {
+            Kind::Cloth(cloth) => (0.0, AIR / cloth.weight, cloth.tears, gravity),
+            // The style is how it hangs on an upright head already: only what is other than that moves it.
+            Kind::Hair(hair) => {
+                let bones = self.cut.bones.as_ref().and_then(|bones| bones.first());
+                let head = bones.map_or(0, |(bones, _)| usize::from(bones[0]));
+                let head = matrices.get(head).copied().unwrap_or_default();
+                let (_, turn, _) = head.to_scale_rotation_translation();
+                (hair.pull(), HAIR_AIR, 0.0, gravity - turn * gravity)
+            }
         };
         let went = Went {
             slot: self.slot,
@@ -615,7 +725,7 @@ impl Worn {
                         *to
                     },
                     room: *room,
-                    ..default()
+                    pull,
                 })
                 .collect(),
             around: Around {
@@ -623,12 +733,12 @@ impl Worn {
                 carried,
                 gravity,
                 wind,
-                drag: AIR / self.cloth.weight,
+                drag,
                 calm: CALM,
                 friction: FRICTION,
-                thick: self.cloth.thick,
+                thick: self.kind.thick(),
                 apart: self.cut.apart,
-                tears: self.cloth.tears,
+                tears,
                 blocks,
                 ground: ground.clone(),
             },
@@ -665,14 +775,17 @@ fn measure(world: &World, space: &SpatialQuery, top: Vec3, wide: f32) -> Ground 
     }
 }
 
-/// Of each frame: which cloths are to be seen, and whether as cloth.
+/// Of each frame: which of its meshes each one is seen as, and whether it is awake.
 fn show(
     screen: Res<Screen>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    mut worn: Query<(Entity, &mut Worn, &GlobalTransform, Has<Draped>)>,
+    mut worn: Query<(Entity, &mut Worn, &GlobalTransform)>,
     looks: Query<Ref<MeshMaterial3d<StandardMaterial>>>,
-    mut shown: Query<(&ViewVisibility, &mut Aabb)>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut shown: Query<(&ViewVisibility, &mut Aabb), With<Shown>>,
+    (mut materials, mut hairs): (
+        ResMut<Assets<StandardMaterial>>,
+        ResMut<Assets<HairMaterial>>,
+    ),
     mut commands: Commands,
 ) {
     // Without an audience nothing sleeps: whoever takes a picture wants to see what the ticks before it led to.
@@ -681,59 +794,87 @@ fn show(
         .iter()
         .filter(|(camera, _)| watched && camera.is_active);
     let eyes: Vec<Vec3> = active.map(|(_, place)| place.translation()).collect();
-    for (part, mut worn, place, is_draped) in &mut worn {
-        let Ok((is_seen, mut around)) = shown.get_mut(worn.shown) else {
-            continue;
-        };
-        let middle = worn.around.center();
+    for (part, mut worn, place) in &mut worn {
+        // Between two ticks it goes along, as while a person moves it in the editor.
+        let middle = worn.around.center() + place.translation() - worn.at;
         let far = eyes.iter().map(|eye| eye.distance(middle)).reduce(f32::min);
+        let limit = worn.kind.far() * if worn.is_far { 0.9 } else { 1.0 };
         // With nobody there, the next one may look from anywhere.
-        let limit = if worn.is_far { FAR * 0.9 } else { FAR };
-        let is_far = far.is_some_and(|far| far > limit);
-        let is_seen = eyes.is_empty() || is_seen.get() || !is_draped;
-        // It waits for its first tick to know where it is.
-        let is_cloth = !is_far && worn.last.is_some();
-        let is_awake = !is_far && is_seen;
-        if (worn.is_far, worn.is_awake) != (is_far, is_awake) {
-            (worn.is_far, worn.is_awake) = (is_far, is_awake);
-        }
+        let is_far = far.map_or(limit == 0.0, |far| far > limit);
+        let seen = match (&worn.kind, is_far) {
+            (Kind::Hair(_), true) => Seen::Afar,
+            (Kind::Hair(_), false) => Seen::Free,
+            // It waits for its first tick to know where it is.
+            (Kind::Cloth(_), false) if worn.last.is_some() => Seen::Free,
+            (Kind::Cloth(_), _) => Seen::Own,
+        };
         // The mesh is seen from the part, and so is what is around it.
         let inverse = place.affine().inverse();
-        let half = Vec3A::from(worn.around.size() / 2.0);
         let axes = inverse.matrix3.abs();
-        *around = Aabb {
+        let around = Aabb {
             center: inverse.transform_point3a(middle.into()),
-            half_extents: axes * half,
+            half_extents: axes * Vec3A::from(worn.around.size() / 2.0),
         };
-        if is_cloth != is_draped {
-            let mut own = commands.entity(part);
-            match is_cloth {
-                true => own.insert((Draped, RenderLayers::none())),
-                false => own.remove::<(Draped, RenderLayers)>(),
-            };
-            let mut other = commands.entity(worn.shown);
-            match is_cloth {
-                true => other.remove::<RenderLayers>(),
-                false => other.insert(RenderLayers::none()),
+        for own in [Some(worn.shown), worn.afar].into_iter().flatten() {
+            if let Ok((_, mut own)) = shown.get_mut(own) {
+                *own = around;
+            }
+        }
+        let is_seen = (shown.get(worn.shown)).is_ok_and(|(is_seen, _)| is_seen.get());
+        let is_new = worn.seen != seen;
+        let is_awake = !is_far && (eyes.is_empty() || is_seen || is_new || seen == Seen::Own);
+        if (worn.is_far, worn.is_awake, worn.seen) != (is_far, is_awake, seen) {
+            (worn.is_far, worn.is_awake, worn.seen) = (is_far, is_awake, seen);
+        }
+        if is_new {
+            let all = [
+                (Some(part), Seen::Own),
+                (Some(worn.shown), Seen::Free),
+                (worn.afar, Seen::Afar),
+            ];
+            for (own, when) in all {
+                let Some(own) = own else {
+                    continue;
+                };
+                match when == seen {
+                    true => commands.entity(own).remove::<RenderLayers>(),
+                    false => commands.entity(own).insert(RenderLayers::none()),
+                };
+            }
+            match seen {
+                Seen::Own => commands.entity(part).remove::<Draped>(),
+                Seen::Free | Seen::Afar => commands.entity(part).insert(Draped),
             };
         }
-        if let Ok(look) = looks.get(part)
-            && (look.is_changed() || is_cloth && !is_draped)
-        {
+        let Ok(look) = looks.get(part) else {
+            continue;
+        };
+        if !look.is_changed() && !is_new {
+            continue;
+        }
+        let Some(own) = materials.get(&look.0) else {
+            continue;
+        };
+        match &worn.kind {
+            Kind::Hair(hair) => {
+                let look = MeshMaterial3d(hairs.add(hair::material(own, hair)));
+                for shown in [Some(worn.shown), worn.afar].into_iter().flatten() {
+                    commands.entity(shown).insert(look.clone());
+                }
+            }
             // Cloth is seen from both sides.
-            let own = materials
-                .get(&look.0)
-                .filter(|look| !look.double_sided)
-                .cloned();
-            let look = match own {
-                Some(own) => materials.add(StandardMaterial {
+            Kind::Cloth(_) => {
+                let both = StandardMaterial {
                     double_sided: true,
                     cull_mode: None,
-                    ..own
-                }),
-                None => look.0.clone(),
-            };
-            commands.entity(worn.shown).insert(MeshMaterial3d(look));
+                    ..own.clone()
+                };
+                let look = match own.double_sided {
+                    true => look.0.clone(),
+                    false => materials.add(both),
+                };
+                commands.entity(worn.shown).insert(MeshMaterial3d(look));
+            }
         }
     }
 }

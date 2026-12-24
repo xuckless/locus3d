@@ -87,9 +87,10 @@ Begun: terrain and sky (branch `world`).
 - [x] Brushes in the editor's view for sculpting and painting, with a ring on the ground
 - [x] `Scatter`: copies of a `Model` by density, slope, height and seed, which follow the ground
 - [ ] Terrain, further: scatter from Geometry Nodes; `locus cook` makes the pictures of its surfaces beforehand, which the engine now does the first time it shows them; brushes/CSG ported from Jackdaw
+- [x] The cells drawn in the editor's view, by whether they are loaded, while a `Cells` or something in it is chosen
 - [x] Streaming: a world cut into cells by a grid (`Cells`), in files of their own; loaded and let go around whoever looks or plays, read on other threads, made a few milliseconds a frame; ids, references, signals, undo and saves hold across cells
 - [x] Terrain in tiles (`split_terrain`): each in a cell, with its own pictures; no gap or seam at their borders, one brush over all
-- [ ] Streaming, further: putting a full cell of a running game away takes up to 6 ms at once; `Cells` in an `Instance`; the cells drawn in the editor
+- [ ] Streaming, further: putting a full cell of a running game away takes up to 6 ms at once; `Cells` in an `Instance`
 - [x] Levels of detail for every model, made by the cooker and chosen by the error in pixels; a figure is one mesh with few bones far away
 - [x] Cells that are away are seen as one mesh each (HLOD), ground, buildings and trees, simpler with each doubling of the distance; leafy trees in them as four pictures on two crossed squares. Made beside the game and kept nowhere
 - [x] The copies of a `Scatter` are drawn as patches: by themselves near the eye, else all of a patch as one mesh, simpler with each doubling of the distance. A forest of 55 000 trees is 9 000 entities, not 113 000
@@ -101,7 +102,8 @@ Begun: terrain and sky (branch `world`).
 - [x] Ray tracing on the desktop, as the choice `rays` of an `Environment`, plain where the GPU can't: light that bounces and reflections. `bevy_solari` holds what the rays meet; following them, with the lamps, and the denoiser are ours (`crates/engine/src/rays/`), as Solari's own light knows no lamps, needs a denoiser and would leave figures out. About 1.5 ms on an RTX 5060 at 1920 by 1080 in a room
 - [ ] Rays, further: figures get bounced light and throw none, and are not in mirrors; leaves count as whole cards; what is farther than 120 m is met by no ray; a mirror in motion blurs; the sun's shadows still come from its map
 - [x] `upscaling` in an `Environment`: the scene drawn smaller and made large again, in the plain way on every GPU
-- [ ] DLSS (`crates/engine/DLSS.md`), behind the feature `dlss`: written and run against a stand-in, not yet with NVIDIA's SDK. Then its ray reconstruction as a denoiser for `rays`, which needs what is seen in mirrors to be told apart: its colour, normal and motion
+- [x] DLSS (`crates/engine/DLSS.md`), behind the feature `dlss`: its upscaling and DLAA, and its ray reconstruction in place of our own evening out of `rays`. Off by default in all, and it calls nobody unasked. Tried on Linux with an RTX 5060
+- [ ] DLSS on Windows and in motion with mirrors
 - [ ] DLSS 5, neural rendering, when it is public: it will ask for the colour, motion vectors, a mask of where it may paint and how strongly
 - [x] Android, plain raster (`locus package --target android`): an APK of a project without Gradle, its files unpacked on the first start; textures in ASTC; a lighter `Environment`; a stick and turning by touch; Rust scripts compiled when it is packed. Terrain in tiles with its ground cooked, a `Navigator`, an animated model and a ragdoll run there too. The library is 106 MB, and 38 MB when it is sent. Seen in an emulator on a desktop's GPU (`tools/android-check.sh`), never on a phone
 - [ ] Android on a real phone: the drivers of Adreno and Mali, how fast and how warm, whether multisampled edges cost as little as they should, notches, sound. No gamepads: gilrs has none there. When Android ends the activity, as for a new theme, the game ends too and has to be started again
@@ -114,7 +116,8 @@ Begun: terrain and sky (branch `world`).
 - [x] GPU solver (XPBD), in ticks, with the CPU as its measure in tests: distance, bend, volume and pins; the same input settles in the same way (`crates/soft`)
 - [x] Cloth: capes, skirts, flags; pinned by a vertex mask from Blender; against bone colliders, the world and itself; wind; torn when asked
 - [ ] Cloth against the walls of solid models, and one cloth against another; its cost in a crowd
-- [ ] Hair: strands from Blender's hair curves, guides simulated and the rest following; drawn as strands with their own light, as cards or a mesh far away and on Android
+- [x] Hair: strands from Blender's hair curves, guides simulated and the rest following; drawn as strands with their own light, as wide ribbons far away and on Android
+- [ ] Hair, further: its own shadow by depth, so that it is less hard; pictures for its colour; its cost in a crowd
 - [x] Jiggle: chains of bones for ponytails, tails, ears and scarves, by the component `Jiggle`, on the CPU, for any rig; they keep off the body and the ground
 - [ ] Jiggle set up in the editor by a click on a bone
 - [ ] All three: set up in the editor and by commands, asleep when still or unseen, whole after a teleport, and together with the ragdoll

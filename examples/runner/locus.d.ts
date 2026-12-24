@@ -177,6 +177,7 @@ declare module "locus" {
     "Feet": Feet;
     "Follow": Follow;
     "Footing": Footing;
+    "Hair": Hair;
     "Instance": string;
     "Jiggle": Jiggle;
     "Joint": Joint;
@@ -269,6 +270,7 @@ declare module "locus" {
   export type Footing = { place: null | number; hips: number; feet: Array<Foothold> };
   export type Goal = "None" | { Place: Vec3 } | { Entity: number };
   export type Ground = { entity: number; point: Vec3; normal: Vec3 };
+  export type Hair = { stiff: number; loose: number; width: number; shine: number };
   export type Held = "Mask" | "Edge" | "Corners";
   export type Hsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Hsva = { hue: number; saturation: number; value: number; alpha: number };

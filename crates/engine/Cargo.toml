@@ -12,7 +12,7 @@ tools = ["dep:ash", "dep:locus-view", "dep:swc_common", "dep:swc_ts_fast_strip",
 # Only so that the program of a finished game is not built with everything else.
 player = []
 # NVIDIA's DLSS as a choice of the Environment. Off, as its SDK is not free software: crates/engine/DLSS.md.
-dlss = ["bevy/dlss"]
+dlss = ["bevy/dlss", "dep:dlss_wgpu"]
 # Beside it, as Bevy has it: builds as if it were not there, where the SDK is not, such as for `--all-features`.
 force_disable_dlss = ["bevy/force_disable_dlss"]
 
@@ -36,6 +36,7 @@ bevy_hanabi.workspace = true
 bevy_transform_interpolation.workspace = true
 blake3.workspace = true
 bytemuck.workspace = true
+dlss_wgpu = { version = "6", optional = true }
 claxon.workspace = true
 firewheel.workspace = true
 firewheel-ircam-hrtf.workspace = true

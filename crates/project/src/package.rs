@@ -96,8 +96,8 @@ const NOTICES: &str = "notices";
 
 /// How the names of NVIDIA's libraries begin, which nobody gets by accident (`crates/engine/DLSS.md`, Packing a game).
 pub const DLSS: [&str; 2] = ["libnvidia-ngx-", "nvngx_"];
-/// Beside a player: with which features of the engine it was built.
-const FEATURES: &str = "features.txt";
+/// What an engine with DLSS says when it starts, so that it stands in the program of each that was built so.
+pub const WITH_DLSS: &str = "locus: this engine was built with NVIDIA's DLSS";
 /// Beside a project's `assets/`, for a game with DLSS: the notices that NVIDIA asks for, and what it knows the game by.
 const DLSS_NOTICE: &str = "dlss-notice.txt";
 const DLSS_FILE: &str = "dlss.json";
@@ -188,7 +188,7 @@ fn player(target: &Target) -> io::Result<PathBuf> {
 }
 
 /// What of NVIDIA has to go along with a player that was built with DLSS; an error if the project is not ready for that.
-fn dlss(project: &Path, player: &Path) -> io::Result<Vec<PathBuf>> {
+fn dlss(project: &Path, player: &Path, target: &Target) -> io::Result<Vec<PathBuf>> {
     let mut along = Vec::new();
     for entry in fs::read_dir(player)? {
         let entry = entry?;
@@ -200,8 +200,9 @@ fn dlss(project: &Path, player: &Path) -> io::Result<Vec<PathBuf>> {
             along.push(entry.path());
         }
     }
-    let features = fs::read_to_string(player.join(FEATURES)).unwrap_or_default();
-    let is_in = features.split_whitespace().any(|feature| feature == "dlss");
+    let program = fs::read(player.join(target.program))?;
+    let mark = WITH_DLSS.as_bytes();
+    let is_in = program.windows(mark.len()).any(|part| part == mark);
     if along.is_empty() && !is_in {
         return Ok(along);
     }
@@ -250,7 +251,7 @@ pub fn package(engine: &Path, project: &Path, wish: &Wish) -> io::Result<PathBuf
     let game = Game::read(&project)?;
     let target = wish.target;
     let player = player(target)?;
-    let along = dlss(&project, &player)?;
+    let along = dlss(&project, &player, target)?;
     let packages = project.join(".locus/packages");
     let out = wish.out.unwrap_or(&packages);
     fs::create_dir_all(out)?;

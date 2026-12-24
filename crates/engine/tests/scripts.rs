@@ -408,7 +408,7 @@ fn both_languages_have_every_function() {
         r#"Info {"distance":20,"entity":0,"normal":[0,1,0],"point":[0,0,0]}"#,
         "Info undefined",
         "Info [0,1] -0.5 1 true false",
-        r#"Warn there is no component type "Shap" that can be edited; close to it: ["Shape", "Shots", "Script"]"#,
+        r#"Warn there is no component type "Shap" that can be edited; close to it: ["Shape", "Hair", "Shots"]"#,
         "Warn there is no entity 99",
         "Warn the entity has no Shape",
         &format!(
