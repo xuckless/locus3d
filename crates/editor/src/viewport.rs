@@ -48,7 +48,10 @@ const CONTROLS: [(&str, &[(&str, &str)]); 2] = [
         &[
             ("Click", "Select"),
             ("Drag a handle", "Move, turn or scale, by the tool in use"),
-            ("Drag", "Orbit"),
+            (
+                "Drag, or Alt and drag",
+                "Orbit; with Alt also over ground that the brush would shape",
+            ),
             ("Shift and drag, or middle drag", "Pan"),
             ("Right drag", "Look around"),
             ("Right button and W A S D", "Fly; Q goes down, E up"),
@@ -324,6 +327,10 @@ impl Viewport {
             let tip = match row.key {
                 Some(key) => format!("{} ({})", row.title, key.to_uppercase()),
                 None => row.title.into(),
+            };
+            let tip = match row.act {
+                Act::Sculpt => format!("{tip}. Alt and drag orbits"),
+                _ => tip,
             };
             Tooltip::new(SharedString::from(format!("{}-tip", row.title)), tip).trigger(button)
         };

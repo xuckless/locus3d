@@ -166,7 +166,7 @@ pub fn sculpt(
 ) -> Result<Reply, CommandError> {
     let bad = |error: &str| Err(CommandError::BadValue(error.into()));
     let entity = (world.resource::<Ids>().get(id)).ok_or(CommandError::NoEntity(id))?;
-    let terrain = (world.get::<Terrain>(entity).cloned())
+    let mut terrain = (world.get::<Terrain>(entity).cloned())
         .ok_or_else(|| CommandError::NoComponent("Terrain".into()))?;
     let is_finite = along.iter().all(|at| Vec3::from(*at).is_finite());
     if along.is_empty() || !is_finite {
@@ -183,6 +183,11 @@ pub fn sculpt(
         return bad(
             "the Terrain's `height` is 0, which leaves no room for hills: set how high white is",
         );
+    }
+    let paints = matches!(brush, Brush::Paint { .. });
+    if !paints && terrain.heights.is_empty() && terrain.depth == 0.0 {
+        // Else it would be at its lowest, and could only be raised.
+        terrain.depth = terrain.height / 4.0;
     }
     let land = (world.get::<Ground>(entity))
         .and_then(|ground| world.resource::<Lands>().get(ground))
@@ -205,9 +210,9 @@ pub fn sculpt(
         .map(|at| from_world.transform_point3(Vec3::from(*at)))
         .collect();
 
-    let (kind, file, ends) = match brush {
-        Brush::Paint { .. } => ("weights", &terrain.weights, WEIGHTS),
-        _ => ("heights", &terrain.heights, HEIGHTS),
+    let (kind, file, ends) = match paints {
+        true => ("weights", &terrain.weights, WEIGHTS),
+        false => ("heights", &terrain.heights, HEIGHTS),
     };
     if !file.is_empty() && !ends.iter().any(|end| file.ends_with(end)) {
         return bad(&format!(
@@ -235,7 +240,7 @@ pub fn sculpt(
                     None => return bad("the first place is not on the terrain: say `height`"),
                 },
             };
-            Change::To(vec![(goal / terrain.height).clamp(0.0, 1.0)])
+            Change::To(vec![terrain.share(goal)])
         }
         Brush::Paint { surface } => {
             let mut only = vec![0.0; LAYERS];
@@ -259,7 +264,7 @@ pub fn sculpt(
     };
     let new = match (world.resource::<Files>().draft(&name), kind) {
         (Some(_), _) => None,
-        (None, "heights") => Some(land.field.raster(terrain.height)),
+        (None, "heights") => Some(land.field.raster(&terrain)),
         (None, _) if is_named => {
             let assets = world.resource::<Project>().0.join("assets");
             let weights = pictures::read_weights(&name, &assets).map_err(CommandError::File)?;
@@ -313,13 +318,14 @@ pub fn sculpt(
     let (before_it, after_it) = match is_named || after.is_empty() {
         true => (BTreeMap::new(), BTreeMap::new()),
         false => {
-            let name = Command::Set {
+            let set = |path: &str, value| Command::Set {
                 id,
                 component: "Terrain".into(),
-                path: kind.into(),
-                value: json!(name),
+                path: path.into(),
+                value,
             };
-            let (_, before, after) = edit::change(world, &name)?;
+            let edits = vec![set("depth", json!(terrain.depth)), set(kind, json!(name))];
+            let (_, before, after) = edit::change(world, &Command::Batch { edits })?;
             (before, after)
         }
     };

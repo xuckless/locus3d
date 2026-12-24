@@ -122,8 +122,9 @@ pub enum Command {
         parameters: BTreeMap<String, f32>,
     },
     /// Shape or paint the ground of a Terrain with a round brush, strongest in its middle and nothing at its rim. The brush
-    /// goes once along the line through `along`, or is put down once if that is one place. Heights stay between 0 and the
-    /// Terrain's `height`. A Terrain that names no picture yet gets one, such as "terrain/heights.png". The pictures are
+    /// goes once along the line through `along`, or is put down once if that is one place. The ground stays between
+    /// the Terrain's `depth` below it and what its `height` leaves above. A Terrain that names no picture yet gets one, such
+    /// as "terrain/heights.png", and with it a `depth` of a quarter of its `height` if it had none. The pictures are
     /// written when the scene is saved, and not before. One undo step. Not in a batch, and only while the scene is being
     /// edited. `cast` from above tells the height and the slope of a place.
     Sculpt {

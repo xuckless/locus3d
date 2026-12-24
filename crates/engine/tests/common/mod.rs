@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use bevy::gizmos::transform_gizmo::TransformGizmoCamera;
 use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::{MouseButtonInput, MouseMotion};
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
@@ -82,6 +83,17 @@ impl Engine {
             window,
         });
         self.0.update();
+    }
+
+    pub fn key(&mut self, key_code: KeyCode, state: ButtonState) {
+        self.0.world_mut().write_message(KeyboardInput {
+            key_code,
+            logical_key: Key::Unidentified(NativeKey::Unidentified),
+            state,
+            text: None,
+            repeat: false,
+            window: bevy::prelude::Entity::PLACEHOLDER,
+        });
     }
 
     /// The pointer moves by this much in the frame to come, wherever it is.

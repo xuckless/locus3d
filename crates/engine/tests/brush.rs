@@ -3,6 +3,7 @@
 mod common;
 
 use bevy::input::ButtonState;
+use bevy::prelude::KeyCode;
 use common::Engine;
 use locus_engine::script::Project;
 use locus_protocol::Reply;
@@ -50,9 +51,17 @@ fn a_stroke_shapes_the_ground_and_is_one_step() {
     engine.call(json!({"do": "undo"}));
     assert_eq!(height(&mut engine, 0.0), 0.0);
 
+    // Nor does Alt let the brush at the ground.
+    engine.key(KeyCode::AltLeft, ButtonState::Pressed);
+    stroke(&mut engine, 600.0, 680.0);
+    engine.key(KeyCode::AltLeft, ButtonState::Released);
+    assert_eq!(height(&mut engine, 0.0), 0.0);
+    let turned = engine.eye();
+    assert_ne!(turned, eye);
+
     // Without the tool a drag turns the view, and the ground stays.
     engine.call(json!({"do": "use_tool", "tool": "select"}));
     stroke(&mut engine, 600.0, 680.0);
     assert_eq!(height(&mut engine, 0.0), 0.0);
-    assert_ne!(engine.eye(), eye);
+    assert_ne!(engine.eye(), turned);
 }

@@ -5,7 +5,7 @@
 //! | left click | chooses what is there, of a model first the whole |
 //! | left drag on a handle | the gizmo's |
 //! | left drag on a terrain, with the tool for it | the brush's |
-//! | left drag | orbits the selection, or what was last looked at |
+//! | left drag, or with Alt over such a terrain too | orbits the selection, or what was last looked at |
 //! | Shift and left drag, or middle drag | pans |
 //! | right button | flies: the pointer turns, W A S D go, Q goes down and E up |
 //! | wheel | zooms towards what is under the pointer |
@@ -97,6 +97,7 @@ fn take(world: &mut World, mut hand: Local<Hand>) {
     let buttons = world.resource::<ButtonInput<MouseButton>>().clone();
     let keys = world.resource::<ButtonInput<KeyCode>>();
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let motion = world.resource::<AccumulatedMouseMotion>().delta;
     let notches = world.resource::<AccumulatedMouseScroll>().delta.y;
     let any_down = buttons.get_pressed().next().is_some();
@@ -119,7 +120,9 @@ fn take(world: &mut World, mut hand: Local<Hand>) {
         .into_iter()
         .find(|(button, with_shift, _)| buttons.just_pressed(*button) && (shift || !with_shift));
     let sweep = match (*hand, begun, pointer) {
-        (Hand::Free, Some((MouseButton::Left, false, _)), Some(at)) => Sweep::begin(world, at),
+        (Hand::Free, Some((MouseButton::Left, false, _)), Some(at)) if !alt => {
+            Sweep::begin(world, at)
+        }
         _ => None,
     };
     *hand = match (*hand, begun, pointer) {

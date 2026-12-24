@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 
 use bevy::gizmos::transform_gizmo::{TransformGizmoCamera, TransformGizmoState};
 use bevy::input::ButtonState;
-use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::{AccumulatedMouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
@@ -1107,17 +1106,6 @@ fn messages_do_not_pile_up_while_editing() {
 }
 
 impl Engine {
-    fn key(&mut self, key_code: KeyCode, state: ButtonState) {
-        self.0.world_mut().write_message(KeyboardInput {
-            key_code,
-            logical_key: Key::Unidentified(NativeKey::Unidentified),
-            state,
-            text: None,
-            repeat: false,
-            window: bevy::prelude::Entity::PLACEHOLDER,
-        });
-    }
-
     /// Where a point of the world is seen, in pixels of the view.
     fn seen_at(&mut self, point: Vec3) -> Vec2 {
         let eye = self.eye();

@@ -42,21 +42,24 @@ use upload::{Upload, Uploads};
 /// As many surfaces as a picture has colours to say how much there is of each.
 const LAYERS: usize = 4;
 
-/// Ground with hills. Its middle is at the entity's place, and its lowest possible point as high. With a `Solid` that is
-/// `AsSeen` one walks on it.
+/// Ground with hills. Its middle is at the entity's place, and its lowest possible point `depth` below. With a `Solid` that
+/// is `AsSeen` one walks on it.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
 #[type_path = "locus"]
 #[require(Transform, Visibility)]
 pub struct Terrain {
     /// A square picture in `assets/`: a grey PNG of 16 bits, or .raw or .r16 with nothing but numbers of 16 bits. White is
-    /// high, the upper edge is at the back (-Z). Best are 2049 or 4097 pixels to a side. Without one it is flat, and
-    /// `sculpt` makes one.
+    /// high, the upper edge is at the back (-Z). Best are 2049 or 4097 pixels to a side. Without one it is flat and as high
+    /// as the entity, and `sculpt` makes one.
     pub heights: String,
     /// Along X and Z, in metres.
     pub size: Vec2,
-    /// How high white is, in metres.
+    /// How high white is above black, in metres.
     pub height: f32,
+    /// How far black is below the entity, in metres: so deep one can dig. `sculpt` gives a flat terrain a quarter of its
+    /// `height`.
+    pub depth: f32,
     /// At most four.
     pub surfaces: Vec<Layer>,
     /// A square picture in `assets/` that says how much of which surface is where: red the first, green the second, blue the
@@ -87,6 +90,8 @@ impl Default for Terrain {
             heights: String::new(),
             size: Vec2::splat(1024.0),
             height: 200.0,
+            // Not more, as scenes leave out what is as here: the ground of those from before would sink.
+            depth: 0.0,
             surfaces: vec![Layer {
                 tint: Color::srgb(0.42, 0.45, 0.3),
                 ..default()
@@ -109,9 +114,23 @@ impl Default for Layer {
     }
 }
 
+impl Terrain {
+    /// How high above the entity a height of its picture is, which goes from 0 to 1.
+    fn metres(&self, share: f32) -> f32 {
+        share * self.height - self.depth
+    }
+
+    fn share(&self, metres: f32) -> f32 {
+        ((metres + self.depth) / self.height).clamp(0.0, 1.0)
+    }
+}
+
 pub fn check_terrain(terrain: &mut Terrain) -> Result<(), String> {
     if terrain.size.min_element() <= 0.0 || terrain.height < 0.0 {
         return Err("a terrain's size is above zero, and its height not below".into());
+    }
+    if !(0.0..=terrain.height).contains(&terrain.depth) {
+        return Err("a terrain's depth is a part of its height: from 0 to as much as that".into());
     }
     if !(1..=LAYERS).contains(&terrain.surfaces.len()) {
         return Err(format!("a terrain has 1 to {LAYERS} surfaces"));
@@ -197,11 +216,9 @@ impl Lands {
     /// Takes the heights as their file has them now. They differ by less than anyone sees.
     fn round(&mut self, file: &str, raster: &Raster) {
         for land in &mut self.all {
-            let Terrain {
-                heights, height, ..
-            } = &land.version.0;
-            if heights == file {
-                let values = raster.values.iter().map(|value| value * height);
+            let terrain = &land.version.0;
+            if terrain.heights == file {
+                let values = raster.values.iter().map(|value| terrain.metres(*value));
                 land.field.set(0, 0, values);
             }
         }
@@ -335,7 +352,7 @@ fn read(
         Some(mut heights) => {
             heights
                 .iter_mut()
-                .for_each(|height| *height *= terrain.height);
+                .for_each(|height| *height = terrain.metres(*height));
             Field::new(heights, terrain.size)
         }
     };
@@ -620,14 +637,14 @@ fn paint(world: &mut World, land: &Land, draft: &Raster, squares: &[[u32; 2]]) {
 }
 
 fn raise(world: &mut World, land: &mut Land, draft: &Raster, squares: &[[u32; 2]]) {
-    let height = land.version.0.height;
+    let terrain = &land.version.0;
     let field = &mut land.field;
     let side = field.cells + 1;
     for square in squares {
         let from = UVec2::from(*square) * SQUARE;
         let to = (from + SQUARE).min(UVec2::splat(side));
         for z in from.y..to.y {
-            let row = (from.x..to.x).map(|x| draft.at(x, z)[0] * height);
+            let row = (from.x..to.x).map(|x| terrain.metres(draft.at(x, z)[0]));
             field.set(from.x, z, row);
         }
     }

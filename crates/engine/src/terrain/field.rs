@@ -12,6 +12,7 @@ use bevy::prelude::*;
 use image::ImageFormat;
 use rayon::prelude::*;
 
+use super::Terrain;
 use super::files::Raster;
 
 /// A terrain is drawn in at most this many tiles to a side.
@@ -196,12 +197,14 @@ impl Field {
         None
     }
 
-    /// As shares of this height.
-    pub fn raster(&self, height: f32) -> Raster {
+    /// As the picture of this terrain.
+    pub fn raster(&self, terrain: &Terrain) -> Raster {
         Raster {
             side: self.cells + 1,
             parts: 1,
-            values: self.heights.par_iter().map(|one| one / height).collect(),
+            values: (self.heights.par_iter())
+                .map(|height| terrain.share(*height))
+                .collect(),
         }
     }
 

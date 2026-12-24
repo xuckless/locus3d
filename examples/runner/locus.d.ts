@@ -177,7 +177,7 @@ declare module "locus" {
   export type Stance = { velocity: Vec3; ground: null | Ground; crouching: boolean; may_jump: number; wants_jump: number };
   export type Steer = { go: Vec2; heading: number; jump: boolean; crouch: boolean; drive: null | Drive };
   export type Surface = { base_color: Color; metallic: number; roughness: number; emissive: LinearRgba };
-  export type Terrain = { heights: string; size: Vec2; height: number; surfaces: Array<Layer>; weights: string };
+  export type Terrain = { heights: string; size: Vec2; height: number; depth: number; surfaces: Array<Layer>; weights: string };
   export type Tone = "Natural" | "Film" | "Soft";
   export type Transform = { translation: Vec3; rotation: Quat; scale: Vec3 };
   export type Trigger = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };
