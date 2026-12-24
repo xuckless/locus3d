@@ -16,7 +16,15 @@ use serde_json::{Value, json};
 use crate::character::Near;
 use crate::ids::{Ids, owner};
 use crate::instance::inner_id;
-use crate::{follow, script, senses, server};
+use crate::origin::Origin;
+use crate::strike::{self, Strikes};
+use crate::{effect, follow, script, senses, server, sound};
+
+/// Where a signal happened, as the engine has it, if its data tell.
+pub fn place(world: &World, data: &Value) -> Option<Vec3> {
+    let place: [f32; 3] = serde_json::from_value(data.get("place")?.clone()).ok()?;
+    Some(Vec3::from(place) - world.resource::<Origin>().0)
+}
 
 /// The engine's own signals. The data of the first two is the other's id.
 const TOUCHED: &str = "touched";
@@ -37,7 +45,7 @@ pub struct Connections(pub Vec<Connection>);
 #[reflect(Default)]
 #[type_path = "locus"]
 pub struct Connection {
-    /// "touched", "parted", "removed", or a name that scripts and commands emit.
+    /// "touched", "struck", "parted", "removed", "ended" of a Sound, or a name that scripts and commands emit.
     pub signal: String,
     /// The id of the entity whose script has the function.
     pub target: u64,
@@ -90,11 +98,18 @@ pub struct Signals {
 }
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Signals>().add_systems(
+    app.init_resource::<Signals>().init_resource::<Strikes>();
+    app.add_systems(
         FixedPostUpdate,
         // Before the end of the tick is taken for what is drawn, which is in FixedLast.
         // The camera first, so that a function that is called finds it where this tick leaves it.
-        (follow::follow, touch, senses::notice, script::deliver)
+        (
+            follow::follow,
+            touch,
+            strike::strike,
+            senses::notice,
+            script::deliver,
+        )
             .chain()
             .after(PhysicsSystems::Last),
     );
@@ -141,10 +156,16 @@ pub fn emit(
         .filter(|connection| connection.signal == signal)
         .cloned()
         .collect();
-    if heard.is_empty() {
+    let plays = sound::waits(world, entity, signal) || effect::waits(world, entity, signal);
+    if heard.is_empty() && !plays {
         return Ok(());
     }
-    let data = data(world).to_string();
+    let data = data(world);
+    if plays {
+        sound::hears(world, entity, signal, &data);
+        effect::hears(world, entity, signal, &data);
+    }
+    let data = data.to_string();
     let mut signals = world.resource_mut::<Signals>();
     let cause = signals.made.len().checked_sub(1);
     let calls = heard.into_iter().map(|connection| Call {

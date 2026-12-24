@@ -4,6 +4,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use crate::still::Still;
 use crate::{Did, Format, Report, Source, files, glb, keep, kitchen};
 
 /// Cooks one model, by its path in the project, unless that is done already. It uses the threads of the pool it is called in.
@@ -13,6 +14,12 @@ pub fn cook(project: &Path, file: &str, format: Format) -> Report {
         file: file.into(),
         did: did.unwrap_or_else(|error| Did::Failed { error }),
     }
+}
+
+/// What does not move of a model from far away, by its path in the project and the number of one of its scenes.
+pub fn still(project: &Path, file: &str, scene: usize) -> Result<Option<Still>, String> {
+    let bytes = fs::read(project.join(file)).map_err(|error| error.to_string())?;
+    glb::still(&Source::open(project, file, &bytes)?, scene)
 }
 
 fn try_cook(project: &Path, file: &str, format: Format) -> Result<Did, String> {

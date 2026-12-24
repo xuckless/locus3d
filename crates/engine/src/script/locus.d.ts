@@ -67,6 +67,15 @@ declare module "locus" {
   export function burst(file: string, at: Vec3, direction?: Vec3): void;
 
   /**
+   * Plays a sound file once, such as "sounds/hit.wav": at a place, or without one everywhere alike. What stays, such as a
+   * fire, is a `Sound` of an entity.
+   */
+  export function playSound(file: string, at?: Vec3, sound?: Partial<Omit<Sound, "file">>): void;
+
+  /** How loud a bus is, from 0 to 1, until the game ends. */
+  export function setVolume(bus: "All" | "Music" | "Effects" | "Voices", volume: number): void;
+
+  /**
    * Calls the functions that the entity's Connections name for this signal, at the end of this tick: `export function
    * open(self: Id, data: unknown, from: Id)` of the target's script. `data` is anything that JSON can say. The engine
    * itself emits "touched" and "parted" with the other body's id, and "removed" with the components the entity had.

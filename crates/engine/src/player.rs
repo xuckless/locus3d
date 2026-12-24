@@ -19,8 +19,8 @@ use crate::script::{self, Own};
 use crate::server::Server;
 use crate::{EnginePlugin, Screen, material};
 
-/// The file that says what the game is, beside its others.
-pub const FILE: &str = "game.json";
+/// Says what the game is, beside its other files. A project has none.
+pub const FILE: &str = "packed.json";
 
 #[derive(Serialize, Deserialize)]
 pub struct Game {

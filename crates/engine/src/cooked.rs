@@ -73,12 +73,11 @@ impl Plugin for CookedPlugin {
         };
         #[cfg(feature = "tools")]
         let kitchen = format(support).and_then(|format| Kitchen::open(app, format));
-        app.insert_resource(sampler)
-            .register_asset_loader(Loader {
-                own,
-                #[cfg(feature = "tools")]
-                kitchen,
-            });
+        app.insert_resource(sampler).register_asset_loader(Loader {
+            own,
+            #[cfg(feature = "tools")]
+            kitchen,
+        });
     }
 }
 

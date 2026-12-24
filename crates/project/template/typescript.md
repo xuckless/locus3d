@@ -2,9 +2,9 @@ A script is one `.ts` file that imports only from `"locus"`; `locus.d.ts` descri
 
 ```ts
 import {
-  add, animate, ask, burst, cast, deleteGame, despawn, down, emit, get, loadGame, place, pointer, pressed, push, query,
-  queryWithout, readTransforms, released, remove, rumble, saveGame, savedGames, set, setVelocity, spawn, useContext, value,
-  velocity, writeTransforms, type Id,
+  add, animate, ask, burst, cast, deleteGame, despawn, down, emit, get, loadGame, place, playSound, pointer, pressed, push,
+  query, queryWithout, readTransforms, released, remove, rumble, saveGame, savedGames, set, setVelocity, setVolume, spawn,
+  useContext, value, velocity, writeTransforms, type Id,
 } from "locus";
 
 // Lives until Stop, or until the file changes.
@@ -38,6 +38,8 @@ export function tick(mine: Id[], dt: number): void {
   if (down("jump")) console.log("held"); // also a key by its place, "KeyW", or "MouseLeft"
   if (pressed("jump")) rumble(1, 0.5, 0.2); // went down since the last tick; strong and weak motor, seconds
   if (pressed("jump")) burst("effects/dust.effect.json", [0, 0, 0], [0, 1, 0]); // particles, once, along a direction
+  if (pressed("jump")) playSound("sounds/jump.wav", [0, 0, 0], { volume: 0.5, chance: 0.1 }); // once; without a place it is everywhere
+  if (released("jump")) setVolume("Music", 0.5); // or "Effects", "Voices", "All"
   if (released("jump")) useContext("walking", true); // turns a context of input.json on or off
   const moved = pointer(); // pixels right and down since the last tick
 

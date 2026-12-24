@@ -4,9 +4,11 @@ mod common;
 
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use bevy::prelude::*;
 use common::Engine;
+use locus_engine::Screen;
 use locus_engine::script::Project;
 use locus_protocol::{Cell, CommandError, Id, Mode, Reply};
 use serde_json::{Value, json};
@@ -390,4 +392,161 @@ export function open(self: Id): void {
         assert_eq!(open(&mut engine), "Empty");
         engine.call(json!({"do": "stop"}));
     }
+}
+
+/// What is seen of the cells that are away: the lowest and highest corner of each mesh, and whether it is shown.
+fn seen_afar(engine: &mut Engine) -> Vec<(Vec3, Vec3, bool)> {
+    let world = engine.0.world_mut();
+    let mut all = world.query::<(&Mesh3d, &GlobalTransform, &InheritedVisibility)>();
+    let meshes = world.resource::<Assets<Mesh>>();
+    let mut seen = Vec::new();
+    for (mesh, place, shown) in all.iter(world) {
+        let mesh = meshes.get(mesh).unwrap();
+        // The scene's own have none.
+        if mesh.attribute(Mesh::ATTRIBUTE_COLOR).is_none() {
+            continue;
+        }
+        let places = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+        let places = places.as_float3().unwrap().iter();
+        let places = places.map(|at| place.transform_point((*at).into()));
+        let (low, high) = places.fold((Vec3::MAX, Vec3::MIN), |(low, high), at| {
+            (low.min(at), high.max(at))
+        });
+        seen.push((low.round(), high.round(), shown.get()));
+    }
+    seen.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+    seen
+}
+
+/// They are made beside the game: runs it until they are so.
+#[track_caller]
+fn until_seen(engine: &mut Engine, right: &[(Vec3, Vec3, bool)]) {
+    for _ in 0..5000 {
+        engine.0.update();
+        if seen_afar(engine) == right {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(seen_afar(engine), right);
+}
+
+#[test]
+fn a_cell_that_is_away_is_seen_as_one_mesh() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let mut engine = Engine::with(move |app| {
+        app.insert_resource(Project(path))
+            .insert_resource(Screen::Editor);
+    });
+    engine.call(json!({"do": "new_scene"}));
+    let look = |engine: &mut Engine, x: f32| {
+        engine.call(json!({"do": "look", "from": {"eye": [x, 5, 0], "at": [x, 0, 9]}}));
+    };
+    look(&mut engine, 0.0);
+    let cells = engine.spawn(json!({"Cells": {"size": 50, "reach": 60}}));
+    let tower = json!({"Shape": {"Cuboid": {"size": [4, 20, 4]}}});
+    let tower = put(&mut engine, cells, "Tower", 210.0, tower);
+    let hut = json!({"Shape": {"Cylinder": {"radius": 3, "height": 6}}});
+    put(&mut engine, cells, "Hut", 190.0, hut);
+    // Smaller than a pixel from there.
+    put(
+        &mut engine,
+        cells,
+        "Pebble",
+        220.0,
+        json!({"Shape": {"Sphere": {"radius": 0.01}}}),
+    );
+    let hidden = json!({"Shape": {"Sphere": {"radius": 9}}, "Visibility": "Hidden"});
+    put(&mut engine, cells, "Ghost", 200.0, hidden);
+    let both =
+        |top: f32, is_shown: bool| [(vec3(187.0, -top, -3.0), vec3(212.0, top, 3.0), is_shown)];
+    until_seen(&mut engine, &both(10.0, true));
+    assert_eq!(there(&mut engine), [""; 0], "nobody else knows of it");
+
+    look(&mut engine, 200.0);
+    until_seen(&mut engine, &both(10.0, false));
+    engine.call(
+        json!({"do": "set", "id": tower, "component": "Shape", "path": "size.y", "value": 40}),
+    );
+    look(&mut engine, 0.0);
+    until_seen(&mut engine, &both(20.0, true));
+
+    // It stays seen through a save, and goes with its cell.
+    engine.call(json!({"do": "save", "path": dir.path().join("a.bsn")}));
+    engine.call(json!({"do": "open", "path": dir.path().join("a.bsn")}));
+    until_seen(&mut engine, &both(20.0, true));
+    engine.call(json!({"do": "new_scene"}));
+    until_seen(&mut engine, &[]);
+}
+
+#[test]
+fn a_loaded_game_shows_nothing_afar_that_is_not_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let mut engine = Engine::with(move |app| {
+        app.insert_resource(Project(path))
+            .insert_resource(Screen::Editor);
+    });
+    engine.call(json!({"do": "new_scene"}));
+    let camera = engine.spawn(json!({"Camera3d": {}}));
+    let cells = engine.spawn(json!({"Cells": {"size": 50, "reach": 60}}));
+    let tower = |height: f32| json!({"Shape": {"Cuboid": {"size": [4, height, 4]}}});
+    let near = put(&mut engine, cells, "Changes", 200.0, tower(20.0));
+    put(&mut engine, cells, "Stays", 400.0, tower(20.0));
+    engine.call(json!({"do": "save", "path": dir.path().join("a.bsn")}));
+    engine.enter(Mode::Paused);
+    let seen = |x: f32, top: f32| (vec3(x - 2.0, -top, -2.0), vec3(x + 2.0, top, 2.0), true);
+    until_seen(&mut engine, &[seen(200.0, 10.0), seen(400.0, 10.0)]);
+    let go = |engine: &mut Engine, x: f32| {
+        engine.call(json!({"do": "set", "id": camera, "component": "Transform", "path": "translation.x", "value": x}));
+        engine.call(json!({"do": "step", "ticks": 2}));
+    };
+    engine.call(json!({"do": "save_game", "name": "before"}));
+    go(&mut engine, 200.0);
+    engine.call(
+        json!({"do": "set", "id": near, "component": "Shape", "path": "size.y", "value": 40}),
+    );
+    go(&mut engine, 0.0);
+    until_seen(&mut engine, &[seen(200.0, 20.0), seen(400.0, 10.0)]);
+    engine.call(json!({"do": "save_game", "name": "after"}));
+
+    // At once what has changed is not seen, and the other cell is still.
+    for (name, top) in [("before", 10.0), ("after", 20.0)] {
+        engine.call(json!({"do": "load_game", "name": name}));
+        assert!(!seen_afar(&mut engine).contains(&seen(200.0, 30.0 - top)));
+        assert!(seen_afar(&mut engine).contains(&seen(400.0, 10.0)));
+        until_seen(&mut engine, &[seen(200.0, top), seen(400.0, 10.0)]);
+    }
+}
+
+#[test]
+fn land_goes_on_where_its_cells_are_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let mut engine = Engine::with(move |app| {
+        app.insert_resource(Project(path))
+            .insert_resource(Screen::Editor);
+    });
+    engine.call(json!({"do": "new_scene"}));
+    let land = json!({"Name": "Land", "Transform": {"translation": [1000, 0, 0]}, "Terrain": {"size": [512, 512], "height": 40, "depth": 10}});
+    let land = engine.spawn(land);
+    engine.call(json!({"do": "split_terrain", "id": land, "across": 2}));
+    let bounds = |engine: &mut Engine| {
+        let seen = seen_afar(engine);
+        let shown = seen.iter().filter(|(.., is_shown)| *is_shown);
+        shown
+            .map(|(low, high, _)| (low.x, high.x, high.y))
+            .collect::<Vec<_>>()
+    };
+    for _ in 0..5000 {
+        engine.0.update();
+        if bounds(&mut engine).len() == 4 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // The reach is 512 m, and the eye is in the middle of the world.
+    let [left, right] = [(744.0, 1000.0, 0.0), (1000.0, 1256.0, 0.0)];
+    assert_eq!(bounds(&mut engine), [left, left, right, right]);
 }

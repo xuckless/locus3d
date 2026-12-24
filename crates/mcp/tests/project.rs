@@ -132,6 +132,10 @@ fn all_that_the_guide_shows_works() {
                 "json" if code.contains("parts") => {
                     fs::create_dir_all(game.join("assets/effects")).unwrap();
                     fs::write(game.join("assets/effects/dust.effect.json"), code).unwrap();
+                    // Two samples of silence.
+                    let sound = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x04\0\0\0\0\0\0\0";
+                    fs::create_dir(game.join("assets/sounds")).unwrap();
+                    fs::write(game.join("assets/sounds/jump.wav"), sound).unwrap();
                 }
                 // The engine's own tests take them, as they need a model and pictures, and a behaviour goes with a script.
                 "json" => {}
@@ -209,6 +213,59 @@ fn a_project_is_made_whole_or_not_at_all() {
     refused(None, "game is not empty");
     assert_eq!(fs::read_to_string(&mine).unwrap(), "mine");
     assert_eq!(fs::read_dir(desk.game()).unwrap().count(), 1);
+}
+
+/// The program is one that does nothing: the engine plays the files in its place, as it would play a project.
+#[test]
+fn a_package_has_all_that_its_game_needs() {
+    let players = tempfile::tempdir().unwrap();
+    let player = players.path().join("x86_64-unknown-linux-gnu");
+    fs::create_dir_all(player.join("notices")).unwrap();
+    fs::write(player.join("locus-player"), "a program").unwrap();
+    fs::write(player.join("notices/crates.txt"), "all licences").unwrap();
+    for (extension, args) in LANGUAGES {
+        let desk = Desk::new();
+        let game = desk.game();
+        desk.succeeds("locus", args, desk.0.path());
+        let package = |args: &[&str]| {
+            let mut command = desk.command("locus", &[&["package"], args].concat(), &game);
+            command.env("LOCUS_PLAYERS", players.path());
+            command.output().unwrap()
+        };
+        for (args, why) in [
+            (&["--target", "windows"][..], "there is no program that plays games on windows"),
+            (&["--target", "amiga"], "there is no target \"amiga\", only linux"),
+        ] {
+            let output = package(args);
+            assert!(!output.status.success() && text(&output).contains(why), "{}", text(&output));
+        }
+        fs::write(game.join("game.json"), r#"{"name": "Coin Run"}"#).unwrap();
+        // Twice, as the second takes the place of the first.
+        for _ in 0..2 {
+            let output = package(&["--out", "../out"]);
+            assert!(output.status.success(), "{}", text(&output));
+        }
+        let out: Vec<_> = fs::read_dir(desk.0.path().join("out")).unwrap().collect();
+        assert_eq!(out.len(), 1, "nothing half done is left");
+        let made = desk.0.path().join("out/Coin Run-linux");
+        let read = |file: &str| fs::read_to_string(made.join(file)).unwrap();
+        assert_eq!(read("Coin Run"), "a program");
+        assert_eq!(read("notices/crates.txt"), "all licences");
+        assert!(read("data/packed.json").contains("scenes/main.bsn"));
+        for left in ["AGENTS.md", "playtest.jsonl", "locus.d.ts", ".gitignore"] {
+            assert!(!made.join("data").join(left).exists(), "{left}");
+        }
+        let script = fs::read(made.join(format!("data/scripts/player.{extension}"))).unwrap();
+        let source = fs::read(game.join(format!("scripts/player.{extension}"))).unwrap();
+        assert_ne!(script, source, "it is compiled");
+
+        // Away from the project, as nothing of it may be needed.
+        let playtest = desk.0.path().join("playtest.jsonl");
+        fs::rename(game.join("playtest.jsonl"), &playtest).unwrap();
+        fs::remove_dir_all(&game).unwrap();
+        let playtest = playtest.to_str().unwrap();
+        desk.succeeds("locus", &["run", playtest], &made.join("data"));
+    }
 }
 
 #[test]

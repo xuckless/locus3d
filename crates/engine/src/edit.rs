@@ -4,6 +4,7 @@
 use std::any::TypeId;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, VecDeque};
+use std::path::Path;
 
 use bevy::prelude::*;
 use bevy::reflect::TypeRegistry;
@@ -25,7 +26,11 @@ use crate::scene::SceneFile;
 use crate::script::Project;
 use crate::shape;
 use crate::signal;
+use crate::sound;
 use crate::terrain::{self, Squares};
+
+/// Whether the files are there and right that a component names.
+type Check = fn(&TypeRegistry, &Path, &Components) -> Result<(), String>;
 
 /// An entity as people and agents made it.
 #[derive(Clone, Debug, PartialEq)]
@@ -388,11 +393,13 @@ impl Draft<'_> {
             material::check(self.registry, self.templates, project, &record.components)
                 .map_err(CommandError::BadValue)?;
         }
-        let effect = |record: &Record| record.components.get("Effect").cloned();
-        if was.as_ref().map(effect) != Some(effect(&record)) {
-            let Project(project) = self.world.resource();
-            effect::check(self.registry, project, &record.components)
-                .map_err(CommandError::BadValue)?;
+        for (component, check) in [("Effect", effect::check as Check), ("Sound", sound::check)] {
+            let own = |record: &Record| record.components.get(component).cloned();
+            if was.as_ref().map(own) != Some(own(&record)) {
+                let Project(project) = self.world.resource();
+                check(self.registry, project, &record.components)
+                    .map_err(CommandError::BadValue)?;
+            }
         }
         self.changed.insert(id, Some(record));
         Ok(())

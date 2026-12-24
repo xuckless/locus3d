@@ -105,7 +105,7 @@ pub struct Looks {
 }
 
 /// The file of a path and the scene it names.
-fn split(path: &str) -> Option<(&str, usize)> {
+pub fn split(path: &str) -> Option<(&str, usize)> {
     match path.split_once('#') {
         None => Some((path, 0)),
         Some((file, label)) => Some((file, label.strip_prefix("Scene")?.parse().ok()?)),
@@ -324,12 +324,9 @@ pub fn plugin(app: &mut App) {
         })
         .add_systems(
             PreUpdate,
-            (
-                instance::refresh,
-                |world: &mut World| {
-                    settle(world);
-                },
-            )
+            (instance::refresh, |world: &mut World| {
+                settle(world);
+            })
                 .chain()
                 .after(AssetTrackingSystems)
                 .before(execute::work),

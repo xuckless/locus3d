@@ -28,7 +28,7 @@ pub const LANGUAGES: [(&str, Build); 3] = [
 ];
 
 impl Artifact {
-    pub fn start(
+    pub(super) fn start(
         &self,
         project: &Path,
         file: &str,

@@ -17,11 +17,14 @@ bevy_mikktspace = { workspace = true, optional = true }
 blake3.workspace = true
 bytemuck.workspace = true
 ctt = { workspace = true, optional = true }
+flate2 = "1"
+glam = { workspace = true, features = ["serde"] }
 gltf.workspace = true
 image = { workspace = true, features = ["jpeg"] }
 meshopt = { workspace = true, optional = true }
 parry3d = { workspace = true, optional = true }
 rayon = { workspace = true, optional = true }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

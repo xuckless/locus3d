@@ -1,9 +1,10 @@
-//! What a finished game has in the place of a picture that it only needs as cooked: a black one of the same size, with the
-//! name of what the picture held at its end. By that the cooked one is found, as in the project.
+//! What a finished game has in the place of a picture that it only needs as cooked: one of the same size that has its mean
+//! colour everywhere, for what is seen from far away, with the name of what the picture held at its end. By that the cooked
+//! one is found, as in the project.
 
 use std::io::Cursor;
 
-use image::{GrayImage, ImageFormat};
+use image::{ImageFormat, Rgb, RgbImage};
 
 const MARK: &[u8] = b"locus content";
 
@@ -16,13 +17,32 @@ pub fn content(bytes: &[u8]) -> blake3::Hash {
     }
 }
 
+/// The mean of all texels as light is counted, in sRGB.
+pub fn mean(picture: &image::DynamicImage) -> [u8; 3] {
+    let small = picture.thumbnail(64, 64).into_rgb8();
+    let count = f64::from(small.width() * small.height());
+    std::array::from_fn(|part| {
+        let light = small.pixels().map(|texel| {
+            let value = f64::from(texel.0[part]) / 255.0;
+            match value <= 0.04045 {
+                true => value / 12.92,
+                false => ((value + 0.055) / 1.055).powf(2.4),
+            }
+        });
+        let mean = light.sum::<f64>() / count;
+        let value = match mean <= 0.003_130_8 {
+            true => mean * 12.92,
+            false => 1.055 * mean.powf(1.0 / 2.4) - 0.055,
+        };
+        (value * 255.0).round() as u8
+    })
+}
+
 pub fn stub(picture: &[u8]) -> Result<Vec<u8>, String> {
-    let reader = image::ImageReader::new(Cursor::new(picture)).with_guessed_format();
-    let size = reader.map_err(|error| error.to_string())?.into_dimensions();
-    let (width, height) = size.map_err(|error| error.to_string())?;
+    let open = image::load_from_memory(picture).map_err(|error| error.to_string())?;
+    let plain = RgbImage::from_pixel(open.width(), open.height(), Rgb(mean(&open)));
     let mut stub = Cursor::new(Vec::new());
-    (GrayImage::new(width, height).write_to(&mut stub, ImageFormat::Png))
-        .map_err(|error| error.to_string())?;
+    (plain.write_to(&mut stub, ImageFormat::Png)).map_err(|error| error.to_string())?;
     let mut stub = stub.into_inner();
     stub.extend_from_slice(MARK);
     stub.extend_from_slice(content(picture).as_bytes());

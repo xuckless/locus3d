@@ -55,7 +55,7 @@ struct Pack {
     target: OsString,
     system: String,
     place: PathBuf,
-    /// As in its `game.json`.
+    /// As in its `packed.json`.
     game: Game,
 }
 
@@ -178,9 +178,15 @@ fn cook(target: Option<OsString>, game: Option<Pack>) -> AppExit {
     let done = pack::cook(engine.world(), project, target, &mut tell);
     let done = done.and_then(|()| match (failed, game) {
         (0, None) => Ok(()),
-        (0, Some(Pack { system, place, game, .. })) => {
-            pack::pack(project, &game, target, &system, &place)
-        }
+        (
+            0,
+            Some(Pack {
+                system,
+                place,
+                game,
+                ..
+            }),
+        ) => pack::pack(project, &game, target, &system, &place),
         _ => Err(format!("could not be cooked: {failed}")),
     });
     match done {
@@ -203,9 +209,12 @@ fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
         screen: match run {
             Run::Window => Screen::Window,
             Run::View => Screen::Editor,
-            Run::Headless | Run::Picture(_) | Run::Types | Run::Cook(_) | Run::Pack(_) | Run::Preview(..) => {
-                Screen::Headless
-            }
+            Run::Headless
+            | Run::Picture(_)
+            | Run::Types
+            | Run::Cook(_)
+            | Run::Pack(_)
+            | Run::Preview(..) => Screen::Headless,
         },
     });
     if let Some(editor) = &editor {

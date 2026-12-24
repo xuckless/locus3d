@@ -24,7 +24,7 @@ use crate::mode::{self, Game, Order};
 use crate::scene::{self, SceneFile, file_error, write_whole};
 use crate::script::{self, Project, own_files};
 use crate::signal::{self, Call};
-use crate::{action, effect, instance, mind, server};
+use crate::{action, effect, instance, mind, server, sound};
 
 /// Of the format. It grows when an older engine can't read what this one writes. That a component got a field, or is gone,
 /// is no reason: each is checked as one from a command is.
@@ -90,6 +90,7 @@ struct Save {
     calls: Vec<Call>,
     /// Those that a language model has not answered yet, by whom it speaks for.
     questions: BTreeMap<Id, Question>,
+    sounds: sound::Kept,
     /// What scripts gave, by entity.
     scripts: BTreeMap<Id, Value>,
 }
@@ -421,6 +422,7 @@ pub fn save(world: &mut World, name: &str, about: Value) -> Result<(), CommandEr
         touching: signal::touching(world).to_vec(),
         calls: signal::to_come(world),
         questions: mind::open(world),
+        sounds: sound::keep(world),
         scripts,
     };
     let game = serde_json::to_vec(&save).map_err(|error| CommandError::File(error.to_string()))?;
@@ -486,6 +488,7 @@ pub fn load(world: &mut World, name: &str) -> Result<(), CommandError> {
     }
     signal::resume(world, save.touching, save.calls);
     mind::ask_again(world, save.questions);
+    sound::go_on(world, save.sounds);
     world.resource_mut::<Kept>().0 = save.scripts;
     Ok(())
 }

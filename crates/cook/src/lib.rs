@@ -4,6 +4,9 @@
 //!
 //! Without the feature `cook`, as in a finished game, it only knows how to find what was cooked.
 
+// What only the cooker needs is left standing, rather than marked piece by piece.
+#![cfg_attr(not(feature = "cook"), allow(dead_code, unused_imports))]
+
 #[cfg(feature = "cook")]
 mod far;
 mod format;
@@ -16,6 +19,7 @@ mod mesh;
 #[cfg(feature = "cook")]
 mod oven;
 mod source;
+pub mod still;
 mod stub;
 #[cfg(feature = "cook")]
 mod texture;
@@ -28,9 +32,9 @@ use serde::Serialize;
 
 pub use format::{Format, Role};
 #[cfg(feature = "cook")]
-pub use oven::{cook, cook_all};
+pub use oven::{cook, cook_all, still};
 pub use source::{Source, beside};
-pub use stub::{content, stub};
+pub use stub::{content, mean, stub};
 #[cfg(feature = "cook")]
 pub use texture::cook as cook_picture;
 
@@ -40,7 +44,7 @@ pub fn cook_picture(_: image::RgbaImage, _: Role, _: Option<Format>) -> Result<V
 }
 
 /// To be raised with every change to what comes out for the same source.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// What a game is cooked for.
 pub struct Target {

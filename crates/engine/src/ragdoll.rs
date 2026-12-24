@@ -22,8 +22,8 @@ use pieces::Body;
 
 /// Lets the entity's `Model` be hit, fall and get up while the game runs. Its bones that have a `Solid`, with their `Mass`
 /// and `Joint`, become bodies; Rigify's and CloudRig's human rigs need none, theirs are worked out. Below a `Character`
-/// that stops walking while it lies, and goes along. Its signals are "recovered", "fell",
-/// "rested" when it lies still, and "stood".
+/// that stops walking while it lies, and goes along. Its signals are "recovered", "fell", "rested" when it lies still,
+/// "stood", and "struck" with the `bone` that came against something, the `place`, and the `speed`.
 #[derive(Component, Reflect, Clone, Debug)]
 #[reflect(Component, Default)]
 #[type_path = "locus"]

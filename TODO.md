@@ -90,7 +90,8 @@ Begun: terrain and sky (branch `world`).
 - [x] Terrain in tiles (`split_terrain`): each in a cell, with its own pictures; no gap or seam at their borders, one brush over all
 - [ ] Streaming, further: putting a full cell of a running game away takes up to 6 ms at once; `Cells` in an `Instance`; the cells drawn in the editor
 - [x] Levels of detail for every model, made by the cooker and chosen by the error in pixels; a figure is one mesh with few bones far away
-- [ ] Far things: whole cells as one far mesh (HLOD); far trees as pictures
+- [x] Cells that are away are seen as one mesh each (HLOD), ground, buildings and trees, simpler with each doubling of the distance; leafy trees in them as four pictures on two crossed squares. Made beside the game and kept nowhere
+- [ ] Far things, further: the copies of a `Scatter` that are there are an entity each, 113 000 in a forest of 45 trees on 100 by 100 m, which costs the CPU more than the GPU takes to draw it (`examples/speed.rs`); characters that stand in a cell that is away are not seen
 - [x] Large coordinates: no shaking 100 km from the middle, in physics and picture. The engine's own zero moves along with the camera (`origin.rs`), unseen from outside; `big_space` would have made every Transform another, and Avian does not know it
 - [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget
 - [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles
@@ -110,7 +111,9 @@ Begun: terrain and sky (branch `world`).
 - [ ] All three: set up in the editor and by commands, asleep when still or unseen, whole after a teleport, and together with the ragdoll
 - [x] Particles as files (`.effect.json`, on Hanabi): sparks, dust, smoke, fire and the trail of a weapon, by the component `Effect` or once by `burst`; on the ground, lit by the sun and the sky; the same in every run, but for the order in which clouds cover each other
 - [ ] Particles that point lights and shadow maps light, that haze covers, and that walls stop as well as the ground
-- [ ] Spatial audio: HRTF, occlusion and reverb raycasts, mixing buses (bevy_seedling)
+- [x] Sounds: the component `Sound`, or once by `play_sound`; from where they are by HRTF (Firewheel), dull behind walls, on buses; played by any signal, such as "struck", which says where a body or a bone of a ragdoll struck and how hard; read by `sounds` and recorded by the ticks with `record_sound`
+- [ ] Sound on Windows and Android: so far it is only heard on Linux
+- [ ] Reverb by the room, with ray casts
 
 ## Phase 6: NPCs and AI creation
 

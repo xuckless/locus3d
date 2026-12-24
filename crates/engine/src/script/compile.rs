@@ -33,7 +33,8 @@ pub fn pack(project: &Path, file: &str, system: &str) -> Result<Option<Vec<u8>>,
         return Ok(None);
     }
     let made = wasm::compile_for(system, &component(project, file)?);
-    made.map(Some).map_err(|error| unplaced(format!("{error:#}")))
+    made.map(Some)
+        .map_err(|error| unplaced(format!("{error:#}")))
 }
 
 /// A script in Rust as a component.
