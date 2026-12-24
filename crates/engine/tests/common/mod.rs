@@ -27,7 +27,11 @@ impl Engine {
 
     /// `game` adds the code of a game.
     pub fn with(game: impl FnOnce(&mut App)) -> Self {
-        let mut app = App::new();
+        Self::over(App::new(), game)
+    }
+
+    /// In an app that has something already which has to be there before the engine.
+    pub fn over(mut app: App, game: impl FnOnce(&mut App)) -> Self {
         app.add_plugins(EnginePlugin {
             screen: Screen::NoGpu,
         })

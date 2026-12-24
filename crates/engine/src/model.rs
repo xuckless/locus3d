@@ -8,7 +8,9 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use bevy::asset::{AssetLoadFailedEvent, AssetPath, AssetTrackingSystems, LoadContext};
+use bevy::asset::{
+    AssetPath, AssetTrackingSystems, LoadContext, UntypedAssetId, UntypedAssetLoadFailedEvent,
+};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::gltf::extensions::{
     ErasedGltfExtensionHandler, GltfExtensionHandler, GltfExtensionHandlers,
@@ -54,8 +56,36 @@ struct Look(Handle<Gltf>);
 #[derive(Component)]
 pub struct Part;
 
+/// How far a file is that is to be loaded again. Bevy does not order the loads of one file, and of two at a time the older
+/// could end last and stay for good: there is only ever one.
+#[derive(Clone, Copy)]
+enum Again {
+    /// Once no load of it is under way.
+    Wanted,
+    UnderWay,
+    /// It is being loaded, and has changed since.
+    Outdated,
+}
+
+impl Again {
+    fn wanted(self) -> Self {
+        match self {
+            Self::Wanted => Self::Wanted,
+            Self::UnderWay | Self::Outdated => Self::Outdated,
+        }
+    }
+
+    /// When a load of the file has ended.
+    fn ended(self) -> Option<Self> {
+        match self {
+            Self::Wanted | Self::Outdated => Some(Self::Wanted),
+            Self::UnderWay => None,
+        }
+    }
+}
+
 /// What a file is loaded again for.
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Coming {
     /// A newer version of it. What depends on how it looks waits for that.
     Version,
@@ -66,7 +96,8 @@ enum Coming {
 
 #[derive(Resource, Default)]
 pub struct Looks {
-    coming: HashMap<AssetId<Gltf>, Coming>,
+    /// Models and the pictures beside them.
+    coming: HashMap<AssetPath<'static>, (Again, Coming)>,
     /// Grows whenever a model gets its look: Bevy has yet to work out where its parts are.
     pub given: u64,
 }
@@ -273,7 +304,6 @@ pub fn plugin(app: &mut App) {
             PreUpdate,
             (
                 cooked::serve.run_if(resource_exists::<cooked::Done>),
-                hear,
                 instance::refresh,
                 |world: &mut World| {
                     settle(world);
@@ -282,7 +312,10 @@ pub fn plugin(app: &mut App) {
                 .chain()
                 .after(AssetTrackingSystems)
                 .before(execute::work),
-        );
+        )
+        // What was loaded in this frame has been told by then, and what is begun here is there in the next one at the
+        // earliest: so no news can be of an older load.
+        .add_systems(Last, load_again);
 }
 
 fn load(assets: &AssetServer, project: &Path, file: &str) -> Handle<Gltf> {
@@ -325,7 +358,11 @@ pub fn reload(world: &mut World, name: &str) {
         .map(|file| AssetPath::from_path_buf(project.join(file)))
         .collect();
     let coming = &mut world.resource_mut::<Looks>().coming;
-    coming.insert(look.id(), Coming::Version);
+    for path in paths {
+        let before = coming.get(&path);
+        let again = before.map_or(Again::Wanted, |(again, _)| again.wanted());
+        coming.insert(path, (again, Coming::Version));
+    }
     let mut models = world.query::<(&SceneId, Entity, &Look)>();
     let using: Vec<(Id, Entity)> = (models.iter(world))
         .filter(|(.., Look(used))| *used == look)
@@ -334,9 +371,6 @@ pub fn reload(world: &mut World, name: &str) {
     for (id, entity) in using {
         world.entity_mut(entity).insert(Loading);
         dress(world, id, entity, &look);
-    }
-    for path in paths {
-        assets.reload(path);
     }
 }
 
@@ -348,34 +382,60 @@ pub fn swap(world: &mut World, file: &str) -> bool {
         // No longer in use.
         return true;
     };
+    let coming = &mut world.resource_mut::<Looks>().coming;
+    if coming.contains_key(&path) {
+        return false;
+    }
     if !assets.is_loaded_with_dependencies(&look) {
         return assets.load_state(&look).is_failed();
     }
-    let coming = &mut world.resource_mut::<Looks>().coming;
-    coming.insert(look.id(), Coming::Cooked);
-    assets.reload(path);
+    coming.insert(path, (Again::Wanted, Coming::Cooked));
     true
 }
 
-fn hear(
-    mut loaded: MessageReader<AssetEvent<Gltf>>,
-    mut failed: MessageReader<AssetLoadFailedEvent<Gltf>>,
+/// Begins the loads that are wanted, each when the one before it has ended.
+fn load_again(
+    mut models: MessageReader<AssetEvent<Gltf>>,
+    mut pictures: MessageReader<AssetEvent<Image>>,
+    mut failed: MessageReader<UntypedAssetLoadFailedEvent>,
+    assets: Res<AssetServer>,
     mut looks: ResMut<Looks>,
-    models: Query<(Entity, &Look)>,
-    mut commands: Commands,
 ) {
-    for event in failed.read() {
-        looks.coming.remove(&event.id);
-    }
-    for event in loaded.read() {
-        let AssetEvent::LoadedWithDependencies { id } = event else {
-            continue;
-        };
-        if looks.coming.remove(id) == Some(Coming::Cooked) {
-            continue;
+    /// The asset that a load has just put in its place.
+    fn there<A: Asset>(event: &AssetEvent<A>) -> Option<UntypedAssetId> {
+        match event {
+            AssetEvent::Added { id } | AssetEvent::Modified { id } => Some(id.untyped()),
+            _ => None,
         }
-        for (entity, _) in models.iter().filter(|(_, Look(look))| look.id() == *id) {
-            commands.entity(entity).insert(Loading);
+    }
+    let ended = (models.read().filter_map(there))
+        .chain(pictures.read().filter_map(there))
+        .chain(failed.read().map(|event| event.id));
+    let coming = &mut looks.coming;
+    for id in ended {
+        let path = assets.get_path(id).map(AssetPath::into_owned);
+        if let Some(path) = path
+            && let Some((again, _)) = coming.get_mut(&path)
+        {
+            match again.ended() {
+                Some(next) => *again = next,
+                None => drop(coming.remove(&path)),
+            }
+        }
+    }
+    // No longer in use, or never shown, as the pictures of a cooked model.
+    coming.retain(|path, _| assets.get_path_id(path).is_some());
+    let is_model = |path: &AssetPath| assets.get_handle::<Gltf>(path).is_some();
+    // A model loads those pictures itself whose last load has failed, so it comes after them.
+    let pictures = coming.keys().any(|path| !is_model(path));
+    for (path, (again, _)) in coming.iter_mut() {
+        let mut ids = assets.get_path_ids(path).into_iter();
+        if matches!(again, Again::Wanted)
+            && !(pictures && is_model(path))
+            && !ids.any(|id| assets.load_state(id).is_loading())
+        {
+            assets.reload(path);
+            *again = Again::UnderWay;
         }
     }
 }
@@ -393,7 +453,8 @@ pub fn settle(world: &mut World) -> bool {
         let done = assets.is_loaded_with_dependencies(look)
             || assets.load_state(look).is_failed()
             || assets.recursive_dependency_load_state(look).is_failed();
-        done && looks.coming.get(&look.id()) != Some(&Coming::Version)
+        let coming = look.path().and_then(|path| looks.coming.get(path));
+        done && !coming.is_some_and(|(_, what)| *what == Coming::Version)
     };
     if !loading.iter().all(|(.., look)| is_there(look)) {
         return false;

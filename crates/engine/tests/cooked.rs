@@ -7,10 +7,15 @@ mod model;
 use std::fs;
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
+use bevy::asset::io::{
+    AssetReader, AssetReaderError, AssetSourceBuilder, AssetSourceId, PathStream, Reader, VecReader,
+};
 use bevy::image::{CompressedImageFormatSupport, CompressedImageFormats};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
+use bevy::tasks::futures_lite::future::yield_now;
 use common::Engine;
 use image::{ImageFormat, RgbImage};
 use locus_cook::{Did, Format, cook};
@@ -22,7 +27,7 @@ use serde_json::json;
 const FILE: &str = "assets/yard.glb";
 
 /// A leaning crate that falls on a floor and tumbles, both with a picture on them and as solid as they are seen.
-fn yard() -> Vec<u8> {
+fn yard(picture: &str) -> Vec<u8> {
     let cube = json!({"attributes": {"POSITION": 0}, "indices": 1, "material": 0});
     glb(
         json!([
@@ -33,22 +38,26 @@ fn yard() -> Vec<u8> {
             "meshes": [{"primitives": [cube]}],
             "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
             "textures": [{"source": 0}],
-            "images": [{"uri": "crate.png"}],
+            "images": [{"uri": picture}],
         }),
     )
 }
 
-/// Puts the picture beside the file, in one colour and as wide as it is high.
-fn paint(project: &Path, size: u32) {
+/// Puts a picture beside the file, in one colour and as wide as it is high.
+fn paint(project: &Path, name: &str, size: u32) {
     let mut png = Cursor::new(Vec::new());
     let picture = RgbImage::from_pixel(size, size, image::Rgb([200, 90, 30]));
     picture.write_to(&mut png, ImageFormat::Png).unwrap();
-    put(project, "crate.png", &png.into_inner());
+    put(project, name, &png.into_inner());
 }
 
 /// An engine on a GPU that takes these textures, as far as the loader knows.
 fn engine(project: &Path, formats: CompressedImageFormats) -> Engine {
-    Engine::with(|app| {
+    engine_over(App::new(), project, formats)
+}
+
+fn engine_over(app: App, project: &Path, formats: CompressedImageFormats) -> Engine {
+    Engine::over(app, |app| {
         app.insert_resource(Project(project.into()))
             .insert_resource(CompressedImageFormatSupport(formats));
     })
@@ -85,8 +94,8 @@ fn a_playtest_is_the_same_with_and_without_cooked_files() {
         (Kitchen::Spoilt, RAW, RAW),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        paint(dir.path(), 4);
-        put(dir.path(), "yard.glb", &yard());
+        paint(dir.path(), "crate.png", 4);
+        put(dir.path(), "yard.glb", &yard("crate.png"));
         if let Kitchen::Served | Kitchen::Spoilt = kitchen {
             let Did::Cooked { cooked, .. } = cook(dir.path(), FILE, Format::Bc7).did else {
                 panic!("it can be cooked");
@@ -121,6 +130,132 @@ fn a_playtest_is_the_same_with_and_without_cooked_files() {
     }
 }
 
+/// Files as they are read for the engine. One reading is held back once it has the file's bytes.
+struct Library {
+    /// The end of the file's path, and which of its readings.
+    held: (&'static str, usize),
+    desk: Arc<Mutex<Desk>>,
+}
+
+#[derive(Default)]
+struct Desk {
+    /// How often the file was read.
+    readings: usize,
+    may_go: bool,
+}
+
+impl AssetReader for Library {
+    async fn read<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
+        let bytes = fs::read(path)?;
+        let is_held = path.ends_with(self.held.0) && {
+            let mut desk = self.desk.lock().unwrap();
+            desk.readings += 1;
+            desk.readings == self.held.1
+        };
+        while is_held && !self.desk.lock().unwrap().may_go {
+            yield_now().await;
+        }
+        Ok(VecReader::new(bytes))
+    }
+
+    async fn read_meta<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
+        Err::<VecReader, _>(AssetReaderError::NotFound(path.into()))
+    }
+
+    async fn read_directory<'a>(
+        &'a self,
+        path: &'a Path,
+    ) -> Result<Box<PathStream>, AssetReaderError> {
+        Err(AssetReaderError::NotFound(path.into()))
+    }
+
+    async fn is_directory<'a>(&'a self, _: &'a Path) -> Result<bool, AssetReaderError> {
+        Ok(false)
+    }
+}
+
+/// Bevy does not order the loads of one file: the older could end last, and the old version stay for good.
+#[test]
+fn a_file_that_changes_while_it_is_loaded_is_shown_as_it_is_then() {
+    let (picture_beside, model) = ("crate.png", "yard.glb");
+    let rows = [
+        // The first load is still under way.
+        (CompressedImageFormats::NONE, RAW, picture_beside, 1),
+        (CompressedImageFormats::NONE, RAW, model, 1),
+        // It is loaded again after a change, and changes once more.
+        (CompressedImageFormats::NONE, RAW, picture_beside, 2),
+        (CompressedImageFormats::NONE, RAW, model, 2),
+        // It is loaded as it is cooked.
+        (CompressedImageFormats::BC, COOKED, model, 2),
+    ];
+    for (formats, shown, held, reading) in rows {
+        let row = format!("{shown:?}: reading {reading} of {held}");
+        let dir = tempfile::tempdir().unwrap();
+        // The model shows another picture in each version, if it is what changes.
+        let change = |size| {
+            let picture = match held == model {
+                true => format!("crate{size}.png"),
+                false => picture_beside.into(),
+            };
+            paint(dir.path(), &picture, size);
+            put(dir.path(), model, &yard(&picture));
+        };
+        change(4);
+        let desk = Arc::new(Mutex::new(Desk::default()));
+        let library = desk.clone();
+        let mut app = App::new();
+        app.register_asset_source(
+            AssetSourceId::Default,
+            AssetSourceBuilder::new(move || {
+                Box::new(Library {
+                    held: (held, reading),
+                    desk: library.clone(),
+                })
+            }),
+        );
+        let mut engine = engine_over(app, dir.path(), formats);
+        engine.spawn(json!({"Name": "Yard", "Model": model}));
+        if reading == 2 && shown == RAW {
+            while picture(&engine) != Some((RAW, 4)) {
+                engine.0.update();
+            }
+            change(5);
+        }
+        while desk.lock().unwrap().readings < reading {
+            engine.0.update();
+        }
+        change(8);
+        // More than enough to see the change, and to load it if nothing holds that back.
+        for _ in 0..500 {
+            engine.0.update();
+        }
+        assert_eq!(desk.lock().unwrap().readings, reading, "{row}");
+        desk.lock().unwrap().may_go = true;
+        while picture(&engine) != Some((shown, 8)) {
+            engine.0.update();
+        }
+    }
+}
+
+#[test]
+fn nothing_waits_for_a_broken_picture() {
+    let dir = tempfile::tempdir().unwrap();
+    put(dir.path(), "yard.glb", &yard("crate.png"));
+    paint(dir.path(), "crate.png", 4);
+    let mut engine = engine(dir.path(), CompressedImageFormats::NONE);
+    engine.spawn(json!({"Name": "Yard", "Model": "yard.glb"}));
+    engine.call(json!({"do": "pause"}));
+    put(dir.path(), "crate.png", b"no picture");
+    // Seen before each of them.
+    for _ in 0..3 {
+        engine.call(json!({"do": "step", "ticks": 1}));
+    }
+    paint(dir.path(), "crate.png", 8);
+    while picture(&engine) != Some((RAW, 8)) {
+        engine.0.update();
+    }
+}
+
 #[test]
 fn a_new_picture_is_shown_and_cooked() {
     for (formats, shown) in [
@@ -128,12 +263,12 @@ fn a_new_picture_is_shown_and_cooked() {
         (CompressedImageFormats::BC, COOKED),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        put(dir.path(), "yard.glb", &yard());
-        paint(dir.path(), 4);
+        put(dir.path(), "yard.glb", &yard("crate.png"));
+        paint(dir.path(), "crate.png", 4);
         let mut engine = engine(dir.path(), formats);
         engine.spawn(json!({"Name": "Yard", "Model": "yard.glb"}));
         for size in [4, 8] {
-            paint(dir.path(), size);
+            paint(dir.path(), "crate.png", size);
             while picture(&engine) != Some((shown, size)) {
                 engine.0.update();
             }
