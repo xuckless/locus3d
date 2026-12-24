@@ -6,6 +6,7 @@
 //! same seed and the same ticks give the same particles.
 
 pub mod ground;
+mod light;
 mod look;
 
 use std::any::TypeId;
@@ -43,6 +44,7 @@ use crate::schema::schema;
 use crate::script::{Project, inside};
 use crate::{Screen, TICK_HZ, cameras, interface, picture, server, signal};
 use ground::{Square, Squares};
+use light::Rooms;
 use look::Ask;
 
 /// What the files are called, so that they are told from other JSON.
@@ -128,7 +130,7 @@ pub struct EffectPart {
     pub color: Vec<Vec4>,
     /// Times the colour: above 1 it shines, and blooms.
     pub glow: f32,
-    /// How much it is lit by the sun and the sky, from 0 for what shines itself to 1 for smoke and dust.
+    /// How much it is lit by the lights and the sky, from 0 for what shines itself to 1 for smoke and dust.
     pub lit: f32,
     /// What stands still stops them, and they keep this part of their speed: 0 lies down or creeps along, 0.5 jumps. With
     /// null they fall through.
@@ -482,9 +484,13 @@ struct Made {
     of: Arc<EffectFile>,
     /// With how many of each are to come yet.
     parts: Vec<(Entity, f32)>,
-    /// The ground it knows, and where it was measured from.
-    ground: Option<(Square, Vec3)>,
+    /// Its place in the pictures that all share.
+    square: Option<Square>,
+    /// Where what stands around it was measured from, if it was.
+    known_from: Option<Vec3>,
     corner: Vec3,
+    /// Where its walls were seen from.
+    eye: Vec3,
     /// How far the engine's zero moved that its living particles do not know of yet.
     shifted: Vec3,
     /// For how many frames its shaders are not ready.
@@ -495,6 +501,7 @@ struct Made {
 #[derive(Resource)]
 struct Gpu {
     ground: Handle<Image>,
+    walls: Handle<Image>,
     /// In the place of a picture where there is none.
     white: Handle<Image>,
     squares: Squares,
@@ -543,8 +550,11 @@ pub fn plugin(app: &mut App) {
     app.add_systems(First, rest).add_systems(Last, drive);
     let mut images = app.world_mut().resource_mut::<Assets<Image>>();
     let nowhere = RenderTarget::Image(images.add(picture::canvas(UVec2::ONE)).into());
+    let rooms = Rooms::new(&mut images);
+    let [ground, walls] = ground::FORMS.map(|of| images.add(ground::picture(of)));
     let gpu = Gpu {
-        ground: images.add(ground::picture()),
+        ground,
+        walls,
         white: images.add(Image::new_fill(
             Extent3d::default(),
             TextureDimension::D2,
@@ -554,7 +564,9 @@ pub fn plugin(app: &mut App) {
         )),
         squares: Squares::default(),
     };
-    app.insert_resource(gpu);
+    app.insert_resource(gpu)
+        .insert_resource(rooms)
+        .add_plugins(light::plugin);
     app.world_mut().spawn((
         (Shutter, Driver),
         Camera::default(),
@@ -687,8 +699,9 @@ pub fn move_by(world: &mut World, by: Vec3) {
         one.before.at += by;
         if let Some(made) = &mut one.made {
             made.corner += by;
+            made.eye += by;
             made.shifted += by;
-            if let Some((_, from)) = &mut made.ground {
+            if let Some(from) = &mut made.known_from {
                 *from += by;
             }
         }
@@ -733,7 +746,7 @@ impl Playing {
         for (part, _) in made.parts {
             world.despawn(part);
         }
-        if let Some((square, _)) = made.ground {
+        if let Some(square) = made.square {
             world.resource_mut::<Gpu>().squares.give_back(square);
         }
     }
@@ -775,6 +788,9 @@ fn play(world: &mut World) {
         let dt = passed(world, tick);
         follow_entities(world, playing, dt);
         refresh(world, known, playing);
+        if let Some(mut rooms) = world.get_resource_mut::<Rooms>() {
+            rooms.clear();
+        }
         for one in &mut *playing {
             if let Some(known) = known.get(&one.file) {
                 go_on(world, one, known, dt);
@@ -925,14 +941,18 @@ impl Made {
     }
 
     fn new(world: &mut World, known: &Known, is_on: bool) -> Self {
-        let ground = world.resource::<Gpu>().ground.clone();
+        let gpu = world.resource::<Gpu>();
+        let (ground, walls) = (gpu.ground.clone(), gpu.walls.clone());
+        let [light, lean, haze] = world.resource::<Rooms>().pictures.clone();
         let spawn = |(asset, picture): &(Handle<EffectAsset>, Handle<Image>)| {
             let settings = world.resource::<Assets<EffectAsset>>().get(asset);
             let spawner = EffectSpawner::new(&settings.expect("kept by its handle").spawner);
             let made = world.spawn((
                 ParticleEffect::new(asset.clone()),
                 EffectMaterial {
-                    images: vec![ground.clone(), picture.clone()],
+                    images: [&ground, picture, &walls, &light, &lean, &haze]
+                        .map(Handle::clone)
+                        .into(),
                 },
                 EffectProperties::default(),
                 spawner,
@@ -942,8 +962,10 @@ impl Made {
         let mut made = Self {
             of: known.file.clone(),
             parts: known.parts.iter().map(spawn).collect(),
-            ground: None,
+            square: None,
+            known_from: None,
             corner: Vec3::ZERO,
+            eye: Vec3::ZERO,
             shifted: Vec3::ZERO,
             waited: 0,
         };
@@ -976,7 +998,11 @@ fn go_on(world: &mut World, one: &mut Playing, known: &Known, dt: f32) {
             };
         }
     }
-    know_ground(world, one, &mut made);
+    // With as many at a time as there are squares, the others fall through all, and only the sky lights them.
+    if made.square.is_none() && one.owner != Owner::Rehearsal {
+        made.square = world.resource_mut::<Gpu>().squares.take();
+    }
+    look_around(world, one, &mut made);
     let is_ready = made.is_ready(world);
     if !is_ready && made.waited < PATIENCE {
         made.waited += 1;
@@ -1018,34 +1044,34 @@ fn wide(file: &EffectFile) -> f32 {
     file.reach().clamp(1.0, 5.0)
 }
 
-/// Has the ground measured for an effect, and again where it goes. They bounce on it, and clouds fade out before it.
-fn know_ground(world: &mut World, one: &Playing, made: &mut Made) {
-    if one.owner == Owner::Rehearsal || !made.of.parts.iter().any(EffectPart::meets_ground) {
+/// Has the ground and the walls measured for an effect, and again where it goes. They bounce on them, and clouds fade out
+/// before the ground.
+fn look_around(world: &mut World, one: &Playing, made: &mut Made) {
+    let Some(square) = &made.square else {
         return;
-    }
-    let wide = wide(&made.of);
-    let still = |(_, from): &(Square, Vec3)| from.distance(one.now.at) < wide / 4.0;
-    if made.ground.as_ref().is_some_and(still) {
-        return;
-    }
-    let square = match made.ground.take() {
-        Some((square, _)) => Some(square),
-        None => world.resource_mut::<Gpu>().squares.take(),
     };
-    // With as many at a time as there are squares, the others fall through.
-    if let Some(square) = square {
-        let picture = world.resource::<Gpu>().ground.clone();
-        made.corner = ground::measure(world, &picture, &square, one.now.at, wide);
-        made.ground = Some((square, one.now.at));
+    let wide = wide(&made.of);
+    let still = |from: Vec3| from.distance(one.now.at) < wide / 4.0;
+    if made.known_from.is_some_and(still) || !made.of.parts.iter().any(EffectPart::meets_ground) {
+        return;
+    }
+    let gpu = world.resource::<Gpu>();
+    let (ground, walls) = (gpu.ground.clone(), gpu.walls.clone());
+    made.corner = ground::measure(world, &ground, square, one.now.at, wide);
+    made.known_from = Some(one.now.at);
+    if made.of.parts.iter().any(|part| part.bounce.is_some()) {
+        // From a little above what it may come out of.
+        made.eye = one.now.at + one.now.turn * Vec3::Y * 0.05;
+        ground::measure_walls(world, &walls, square, made.eye, made.of.reach().min(30.0));
     }
 }
 
 fn ask(world: &mut World, one: &Playing, made: &Made) -> Ask {
-    let (sun, to_sun, sky) = match made.of.parts.iter().any(|part| part.lit > 0.0) {
-        true => light(world, one.now.at),
-        false => default(),
-    };
     let turn = |place: Place| Vec4::from(place.turn);
+    let reach = made.of.reach().max(0.5);
+    let room = made.square.as_ref().map_or(Vec4::ZERO, |square| {
+        (world.resource_mut::<Rooms>()).add(square.0, one.now.at, reach)
+    });
     Ask {
         seed: one.seed.wrapping_mul(7919) ^ one.runs,
         clock: one.clock,
@@ -1054,44 +1080,20 @@ fn ask(world: &mut World, one: &Playing, made: &Made) -> Ask {
         before: one.before.at,
         shifted: made.shifted,
         turn_before: turn(one.before),
-        sun,
-        sky,
-        to_sun,
+        // What a white thing sends on of it.
+        sky: match made.of.parts.iter().any(|part| part.lit > 0.0) {
+            true => environment::from_all_sides(world),
+            false => Vec3::ZERO,
+        },
+        room,
+        square: made.square.as_ref().map_or(0.0, |square| square.0 as f32),
         patch_from: made.corner,
-        patch_cell: match made.ground {
+        patch_cell: match made.known_from {
             Some(_) => 2.0 * wide(&made.of) / ground::PATCH as f32,
             None => 0.0,
         },
-        patch_at: (made.ground.as_ref()).map_or(Vec2::ZERO, |(square, _)| square.at().as_vec2()),
+        eye: made.eye,
     }
-}
-
-/// What a white thing there sends on of the sun, which is over there, and of the sky.
-fn light(world: &mut World, at: Vec3) -> (Vec3, Vec3, Vec3) {
-    let mut suns = world.query::<(&DirectionalLight, &GlobalTransform)>();
-    let suns = suns.iter(world).map(|(sun, place)| {
-        let light = sun.color.to_linear().to_vec3() * sun.illuminance;
-        (light / std::f32::consts::PI, *place.back())
-    });
-    let brightest = suns.max_by(|a, b| a.0.length().total_cmp(&b.0.length()));
-    let sky = environment::from_all_sides(world);
-    let Some((sun, to_sun)) = brightest else {
-        return (Vec3::ZERO, Vec3::Y, sky);
-    };
-    let mut state = SystemState::<SpatialQuery>::new(world);
-    let world = &*world;
-    let bodies = state.get(world).expect("the engine has physics");
-    let towards = Dir3::new(to_sun).unwrap_or(Dir3::Y);
-    let all = SpatialQueryFilter::default();
-    // From a little beside what it may come out of.
-    let from = at + 0.3 * to_sun;
-    let stays = |entity| ground::stays(world, entity);
-    let shade = bodies.cast_ray_predicate(from, towards, 500.0, false, &all, &stays);
-    let sun = match shade {
-        Some(_) => Vec3::ZERO,
-        None => sun,
-    };
-    (sun, to_sun, sky)
 }
 
 /// The answer to the `Effects` command.

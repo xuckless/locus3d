@@ -11,7 +11,8 @@ use bevy_hanabi::{
     SlotDimension, SpawnerSettings, Value,
 };
 
-use super::ground::PATCH;
+use super::ground::{PATCH, SQUARES};
+use super::light::{ACROSS, CELLS};
 use super::{EffectBlend, EffectFrom, EffectLook, EffectPart};
 
 /// Every particle has these. What the numbers without a name are is in `init.wgsl` and `update.wgsl`.
@@ -26,6 +27,8 @@ const HAS: &[Attribute] = &[
     Attribute::F32_0,
     Attribute::F32_1,
     Attribute::F32_2,
+    Attribute::F32_3,
+    Attribute::F32X4_0,
 ];
 
 /// What an emitter tells its particles in every frame.
@@ -41,15 +44,18 @@ pub struct Ask {
     /// How far the engine's zero moved since.
     pub shifted: Vec3,
     pub turn_before: Vec4,
-    /// The light on something white there, from the sun and from the sky, and where the sun is.
-    pub sun: Vec3,
+    /// The light of the sky on something white.
     pub sky: Vec3,
-    pub to_sun: Vec3,
+    /// The corner of the box in which it knows the other light, and how wide a cell of it is, 0 without any.
+    pub room: Vec4,
+    /// Which of all squares and boxes are its own.
+    pub square: f32,
     /// The corner of the ground it knows, with the height that heights are counted from; how wide a texel of it is, 0
     /// without any; and where it lies in the picture.
     pub patch_from: Vec3,
     pub patch_cell: f32,
-    pub patch_at: Vec2,
+    /// Where the walls were seen from.
+    pub eye: Vec3,
 }
 
 impl Ask {
@@ -62,12 +68,12 @@ impl Ask {
             ("before", self.before.into()),
             ("shifted", self.shifted.into()),
             ("turn_before", self.turn_before.into()),
-            ("sun", self.sun.into()),
             ("sky", self.sky.into()),
-            ("to_sun", self.to_sun.into()),
+            ("room", self.room.into()),
+            ("square", self.square.into()),
             ("patch_from", self.patch_from.into()),
             ("patch_cell", self.patch_cell.into()),
-            ("patch_at", self.patch_at.into()),
+            ("eye", self.eye.into()),
         ]
     }
 }
@@ -190,6 +196,9 @@ fn constants(part: &EffectPart) -> String {
         // Lower than any ground.
         ("NOWHERE", "f32", "-100000.0".into()),
         ("PATCH", "i32", PATCH.to_string()),
+        ("SQUARES", "i32", SQUARES.to_string()),
+        ("CELLS", "f32", format!("{CELLS}.0")),
+        ("ACROSS", "f32", format!("{ACROSS}.0")),
         // In seconds.
         ("STREAK", "f32", "0.03".into()),
         ("LOOK", "u32", format!("{look}u")),
@@ -210,6 +219,7 @@ fn constants(part: &EffectPart) -> String {
         ("VARY", "f32", format!("{:?}", part.vary)),
         ("GLOW", "f32", format!("{:?}", part.glow)),
         ("LIT", "f32", format!("{:?}", part.lit)),
+        ("ADDS", "bool", (part.blend == EffectBlend::Add).to_string()),
         (
             "BOUNCE",
             "f32",
@@ -238,8 +248,10 @@ pub fn asset(name: String, part: &EffectPart) -> EffectAsset {
     for (name, value) in Ask::default().values() {
         module.add_property(name, value);
     }
-    module.add_texture_slot("ground", SlotDimension::D2);
-    module.add_texture_slot("picture", SlotDimension::D2);
+    // In the order in which `effect` hands them over.
+    for name in ["ground", "picture", "walls", "light", "lean", "haze"] {
+        module.add_texture_slot(name, SlotDimension::D2);
+    }
     let constants = constants(part);
     let code = |place, text: &str| Code {
         place,

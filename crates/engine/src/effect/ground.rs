@@ -1,5 +1,5 @@
-//! The ground around an effect as its particles know it: a square of heights, by rays from above. The squares of all effects
-//! lie in one picture, so that the GPU need not take another one when an effect begins or moves.
+//! What stands around an effect as its particles know it, by rays: the ground as a square of heights, from above; and walls
+//! and ceilings as a square of planes, one for each direction from the effect. The squares of all effects lie in one picture, so that the GPU need not take another one when an effect begins or moves.
 
 use avian3d::prelude::{ColliderOf, RigidBody, Sensor, SpatialQuery, SpatialQueryFilter};
 use bevy::asset::RenderAssetUsages;
@@ -13,21 +13,21 @@ use crate::terrain::upload::{Upload, Uploads};
 /// Heights to a side.
 pub const PATCH: u32 = 32;
 /// Squares to a side of the picture.
-const SQUARES: u32 = 16;
+pub const SQUARES: u32 = 16;
+/// Of the picture of heights, and of that of planes.
+pub const FORMS: [TextureFormat; 2] = [TextureFormat::R16Float, TextureFormat::Rgba16Float];
 
-pub fn picture() -> Image {
+pub fn picture(of: TextureFormat) -> Image {
     let side = PATCH * SQUARES;
     let size = Extent3d {
         width: side,
         height: side,
         depth_or_array_layers: 1,
     };
-    let none = f16::ZERO.to_le_bytes();
-    let of = TextureFormat::R16Float;
     Image::new_fill(
         size,
         TextureDimension::D2,
-        &none,
+        &[0; 8][..of.block_copy_size(None).expect("a plain format") as usize],
         of,
         RenderAssetUsages::RENDER_WORLD,
     )
@@ -54,7 +54,7 @@ impl Squares {
     }
 }
 
-pub struct Square(u32);
+pub struct Square(pub u32);
 
 impl Square {
     /// Its first texel.
@@ -99,12 +99,62 @@ pub fn measure(
         hit.map_or(NONE, |hit| ABOVE - hit.distance)
     });
     let texels = heights.flat_map(|height| f16::from_f32(height).to_le_bytes());
+    let texels = texels.collect();
+    send(world, picture, square, texels);
+    corner
+}
+
+fn send(world: &mut World, picture: &Handle<Image>, square: &Square, texels: Vec<u8>) {
     let upload = Upload {
         picture: picture.clone(),
         from: square.at(),
         side: PATCH,
-        texels: texels.collect(),
+        texels,
     };
     world.resource_mut::<Uploads>().0.push(upload);
-    corner
+}
+
+/// The direction of a texel: an octahedron unfolded to a square, Y in its middle. `update.wgsl` has the way back.
+fn direction(texel: u32) -> Dir3 {
+    let at = uvec2(texel % PATCH, texel / PATCH).as_vec2() + 0.5;
+    let at = at * 2.0 / PATCH as f32 - 1.0;
+    let up = 1.0 - at.x.abs() - at.y.abs();
+    let flat = match up >= 0.0 {
+        true => at,
+        false => (1.0 - at.yx().abs()) * at.signum(),
+    };
+    Dir3::new(vec3(flat.x, up, flat.y)).expect("no texel is in the middle of nothing")
+}
+
+/// Measures the walls that are seen from a place, up to so far: for each direction the way out of the wall, and how far
+/// the place is before it, below zero. Nothing but zeros where there is none.
+pub fn measure_walls(
+    world: &mut World,
+    picture: &Handle<Image>,
+    square: &Square,
+    eye: Vec3,
+    reach: f32,
+) {
+    let mut state = SystemState::<SpatialQuery>::new(world);
+    let world_now = &*world;
+    let bodies = state.get(world_now).expect("the engine has physics");
+    let all = SpatialQueryFilter::default();
+    let planes = (0..PATCH * PATCH).map(|texel| {
+        let towards = direction(texel);
+        let hit = bodies.cast_ray_predicate(eye, towards, reach, false, &all, &|entity| {
+            stays(world_now, entity)
+        });
+        // From inside of something, such as a brazier, one sees the back of its walls. They let through.
+        let faces = hit.filter(|hit| hit.normal.dot(*towards) < 0.0);
+        faces.map_or(Vec4::ZERO, |hit| {
+            hit.normal.extend(hit.normal.dot(*towards) * hit.distance)
+        })
+    });
+    let texels = planes.flat_map(|plane| {
+        plane
+            .to_array()
+            .map(|part| f16::from_f32(part).to_le_bytes())
+    });
+    let texels = texels.flatten().collect();
+    send(world, picture, square, texels);
 }
