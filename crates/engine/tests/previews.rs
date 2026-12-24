@@ -35,7 +35,7 @@ fn a_picture_is_made_when_what_it_shows_is_new() {
         .insert_resource(Program(program));
     let before = engine.status();
 
-    const YARD: &str = r#"locus::Model("tree.glb") locus::Instance("shed.bsn")"#;
+    const YARD: &str = r#"locus::Model("tree.glb") locus::Instance("shed.bsn") heights: "hills.png", Picture("sky.hdr")"#;
     // What is written, the file asked for, and how many were drawn by then.
     let rows = [
         (("yard.bsn", YARD), "yard.bsn", 1),
@@ -44,8 +44,10 @@ fn a_picture_is_made_when_what_it_shows_is_new() {
         (("shed.bsn", "a shed"), "yard.bsn", 2),
         (("assets/tree.glb", "a tree"), "yard.bsn", 3),
         (("assets/tree.glb", "a tree"), "assets/tree.glb", 4),
-        (("yard.bsn", "an empty yard"), "yard.bsn", 5),
-        (("shed.bsn", "another shed"), "yard.bsn", 5),
+        (("assets/hills.png", "hills"), "yard.bsn", 5),
+        (("assets/sky.hdr", "a sky"), "yard.bsn", 6),
+        (("yard.bsn", "an empty yard"), "yard.bsn", 7),
+        (("shed.bsn", "another shed"), "yard.bsn", 7),
     ];
     for ((written, text), file, count) in rows {
         fs::write(project.join(written), text).unwrap();

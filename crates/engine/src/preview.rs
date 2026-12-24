@@ -125,6 +125,11 @@ fn beside(file: &str, bytes: &[u8]) -> Vec<String> {
     let named = quoted.filter_map(|path| {
         let path = path.split_once('#').map_or(path, |(path, _)| path);
         let is_model = path.ends_with(".glb") || path.ends_with(".gltf");
+        // What a terrain and a sky are made of.
+        const PICTURES: [&str; 7] = [".png", ".raw", ".r16", ".jpg", ".jpeg", ".hdr", ".exr"];
+        if PICTURES.iter().any(|end| path.ends_with(end)) && inside(Path::new(path)) {
+            return Some(format!("{}{path}", model::ASSETS));
+        }
         match is_model {
             true => Some(model::name_of(path)),
             false => is_scene(path).then(|| path.to_owned()),
