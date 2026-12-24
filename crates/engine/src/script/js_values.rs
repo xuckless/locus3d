@@ -57,6 +57,12 @@ imports! {
     signals {
         emit(entity, signal, data)
     }
+    saves {
+        save_game(name, about)
+        load_game(name)
+        delete_game(name)
+        saved_games()
+    }
     logging {
         log(level, text)
     }

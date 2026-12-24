@@ -24,7 +24,7 @@ use crate::schema::schema;
 use crate::terrain::Along;
 use crate::{
     TICK_HZ, action, brush, cells, data_file, environment, gizmo, input, instance, material, model,
-    nav, pointer, preview, script, signal, terrain,
+    nav, pointer, preview, replay, saves, script, signal, terrain,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -99,10 +99,19 @@ impl Inbox {
 enum Job {
     Stepping {
         left: u32,
+        then: Then,
     },
     /// Waits until all that follows from earlier commands (places in the world, loaded models) is worked out.
     Settling(Command),
     Picture(Picture),
+}
+
+/// What comes after the last tick of a Step.
+#[derive(Clone, Copy)]
+enum Then {
+    Answer,
+    /// It was a whole replay.
+    Compare,
 }
 
 enum Progress {
@@ -133,6 +142,8 @@ pub fn plugin(app: &mut App) {
 
 /// Carries out the waiting commands, as far as this frame goes.
 pub fn work(world: &mut World) {
+    saves::settle(world);
+    replay::settle(world);
     let mut current = world.resource_mut::<Desk>().job.take();
     let inbox = world.resource::<Inbox>().clone();
     // Those that come while these are done wait for the next frame, or a busy client could stop the engine.
@@ -205,7 +216,7 @@ fn moment(world: &World) -> Moment {
 
 fn go_on(world: &mut World, job: Job) -> Progress {
     match job {
-        Job::Stepping { left } => step(world, left),
+        Job::Stepping { left, then } => step(world, left, then),
         Job::Settling(command) => observe(world, command),
         Job::Picture(picture) => match picture.go_on(world) {
             Ok(answer) => Progress::Done(answer),
@@ -214,26 +225,34 @@ fn go_on(world: &mut World, job: Job) -> Progress {
     }
 }
 
-fn step(world: &mut World, ticks: u32) -> Progress {
+fn step(world: &mut World, ticks: u32, then: Then) -> Progress {
     /// The longest stretch of ticks in one frame. A long Step must not look like a hang to an editor that waits for
     /// frames. How the ticks are cut up makes no difference to them.
     const STRETCH: Duration = Duration::from_millis(50);
     let start = Instant::now();
     for done in 0..ticks {
+        let left = ticks - done;
         if start.elapsed() > STRETCH {
             mode::finish_easing(world);
-            return Progress::Later(Job::Stepping { left: ticks - done });
+            return Progress::Later(Job::Stepping { left, then });
         }
+        replay::prompt(world);
         // One may have come into use in the last tick.
         if !script::ready(world) {
             mode::finish_easing(world);
-            let ticks = ticks - done;
-            return Progress::Again(Command::Step { ticks });
+            return match then {
+                Then::Answer => Progress::Again(Command::Step { ticks: left }),
+                Then::Compare => Progress::Later(Job::Stepping { left, then }),
+            };
         }
         mode::tick(world);
+        saves::settle(world);
     }
     mode::finish_easing(world);
-    Progress::Done(Ok(Reply::Done))
+    Progress::Done(match then {
+        Then::Answer => Ok(Reply::Done),
+        Then::Compare => replay::compare(world).map(Reply::Replayed),
+    })
 }
 
 /// Answers a command that depends on where things are seen, once that is settled.
@@ -299,6 +318,33 @@ fn asks_for_ways(command: &Command) -> bool {
     matches!(command, Command::Navmeshes {} | Command::Path { .. })
 }
 
+/// What goes into a game from outside, beside the keys. A recorded game has them too.
+fn is_input(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Spawn { .. }
+            | Command::Despawn { .. }
+            | Command::Insert { .. }
+            | Command::Remove { .. }
+            | Command::Set { .. }
+            | Command::Animate { .. }
+            | Command::Revert { .. }
+            | Command::Reparent { .. }
+            | Command::Batch { .. }
+            | Command::Emit { .. }
+            | Command::UseContext { .. }
+            | Command::Hold { .. }
+            | Command::SaveGame { .. }
+            | Command::LoadGame { .. }
+            | Command::DeleteGame { .. }
+    )
+}
+
+/// Carries out a command of a recorded game.
+pub fn repeat(world: &mut World, command: Command) {
+    execute(world, command, None);
+}
+
 /// Every command is a row here. One that fails has changed nothing.
 fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Progress {
     let mode = world.resource::<Game>().mode();
@@ -307,6 +353,10 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
     }
     if !only_looks(&command) {
         gizmo::let_go(world);
+    }
+    if is_input(&command) {
+        // Also one that will fail: it does so again.
+        replay::note(world, &command);
     }
     let done = |result: Result<(), CommandError>| result.map(|()| Reply::Done);
     let go = |world: &mut World, order| done(mode::transition(world, order));
@@ -373,7 +423,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         Command::Pause {} => go(world, Order::Pause),
         Command::Stop {} => go(world, Order::Stop),
         Command::Step { ticks } => match step_limit(ticks).and_then(|()| go(world, Order::Step)) {
-            Ok(_) => return step(world, ticks),
+            Ok(_) => return step(world, ticks, Then::Answer),
             Err(error) => Err(error),
         },
         Command::Hold {
@@ -385,6 +435,20 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         Command::Actions {} => action::list(world).map(Reply::Actions),
         Command::UseContext { name, active } => done(action::use_context(world, &name, active)),
         Command::Rebind { action, bindings } => done(action::rebind(world, &action, bindings)),
+        Command::SaveGame { name, about } => done(saves::save(world, &name, about)),
+        Command::LoadGame { name } => done(saves::load(world, &name)),
+        Command::DeleteGame { name } => done(saves::delete(world, &name)),
+        Command::SavedGames {} => Ok(Reply::SavedGames(saves::list(world))),
+        Command::Record { path } => done(replay::record(world, &path)),
+        Command::Replay { path, watch } => match replay::play(world, &path, watch) {
+            Ok(ticks) if !watch => {
+                return Progress::Later(Job::Stepping {
+                    left: ticks,
+                    then: Then::Compare,
+                });
+            }
+            started => done(started.map(drop)),
+        },
         Command::NewScene {} => {
             scene::new(world);
             Ok(Reply::Done)
@@ -453,6 +517,9 @@ fn only_looks(command: &Command) -> bool {
             | Command::Path { .. }
             | Command::Screenshot { .. }
             | Command::Hold { .. }
+            | Command::SaveGame { .. }
+            | Command::DeleteGame { .. }
+            | Command::SavedGames {}
             | Command::Quit {}
     )
 }

@@ -226,6 +226,11 @@ export function tick(mine: Id[], dt: number): void {
     refused(() => locus.useContext("driving" as never, true));
     refused(() => locus.emit(99, "rang"));
     refused(() => locus.animate(2, { speed: 1, strike: true }));
+    locus.saveGame("tour", { level: 2 });
+    refused(() => locus.saveGame("a/b"));
+    refused(() => locus.loadGame("none"));
+    refused(() => locus.deleteGame("none"));
+    say(locus.savedGames().some((game) => game.name === "none"));
     console.error("one");
   } else if (ticks === 2) {
     say(locus.down("KeyW"), locus.pressed("KeyW"), locus.released("KeyW"), locus.down("MouseLeft"), locus.down("KeyS"), locus.pointer());
@@ -335,6 +340,11 @@ fn tick(mine: &[Id], dt: f32) {
     refused(use_context("driving", true));
     refused(emit(99, "rang", ()));
     refused(animate(2, &[("speed", 1.0), ("strike", 1.0)]));
+    save_game("tour", json!({"level": 2})).unwrap();
+    refused(save_game("a/b", ()));
+    refused(load_game("none"));
+    refused(delete_game("none"));
+    say!(saved_games().unwrap().iter().any(|game| game["name"] == "none"));
     error!("one");
 }
 fn heard(this: Id, data: Value, from: Id) {
@@ -360,7 +370,7 @@ fn both_languages_have_every_function() {
         game.step(2);
         game.call(json!({"do": "hold", "keys": ["KeyS"]}));
         game.step(1);
-        let said = game.said(44);
+        let said = game.said(48);
         assert!(said.iter().all(|(_, from, _)| from == file));
         all.push(
             said.into_iter()
@@ -377,10 +387,10 @@ fn both_languages_have_every_function() {
         r#"Info {"rotation":[0,0,0,1],"scale":[1,1,1],"translation":[1,2,3]}"#,
         "Info 5 20 Lamp",
         "Info undefined",
-        "Info 3 4 [0,1,2,3,4]",
+        "Info 1000000000 1000000001 [0,1,2,1000000000,1000000001]",
         "Info [1,2,3,0,0,0,1,1,1,1,0,0,0,0,0,0,1,1,1,1]",
         "Info [7,0,0]",
-        "Info [0,1,2,3]",
+        "Info [0,1,2,1000000000]",
         "Info true true false true false [3,-2]",
         r#"Info {"angular":[0,0,0],"linear":[0,0,0]}"#,
         r#"Info {"angular":[0,1,0],"linear":[2,0,3]}"#,
@@ -418,6 +428,12 @@ fn both_languages_have_every_function() {
         ),
         "Warn there is no entity 99",
         "Warn the entity has no AnimationGraph",
+        &format!(
+            r#"Warn {bad} a saved game has a name of letters, digits, spaces, - and _, such as "slot 1""#
+        ),
+        r#"Warn file: there is no saved game "none"; `saved_games` lists them"#,
+        r#"Warn file: there is no saved game "none"; `saved_games` lists them"#,
+        "Info false",
         "Error one",
         r#"Info heard 2 {"loud":true} 2"#,
         "Info heard 2 again 2",

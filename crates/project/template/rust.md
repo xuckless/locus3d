@@ -50,6 +50,12 @@ fn tick(mine: &[Id], dt: f32) {
     if released("jump").unwrap() { use_context("walking", true).unwrap() } // turns a context of input.json on or off
     let moved = pointer().unwrap(); // pixels right and down since the last tick
 
+    if pressed("F5").unwrap() { save_game("quick", json!({"ticks": ticks})).unwrap() } // after this tick; for a menu
+    if pressed("F9").unwrap() && saved_games().unwrap().iter().any(|game| game["name"] == "quick") {
+        load_game("quick").unwrap();
+    }
+    if pressed("Delete").unwrap() { delete_game("quick").unwrap() }
+
     let lights = query(&["DirectionalLight", "Transform"], &[]).unwrap(); // ids of those that have all of these
     let scenery = query(&["Shape"], &["Script"]).unwrap(); // that have the first, not the second
     info!("{ticks} {right} {forward} {moved:?} {lights:?} {scenery:?}"); // also warn! and error!
@@ -60,6 +66,14 @@ fn tick(mine: &[Id], dt: f32) {
     for &id in mine {
         emit(id, "ticked", json!({"ticks": ticks})).unwrap(); // calls what its Connections say
     }
+}
+
+// For a saved game: what no component holds, for each entity, and the same given back.
+fn saving(_this: Id, _data: Value, _from: Id) -> u32 {
+    TICKS.load(Relaxed)
+}
+fn loading(_this: Id, ticks: u32, _from: Id) {
+    TICKS.store(ticks, Relaxed);
 }
 
 // For a signal: the entity that hears it, the data as any type that serde reads, and the one that emitted it.
@@ -73,7 +87,7 @@ fn strike(this: Id, data: Value, _from: Id) -> Value {
     }
     if data["seconds"].as_f64() > Some(0.6) { json!(true) } else { json!("running") }
 }
-script!(tick, heard, strike); // the tick, then every function for signals and behaviours
+script!(tick, saving, loading, heard, strike); // the tick, then every function for signals, behaviours and saved games
 ```
 
 There are no files, threads, clocks or other crates. A tick that takes more than 2 seconds is ended.

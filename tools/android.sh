@@ -55,7 +55,7 @@ mkdir -p "$stage/assets/project" "$stage/lib/$abi"
 # Nothing hidden but what was made for phones, and not the inputs that someone chose here.
 (
   cd "$project"
-  find . -name '.?*' -prune -o -name node_modules -prune -o -name target -prune -o -name input.user.json -o -type f -print
+  find . -name '.?*' -prune -o -name node_modules -prune -o -name target -prune -o -name input.user.json -o -path ./saves -prune -o -type f -print
   find .locus/cooked/astc -type f 2>/dev/null || true
   find .locus/rust/target/wasm32-unknown-unknown/release -maxdepth 1 -name '*.wasm' 2>/dev/null || true
 ) | sed 's|^\./||' | sort > "$out/paths"

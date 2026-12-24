@@ -12,7 +12,7 @@ pub mod bindings {
     });
 }
 
-use bindings::locus::script::{animation, entities, input, physics, signals};
+use bindings::locus::script::{animation, entities, input, physics, saves, signals};
 use serde::{Serialize, de::DeserializeOwned};
 
 pub use bindings::locus::script::logging::{Level, log};
@@ -88,6 +88,17 @@ pub fn animate(entity: Id, parameters: &[(&str, f32)]) -> Result<()> {
 pub fn emit(entity: Id, signal: &str, data: impl Serialize) -> Result<()> {
     signals::emit(entity, signal, &text(data)?)
 }
+/// Keeps the game under a name, with all that is otherwise than in its scene, after this tick. What a script holds in statics
+/// is kept by two functions given to `script!`: `saving` gives anything that serde writes, and `loading` gets it back as its
+/// data when the game is loaded. `about` is for a menu.
+pub fn save_game(name: &str, about: impl Serialize) -> Result<()> {
+    saves::save_game(name, &text(about)?)
+}
+/// The newest first, each with `name`, `time` (seconds since 1970), `tick`, `scene`, `about` and `error`.
+pub fn saved_games() -> Result<Vec<Value>> {
+    serde_json::from_str(&saves::saved_games()?).map_err(|error| error.to_string())
+}
+pub use saves::{delete_game, load_game};
 pub use physics::{cast, get_velocity as velocity, push, set_velocity};
 
 #[macro_export]

@@ -27,6 +27,7 @@ const READ_ONLY: &[&str] = &[
     "cast",
     "navmeshes",
     "path",
+    "saved_games",
     "engine_list",
     "engine_log",
 ];

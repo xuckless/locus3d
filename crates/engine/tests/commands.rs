@@ -121,6 +121,20 @@ fn every_command_in_every_mode() {
             json!({"do": "emit", "id": 0, "signal": "rang"}),
             [false, true, true],
         ),
+        (json!({"do": "save_game", "name": "a"}), [false, true, true]),
+        // There is none of that name.
+        (json!({"do": "load_game", "name": "none"}), ALWAYS),
+        (json!({"do": "delete_game", "name": "none"}), ALWAYS),
+        (json!({"do": "saved_games"}), ALWAYS),
+        // The scene has changes that are not saved.
+        (
+            json!({"do": "record", "path": dir.path().join("a.jsonl")}),
+            EDIT,
+        ),
+        (
+            json!({"do": "replay", "path": dir.path().join("a.jsonl")}),
+            EDIT,
+        ),
         (json!({"do": "stop"}), ALWAYS),
         (json!({"do": "new_scene"}), EDIT),
         (json!({"do": "open", "path": file}), EDIT),
@@ -156,8 +170,18 @@ fn every_command_in_every_mode() {
         (json!({"do": "preview", "file": "scenes/none.bsn"}), ALWAYS),
         (json!({"do": "quit"}), ALWAYS),
     ];
-    // These are refused in every mode, for reasons of their own.
-    const REFUSED: [&str; 5] = ["screenshot", "focus", "revert", "preview", "path"];
+    // These are refused for reasons of their own where they are possible.
+    const REFUSED: [&str; 9] = [
+        "screenshot",
+        "focus",
+        "revert",
+        "preview",
+        "path",
+        "load_game",
+        "delete_game",
+        "record",
+        "replay",
+    ];
     let schema = schema_for!(Command).to_value();
     let all: BTreeSet<&str> = (schema["oneOf"].as_array().unwrap().iter())
         .map(|of| of["properties"]["do"]["const"].as_str().unwrap())
@@ -195,7 +219,7 @@ fn every_command_in_every_mode() {
             let answer = engine.ask(command(row.clone()));
             let refused = REFUSED.contains(&row["do"].as_str().unwrap());
             match (refused, works) {
-                (true, _) => assert!(
+                (true, true) => assert!(
                     matches!(
                         answer,
                         Err(CommandError::NoView(_)
@@ -204,7 +228,7 @@ fn every_command_in_every_mode() {
                     ),
                     "{row} in {mode:?}: {answer:?}"
                 ),
-                (_, true) => assert!(answer.is_ok(), "{row} in {mode:?}: {answer:?}"),
+                (false, true) => assert!(answer.is_ok(), "{row} in {mode:?}: {answer:?}"),
                 (_, false) => assert_eq!(answer, Err(CommandError::WrongMode(mode)), "{row}"),
             }
         }
@@ -631,7 +655,11 @@ fn stop_brings_back_the_scene_as_it_was() {
     // The history is that of the scene, not of the game.
     engine.call(json!({"do": "undo"}));
     assert_eq!(engine.get(Id(1)).parent, None);
-    assert!(engine.spawn(json!({})) > made, "an id is never used again");
+    let next = engine.spawn(json!({}));
+    assert!(
+        scene.iter().all(|entity| entity.id < next) && next < made,
+        "a scene and its games never have an id in common"
+    );
 }
 
 #[test]

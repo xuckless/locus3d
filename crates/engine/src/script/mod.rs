@@ -32,7 +32,7 @@ pub use host::wit::input::Moment;
 use crate::ids::{Ids, SceneId};
 use crate::mode::Game;
 use crate::signal::{self, Call, Connections, Signals};
-use crate::{cells, execute, model, nav, server, terrain};
+use crate::{cells, execute, model, nav, replay, server, terrain};
 pub use build::compile_all;
 use build::{Artifact, LANGUAGES, unplaced};
 use wasm::Wasm;
@@ -49,6 +49,15 @@ pub struct Script {
 /// Where the project is: scripts and assets are named from here.
 #[derive(Resource, Clone, Debug)]
 pub struct Project(pub PathBuf);
+
+/// Where the player's own files are, of a finished game: saved games and inputs. Without it they are in the project.
+#[derive(Resource)]
+pub struct Own(pub PathBuf);
+
+pub fn own_files(world: &World) -> &Path {
+    let own = world.get_resource::<Own>().map(|Own(own)| own);
+    own.unwrap_or(&world.resource::<Project>().0)
+}
 
 /// A started script, whatever runs it.
 trait Program {
@@ -124,6 +133,7 @@ pub fn plugin(app: &mut App) {
 
 /// Once a frame, after the commands and before the ticks.
 fn watch(world: &mut World) {
+    replay::prompt(world);
     refresh(world);
     let waits = world.resource::<Game>().mode() == Mode::Playing && !ready(world);
     world.resource_mut::<Waiting>().0 = waits;
@@ -473,6 +483,22 @@ pub fn ask(world: &mut World, id: Id, function: &str, data: Value) -> Result<Val
         });
         answer.ok_or_else(|| format!("{name} has failed; `scripts` says why"))
     })
+}
+
+/// The entities that are there and whose script has a function, lowest id first.
+pub fn with_function(world: &mut World, function: &str) -> Vec<Id> {
+    let used = used(world);
+    let scripts = world.non_send::<Scripts>();
+    let has = |file: &String| {
+        let functions = scripts.files.get(file).and_then(File::functions);
+        functions.is_some_and(|known| known.iter().any(|known| known == function))
+    };
+    let mut ids: Vec<Id> = (used.into_iter())
+        .filter(|(file, _)| has(file))
+        .flat_map(|(_, ids)| ids)
+        .collect();
+    ids.sort_unstable();
+    ids
 }
 
 /// Why a function of an entity's script can't be called.

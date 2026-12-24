@@ -2,8 +2,9 @@ A script is one `.ts` file that imports only from `"locus"`; `locus.d.ts` descri
 
 ```ts
 import {
-  add, animate, cast, despawn, down, emit, get, place, pointer, pressed, push, query, queryWithout, readTransforms, released, remove,
-  rumble, set, setVelocity, spawn, useContext, value, velocity, writeTransforms, type Id,
+  add, animate, cast, deleteGame, despawn, down, emit, get, loadGame, place, pointer, pressed, push, query, queryWithout,
+  readTransforms, released, remove, rumble, saveGame, savedGames, set, setVelocity, spawn, useContext, value, velocity,
+  writeTransforms, type Id,
 } from "locus";
 
 // Lives until Stop, or until the file changes.
@@ -39,6 +40,10 @@ export function tick(mine: Id[], dt: number): void {
   if (released("jump")) useContext("walking", true); // turns a context of input.json on or off
   const moved = pointer(); // pixels right and down since the last tick
 
+  if (pressed("F5")) saveGame("quick", { ticks }); // after this tick; the second is for a menu
+  if (pressed("F9") && savedGames().some((game) => game.name === "quick")) loadGame("quick");
+  if (pressed("Delete")) deleteGame("quick");
+
   const lights = query("DirectionalLight", "Transform"); // ids of those that have all of these
   const scenery = queryWithout(["Shape"], ["Script"]); // that have the first, not the second
   console.log(ticks, sideways, forward, moved, lights, scenery);
@@ -47,6 +52,14 @@ export function tick(mine: Id[], dt: number): void {
   writeTransforms(mine, numbers);
 
   for (const id of mine) emit(id, "ticked", { ticks }); // calls what its Connections say; the data is any JSON
+}
+
+// For a saved game: what no component holds, for each entity, and the same given back.
+export function saving(self: Id): number {
+  return ticks;
+}
+export function loading(self: Id, data: number): void {
+  ticks = data;
 }
 
 // For a signal: the entity that hears it, the data, and the one that emitted it.

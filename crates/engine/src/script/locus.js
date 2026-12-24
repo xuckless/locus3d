@@ -41,6 +41,11 @@ export const animate = (entity, parameters) =>
 
 export const emit = (entity, signal, data = null) => host.emit(entity, signal, json(data));
 
+export const saveGame = (name, about = null) => host.save_game(name, json(about));
+export const loadGame = (name) => host.load_game(name);
+export const deleteGame = (name) => host.delete_game(name);
+export const savedGames = () => JSON.parse(host.saved_games());
+
 export const velocity = (entity) => host.get_velocity(entity);
 export const setVelocity = (entity, given) => host.set_velocity(entity, { ...host.get_velocity(entity), ...given });
 export const push = (entity, impulse) => host.push(entity, impulse);
