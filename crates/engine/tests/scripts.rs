@@ -7,7 +7,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use common::{Engine, command};
 use locus_engine::execute::Inbox;
@@ -30,6 +31,13 @@ const INPUT: &str = r#"{"contexts": [
         {"name": "confirm", "kind": "button", "bindings": [{"input": "KeyW"}]}]}
 ]}"#;
 
+/// Writes a file at once, as other tests may read it too.
+fn whole(project: &Path, file: &str, text: &str) {
+    let mut new = NamedTempFile::new_in(project).unwrap();
+    new.write_all(text.as_bytes()).unwrap();
+    new.persist(project.join(file)).unwrap();
+}
+
 struct Game {
     engine: Engine,
     project: PathBuf,
@@ -45,16 +53,22 @@ impl Game {
         // its own names.
         let project = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("project");
         fs::create_dir_all(project.join("scripts")).unwrap();
-        // Whole at once, as the other tests read it too.
-        let mut input = NamedTempFile::new_in(&project).unwrap();
-        input.write_all(INPUT.as_bytes()).unwrap();
-        input.persist(project.join("input.json")).unwrap();
-        let engine = Engine::with(|app| {
+        whole(&project, "input.json", INPUT);
+        let mut engine = Engine::with(|app| {
             app.insert_resource(Project(project.clone()));
             let inbox = app.world().resource::<Inbox>().clone();
             app.insert_resource(Server::open(&dir.path().join("sock"), inbox).unwrap());
         });
         let (client, news) = Client::connect(&dir.path().join("sock")).unwrap();
+        // The engine tells its news to those it knows, and it knows one that it has answered.
+        let asking = thread::spawn(move || {
+            client.call(command(json!({"do": "status"}))).unwrap();
+            client
+        });
+        while !asking.is_finished() {
+            engine.0.update();
+        }
+        let client = asking.join().unwrap();
         Self {
             engine,
             project,
@@ -65,7 +79,7 @@ impl Game {
     }
 
     fn write(&self, file: &str, source: &str) {
-        fs::write(self.project.join(file), source).unwrap();
+        whole(&self.project, file, source);
     }
 
     fn call(&mut self, json: Value) -> Reply {
@@ -90,18 +104,20 @@ impl Game {
 
     /// The next lines that scripts say, as many as asked for.
     fn said(&mut self, count: usize) -> Vec<(Level, String, String)> {
+        self.said_by("scripts/", count)
+    }
+
+    fn said_by(&mut self, who: &str, count: usize) -> Vec<(Level, String, String)> {
+        let start = Instant::now();
         let mut said = Vec::new();
         while said.len() < count {
+            assert!(start.elapsed() < PATIENCE, "only {said:?}");
             self.engine.0.update();
-            match self
-                .news
-                .recv_timeout(PATIENCE)
-                .expect("the script said less")
+            // Not for long, as what is to come may take more frames.
+            if let Ok(Event::Log(log)) = self.news.recv_timeout(Duration::from_millis(10))
+                && log.from.starts_with(who)
             {
-                Event::Log(log) if log.from.starts_with("scripts/") => {
-                    said.push((log.level, log.from, log.text));
-                }
-                _ => {}
+                said.push((log.level, log.from, log.text));
             }
         }
         said
@@ -937,17 +953,9 @@ fn a_signal_that_goes_wrong_is_reported_and_the_game_goes_on() {
     }
     assert_eq!(game.errors(), expected);
     let told = |game: &mut Game, count: usize| {
-        let mut told = Vec::new();
-        while told.len() < count {
-            game.engine.0.update();
-            if let Event::Log(log) = game.news.recv_timeout(PATIENCE).unwrap()
-                && log.from == "signals"
-            {
-                assert_eq!(log.level, Level::Error);
-                told.push(log.text);
-            }
-        }
-        told
+        let told = game.said_by("signals", count);
+        assert!(told.iter().all(|(level, ..)| *level == Level::Error));
+        told.into_iter().map(|(.., text)| text).collect()
     };
     let wrong: Vec<String> = told(&mut game, 5);
     for (text, error) in wrong.iter().zip(expected.iter().flatten()) {
@@ -1035,4 +1043,31 @@ fn signals_go_into_instances_and_out_of_them() {
         format!("hear {high} 2 {me}"),
     ];
     assert_eq!(game.heard(3), expected);
+}
+
+/// Some editors empty a file and then write it.
+#[test]
+fn a_file_that_is_being_saved_is_no_change_yet() {
+    let mut game = Game::new();
+    game.write("scripts/saved.ts", &walker("ts", 1));
+    let id = (game.engine).spawn(json!({"Script": {"file": "scripts/saved.ts"}, "Transform": {}}));
+    game.call(json!({"do": "pause"}));
+    game.step(1);
+    game.write("scripts/saved.ts", "");
+    // This looks at the files too, in the same frame.
+    let inbox = game.engine.0.world().resource::<Inbox>().clone();
+    inbox.push(0, command(json!({"do": "scripts"})), None, Box::new(drop));
+    game.engine.0.update();
+    game.write("scripts/saved.ts", &walker("ts", 5));
+    let said = game.said(1);
+    assert_eq!((said[0].0, said[0].2.as_str()), (Level::Info, "reloaded"));
+
+    // A new game waits for what was saved just before it.
+    game.call(json!({"do": "stop"}));
+    game.write("scripts/saved.ts", &walker("ts", 7));
+    let commands = [json!({"do": "pause"}), json!({"do": "step", "ticks": 1})];
+    for answer in game.engine.ask_all(commands.map(command).into()) {
+        answer.unwrap();
+    }
+    assert_eq!(game.x(id), 7.0);
 }

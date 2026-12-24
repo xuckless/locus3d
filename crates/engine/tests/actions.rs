@@ -403,6 +403,11 @@ fn what_is_wrong_is_said_and_changes_nothing() {
         engine.step(json!({"keys": ["Space"]}));
         assert!(action::read(engine.0.world(), "jump").unwrap().down, "{to}");
     }
+    // One that says the same again lets go of nothing.
+    engine.step(json!({"keys": ["Space"]}));
+    fs::write(&path, format!("{}\n", input())).unwrap();
+    engine.step(json!({}));
+    assert!(action::read(engine.0.world(), "jump").unwrap().released);
     // A good one is taken over in the running game.
     fs::write(&path, input().to_string().replace("Space", "KeyJ")).unwrap();
     engine.step(json!({"keys": ["KeyJ"]}));

@@ -18,6 +18,7 @@ use std::path::{Component as Part, Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;
 
+use bevy::diagnostic::FrameCount;
 use bevy::prelude::*;
 use locus_protocol::{
     CommandError, Connection, Id, Level, Mode, Script as Listed, ScriptError, ScriptState,
@@ -73,6 +74,9 @@ enum Run {
 struct File {
     /// What it held when the last build began, or why it can't be read.
     source: Result<String, String>,
+    /// The file at the last look, and the frame that first found it so. A change counts when it is still there in a later
+    /// frame: some editors empty a file and then write it.
+    seen: (Result<String, String>, u32),
     build: Build,
     run: Run,
 }
@@ -148,6 +152,7 @@ impl File {
     fn new(project: &Path, file: &str, engine: &wasmtime::Engine) -> Self {
         let mut new = Self {
             source: Ok(String::new()),
+            seen: (Ok(String::new()), 0),
             build: Build::Done(Err(unplaced("not built yet"))),
             run: Run::Never,
         };
@@ -163,6 +168,7 @@ impl File {
         engine: &wasmtime::Engine,
     ) {
         self.source = source.clone();
+        self.seen.0 = source.clone();
         let (done, result) = channel();
         match source {
             Err(error) => {
@@ -224,9 +230,14 @@ impl File {
         said
     }
 
+    /// Whether it is built from what the file holds now.
+    fn is_current(&self) -> bool {
+        matches!(self.build, Build::Done(_)) && self.seen.0 == self.source
+    }
+
     /// Whether the next tick waits for it: a new version of a running script is not waited for.
     fn is_awaited(&self) -> bool {
-        matches!((&self.build, &self.run), (Build::Going(_), Run::Never))
+        matches!(self.run, Run::Never) && !self.is_current()
     }
 
     /// Those that signals can call, if it could be started.
@@ -292,6 +303,7 @@ fn refresh(world: &mut World) {
     let used = used(world);
     let Project(project) = world.resource::<Project>().clone();
     let mode = world.resource::<Game>().mode();
+    let FrameCount(frame) = *world.resource();
     with(world, |world, Scripts { files, wasm }| {
         // In a game a file may be out of use for a while, as when no bullet flies, and must not start afresh for it.
         if mode == Mode::Edit {
@@ -307,7 +319,9 @@ fn refresh(world: &mut World) {
             // Comparing whole files is exact, and cheap for the few and small ones that scripts are.
             if let Build::Done(_) = file.build {
                 let source = read(&project, name);
-                if source != file.source {
+                if source != file.seen.0 {
+                    file.seen = (source, frame);
+                } else if source != file.source && frame != file.seen.1 {
                     file.rebuild(&project, name, source, &wasm.engine);
                 }
             }
@@ -330,7 +344,7 @@ pub fn built(world: &mut World) -> bool {
 /// Whether `list` knows about the files as they are now.
 pub fn checked(world: &mut World) -> bool {
     refresh(world);
-    all(world, |file| matches!(file.build, Build::Done(_)))
+    all(world, File::is_current)
 }
 
 /// The `Scripts` command.
