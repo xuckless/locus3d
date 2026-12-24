@@ -221,6 +221,8 @@ fn stack(mut pictures: Vec<Image>) -> Image {
     array.data = Some(all);
     array.data_order = TextureDataOrder::LayerMajor;
     array.texture_descriptor.size.depth_or_array_layers = layers;
+    // A picture of one texel is read as a line.
+    array.texture_descriptor.dimension = TextureDimension::D2;
     array.texture_view_descriptor = Some(TextureViewDescriptor {
         dimension: Some(TextureViewDimension::D2Array),
         ..default()
@@ -290,21 +292,15 @@ pub fn of_heights(field: &Field) -> Image {
 /// How much the ground rises a metre along X and Z, in a square from there on, where the heights are, with smaller
 /// versions. Slopes and not directions, as the mean of slopes is the slope of the whole.
 pub fn slopes_from(field: &Field, from: UVec2, side: u32) -> Vec<u8> {
-    let cells = field.cells as i32;
     let step = field.step();
     let mut side = side as usize;
     let mut last: Vec<Vec2> = (0..side * side)
         .into_par_iter()
         .map(|index| {
-            let IVec2 { x, y: z } =
-                from.as_ivec2() + ivec2((index % side) as i32, (index / side) as i32);
-            let rise = vec2(
-                field.height(x + 1, z) - field.height(x - 1, z),
-                field.height(x, z + 1) - field.height(x, z - 1),
-            );
-            // At the border there is only one side.
-            let steps = [x, z].map(|at| if at == 0 || at == cells { 1.0 } else { 2.0 });
-            rise / (step * Vec2::from(steps))
+            let at = from.as_ivec2() + ivec2((index % side) as i32, (index / side) as i32);
+            // The texture is wider than the grid in its last square.
+            let at = at.min(IVec2::splat(field.cells as i32));
+            vec2(field.slope(at, IVec2::X), field.slope(at, IVec2::Y)) / step
         })
         .collect();
     let mut texels: Vec<u8> = Vec::new();

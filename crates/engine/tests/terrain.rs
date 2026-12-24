@@ -475,6 +475,8 @@ fn copies_stand_where_they_may_and_go_with_the_ground() {
 /// and of the normals, whose fourth is the occlusion.
 fn made(engine: &mut Engine, format: TextureFormat) -> Vec<[u8; 4]> {
     down(engine, 0.0, 0.0).expect("ground");
+    // Bevy takes away what nothing uses once a frame.
+    engine.0.update();
     let images = engine.0.world().resource::<Assets<Image>>();
     let arrays = images.iter().filter(|(_, image)| {
         let view = image.texture_view_descriptor.as_ref();
@@ -600,4 +602,154 @@ fn copies_grow_where_their_surface_is_painted() {
     engine.enter(Mode::Paused);
     engine.call(json!({"do": "step", "ticks": 1}));
     assert_eq!(copies(&mut engine), first, "the game makes them anew");
+}
+
+#[test]
+fn a_land_of_tiles_is_the_same_ground_and_is_sculpted_as_one() {
+    let (mut engine, project) = engine();
+    let scene = project.path().join("land.bsn");
+    let hill = |x: u16, z: u16| {
+        let at = |at: u16| (f32::from(at) / 11.0).sin() * 0.5 + 0.5;
+        (at(x) * at(z) * 65535.0) as u16
+    };
+    write(project.path(), "hill.png", hill);
+    let red = |x: u32, z: u32| {
+        if x > z {
+            [0, 255, 0, 0]
+        } else {
+            [255, 0, 0, 0]
+        }
+    };
+    let weights = image::RgbaImage::from_fn(128, 128, |x, z| image::Rgba(red(x, z)));
+    weights.save(project.path().join("assets/w.png")).unwrap();
+    let mut whole = terrain("hill.png", 40.0);
+    whole["Terrain"]["weights"] = json!("w.png");
+    whole["Terrain"]["surfaces"] = json!([{}, {}]);
+    whole["Transform"] = json!({"translation": [300, 0, 0]});
+    let ground = engine.spawn(whole);
+    let stone = json!([{"name": "Stone", "mesh": 0}]);
+    model::put(project.path(), "stone.glb", &model::glb(stone, json!({})));
+    let below = |engine: &mut Engine, components: Value| {
+        engine.call(json!({"do": "spawn", "parent": ground, "components": components}))
+    };
+    below(
+        &mut engine,
+        json!({"Model": "stone.glb", "Scatter": {"density": 400, "scale": [0.01, 0.01]}}),
+    );
+    below(
+        &mut engine,
+        json!({"Name": "House", "Transform": {"translation": [40, 3, -40]}}),
+    );
+    engine.call(json!({"do": "look", "from": {"eye": [300, 90, 0], "at": [300, 0, 9]}}));
+    let ground_at = |engine: &mut Engine| -> Vec<f32> {
+        let along = (-10..11).map(|at| at as f32 * 6.17);
+        let places = along
+            .clone()
+            .flat_map(|x| along.clone().map(move |z| (x, z)));
+        places.map(|(x, z)| height(engine, 300.0 + x, z)).collect()
+    };
+    let before = (ground_at(&mut engine), engine.get(ground));
+
+    for across in [0, 1, 3, 65] {
+        engine.refused(json!({"do": "split_terrain", "id": ground, "across": across}));
+    }
+    let Reply::Spawned(cells) =
+        engine.call(json!({"do": "split_terrain", "id": ground, "across": 4}))
+    else {
+        panic!("the cells");
+    };
+    // Steps of half a metre lie on the old ones: the ground is the same but for how a square is halved.
+    let far = |a: &[f32], b: &[f32]| {
+        a.iter()
+            .zip(b)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max)
+    };
+    assert!(far(&ground_at(&mut engine), &before.0) < 0.35);
+    let named = |engine: &mut Engine, name: &str| {
+        let found = json!({"do": "query", "with": ["Name"]});
+        let Reply::Entities(all) = engine.call(found) else {
+            panic!("entities");
+        };
+        let found = all
+            .into_iter()
+            .find(|entity| entity.name.as_deref() == Some(name));
+        found.unwrap_or_else(|| panic!("no {name}"))
+    };
+    let count = |engine: &mut Engine, with: &str| match engine
+        .call(json!({"do": "query", "with": [with]}))
+    {
+        Reply::Entities(all) => all.len(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        (count(&mut engine, "Terrain"), count(&mut engine, "Scatter")),
+        (16, 16)
+    );
+    let world = engine.0.world_mut();
+    let mut names = world.query::<(&Name, &GlobalTransform)>();
+    let mut houses = names
+        .iter(world)
+        .filter(|(name, _)| name.as_str() == "House");
+    let at = houses.next().unwrap().1.translation();
+    assert_eq!(at, vec3(340.0, 3.0, -40.0));
+
+    // One stroke over the corner of four tiles, that begins on one of them.
+    let tile = named(&mut engine, "Land 0 0").id;
+    let stroke = |brush: Value, strength: f32| sculpt(tile, brush, json!([[332, 0, 32]]), strength);
+    let calm = ground_at(&mut engine);
+    engine.call(stroke(json!("raise"), 6.0));
+    let near_corner = |engine: &mut Engine, away: f32| {
+        [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)]
+            .map(|(x, z)| height(engine, 332.0 + x * away, 32.0 + z * away))
+    };
+    let raised = near_corner(&mut engine, 0.01);
+    assert!(
+        raised.iter().all(|high| (high - raised[0]).abs() < 0.05),
+        "{raised:?}"
+    );
+    let was = calm[15 * 21 + 15];
+    assert!(raised[0] > was + 3.0, "{raised:?}, not {was}");
+    engine.call(stroke(json!("smooth"), 1.0));
+    engine.call(stroke(json!({"paint": {"surface": 1}}), 1.0));
+    let sculpted = ground_at(&mut engine);
+    for _ in 0..3 {
+        engine.call(json!({"do": "undo"}));
+    }
+    assert_eq!(ground_at(&mut engine), calm, "each stroke is one step");
+    for _ in 0..3 {
+        engine.call(json!({"do": "redo"}));
+    }
+    assert_eq!(ground_at(&mut engine), sculpted);
+
+    engine.call(json!({"do": "save", "path": scene}));
+    let files = fs::read_dir(project.path().join("assets")).unwrap().count();
+    // Heights and weights of 16 tiles, and slope, step, hill, w and the stone.
+    assert_eq!(files, 37);
+    let saved = ground_at(&mut engine);
+    assert!(far(&saved, &sculpted) < 0.001);
+    engine.call(json!({"do": "open", "path": scene}));
+    engine.call(json!({"do": "look", "from": {"eye": [300, 90, 0], "at": [300, 0, 9]}}));
+    assert_eq!(ground_at(&mut engine), saved, "as the files have it");
+
+    assert!(engine.get(cells).components.contains_key("Cells"));
+}
+
+#[test]
+fn a_split_is_taken_back_at_once() {
+    let (mut engine, project) = engine();
+    let ground = engine.spawn(terrain("slope.png", 32.0));
+    let before = engine.get(ground);
+    engine.call(json!({"do": "split_terrain", "id": ground, "across": 2}));
+    engine.refused(json!({"do": "get", "id": ground}));
+    let slope = height(&mut engine, 0.0, 0.0);
+    near(slope, 16.0, "the middle of the slope");
+    engine.call(json!({"do": "undo"}));
+    assert_eq!(engine.get(ground), before);
+    engine.call(json!({"do": "save", "path": project.path().join("s.bsn")}));
+    let files = fs::read_dir(project.path().join("assets")).unwrap().count();
+    assert_eq!(files, 2, "tiles that nothing names are not written");
+    engine.call(json!({"do": "redo"}));
+    engine.refused(json!({"do": "get", "id": ground}));
+    near(height(&mut engine, 0.0, 0.0), 16.0, "again");
 }

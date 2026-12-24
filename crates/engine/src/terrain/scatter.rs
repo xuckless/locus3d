@@ -12,6 +12,7 @@ use bevy::prelude::*;
 use bevy_transform_interpolation::NoTransformEasing;
 use rayon::prelude::*;
 
+use super::tiles::Name;
 use super::{Ground, Land, Lands};
 use crate::model::{self, Model, Part};
 use crate::shape::{self, Solid};
@@ -196,11 +197,15 @@ struct Chance(u64);
 impl Chance {
     /// From 0 to below 1.
     fn next(&mut self) -> f32 {
+        (self.bits() >> 40) as f32 / (1_u64 << 24) as f32
+    }
+
+    fn bits(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut bits = self.0;
         bits = (bits ^ (bits >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         bits = (bits ^ (bits >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        ((bits ^ (bits >> 31)) >> 40) as f32 / (1_u64 << 24) as f32
+        bits ^ (bits >> 31)
     }
 }
 
@@ -222,6 +227,11 @@ impl Cells {
     fn copy(&self, scatter: &Scatter, land: &Land, cell: u32) -> Option<Transform> {
         let at = uvec2(cell % self.count.x, cell / self.count.x);
         let mut chance = Chance(u64::from(scatter.seed) << 32 | u64::from(cell));
+        if let Some(tile) = Name::of(&land.version.terrain.heights) {
+            // Else all tiles would have theirs in the same places.
+            let [x, z] = tile.at.to_array().map(|at| u64::from(at as u32));
+            chance.0 ^= Chance(x << 32 | z).bits();
+        }
         // The first says little about what it began with.
         chance.next();
         let within = vec2(chance.next(), chance.next());

@@ -1,6 +1,7 @@
 //! Sculpting: what a pass of the brush makes of the ground.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use bevy::prelude::*;
 use locus_protocol::{Brush, Command, CommandError, Id, Reply};
@@ -8,7 +9,8 @@ use rayon::prelude::*;
 use serde_json::json;
 
 use super::files::{Files, Raster, SQUARE, Squares, put};
-use super::{Ground, LAYERS, Lands, Terrain, pictures};
+use super::tiles::Name;
+use super::{Ground, LAYERS, Lands, Terrain, pictures, tiles};
 use crate::cameras::place;
 use crate::edit::{self, Gesture, State};
 use crate::ids::Ids;
@@ -179,7 +181,7 @@ fn squares(
 }
 
 /// A name in the project's assets that nothing has yet.
-fn free_name(world: &World, kind: &str) -> String {
+fn free_name(world: &World, kind: &str, heights: &str) -> String {
     let assets = world.resource::<Project>().0.join("assets");
     let files = world.resource::<Files>();
     let names = (1..).map(|number| match number {
@@ -187,13 +189,100 @@ fn free_name(world: &World, kind: &str) -> String {
         number => format!("terrain/{kind}-{number}.png"),
     });
     let is_free = |name: &String| files.draft(name).is_none() && !assets.join(name).exists();
-    names.into_iter().find(is_free).expect("one of so many")
+    // That of a tile says which it is too, so that no two get the same.
+    let of_tile = Name::of(heights).map(|name| {
+        let land = &format!("{}-{kind}", name.land);
+        let end = ".png";
+        Name { land, end, ..name }.file()
+    });
+    let mut names = of_tile.into_iter().chain(names);
+    names.find(is_free).expect("one of so many")
 }
 
 /// Whether a terrain is still being read, so that sculpting it has to wait.
 pub fn waits(world: &mut World, id: Id) -> bool {
     let entity = world.resource::<Ids>().get(id);
     entity.is_some_and(|entity| world.get::<Terrain>(entity).is_some()) && !super::settle(world)
+}
+
+/// What a stroke makes of one terrain.
+struct New {
+    file: String,
+    is_named: bool,
+    /// Of its file, or of nothing yet, if there is no draft of it.
+    draft: Option<Raster>,
+    before: Squares,
+    after: Squares,
+}
+
+/// The weights as a file has them.
+pub fn raster_of_weights(file: &str, assets: &Path) -> Result<Raster, CommandError> {
+    let weights = pictures::read_weights(file, assets).map_err(CommandError::File)?;
+    Ok(Raster {
+        side: weights.width(),
+        parts: LAYERS,
+        values: (weights.into_raw().par_iter())
+            .map(|byte| f32::from(*byte) / 255.0)
+            .collect(),
+    })
+}
+
+/// None if nothing of the brush is on this one.
+fn stroke(
+    world: &World,
+    (entity, terrain): (Entity, &Terrain),
+    kind: &str,
+    pass: impl Fn(u32) -> Pass,
+    change: &Change,
+    strength: f32,
+) -> Result<Option<New>, CommandError> {
+    let Some(land) =
+        (world.get::<Ground>(entity)).and_then(|ground| world.resource::<Lands>().get(ground))
+    else {
+        return Ok(None);
+    };
+    let file = match kind {
+        "weights" => &terrain.weights,
+        _ => &terrain.heights,
+    };
+    let is_named = !file.is_empty();
+    let name = match is_named {
+        true => file.clone(),
+        false => free_name(world, kind, &terrain.heights),
+    };
+    let known = world.resource::<Files>().draft(&name);
+    let draft = match (known, kind) {
+        (Some(_), _) => None,
+        (None, "heights") => Some(land.field.raster(terrain)),
+        (None, _) if is_named => {
+            let assets = world.resource::<Project>().0.join("assets");
+            Some(raster_of_weights(&name, &assets)?)
+        }
+        (None, _) => {
+            let side = land.field.cells.next_power_of_two();
+            let texels = (side * side) as usize;
+            Some(Raster {
+                side,
+                parts: LAYERS,
+                values: [1.0, 0.0, 0.0, 0.0].repeat(texels),
+            })
+        }
+    };
+    let raster = draft.as_ref().or(known).expect("one of both");
+    let after = squares(raster, &pass(raster.side), change, strength);
+    let before = (after.iter())
+        .map(|(at, _)| ((name.clone(), *at), raster.square(*at)))
+        .collect();
+    let after: Squares = (after.into_iter())
+        .map(|(at, new)| ((name.clone(), at), new))
+        .collect();
+    Ok((!after.is_empty()).then_some(New {
+        file: name,
+        is_named,
+        draft,
+        before,
+        after,
+    }))
 }
 
 pub fn sculpt(
@@ -302,75 +391,48 @@ pub fn sculpt(
         }
     };
 
-    let is_named = !file.is_empty();
-    let name = match is_named {
-        true => file.clone(),
-        false => free_name(world, kind),
-    };
-    let new = match (world.resource::<Files>().draft(&name), kind) {
-        (Some(_), _) => None,
-        (None, "heights") => Some(land.field.raster(&terrain)),
-        (None, _) if is_named => {
-            let assets = world.resource::<Project>().0.join("assets");
-            let weights = pictures::read_weights(&name, &assets).map_err(CommandError::File)?;
-            Some(Raster {
-                side: weights.width(),
-                parts: LAYERS,
-                values: (weights.into_raw().par_iter())
-                    .map(|byte| f32::from(*byte) / 255.0)
-                    .collect(),
-            })
-        }
-        (None, _) => {
-            let side = land.field.cells.next_power_of_two();
-            let texels = (side * side) as usize;
-            Some(Raster {
-                side,
-                parts: LAYERS,
-                values: [1.0, 0.0, 0.0, 0.0].repeat(texels),
-            })
-        }
-    };
-    let raster = match &new {
-        Some(raster) => raster,
-        None => world.resource::<Files>().draft(&name).expect("just seen"),
-    };
-    let ground = terrain.size * scale.xz();
-    // Heights are at the corners of the grid, weights in the middle of their texels.
-    let (step, first) = match raster.parts {
-        1 => (ground / (raster.side - 1) as f32, 0.0),
-        _ => (ground / raster.side as f32, 0.5),
-    };
-    let pass = Pass {
-        along: there.iter().map(|at| at.xz() * scale.xz()).collect(),
-        moves,
-        radius,
-        first: step * first - ground / 2.0,
-        step,
-    };
-    let after = squares(raster, &pass, &change, strength);
-    let before: Squares = (after.iter())
-        .map(|(at, _)| ((name.clone(), *at), raster.square(*at)))
-        .collect();
-    let after: Squares = (after.into_iter())
-        .map(|(at, new)| ((name.clone(), at), new))
-        .collect();
-
-    if let Some(raster) = new {
-        world.resource_mut::<Files>().begin_draft(&name, raster);
-    }
-    // Before the terrain names the picture and reads it.
-    put(world, &after);
-    let (before_it, after_it) = match is_named || after.is_empty() {
-        true => (BTreeMap::new(), BTreeMap::new()),
-        false => {
+    let (mut before, mut after) = (Squares::new(), Squares::new());
+    let mut drafts = Vec::new();
+    let mut edits = Vec::new();
+    for (id, entity) in tiles::of_land(world, id) {
+        let mut own = world.get::<Terrain>(entity).expect("listed").clone();
+        own.depth = terrain.depth;
+        let from_world = crate::cameras::place(world, entity).affine().inverse();
+        let ground = own.size * scale.xz();
+        let pass = |side: u32| Pass {
+            along: (along.iter())
+                .map(|at| from_world.transform_point3(Vec3::from(*at)).xz() * scale.xz())
+                .collect(),
+            moves,
+            radius,
+            // The first and the last are at the border, of heights and of weights.
+            first: ground / -2.0,
+            step: ground / (side - 1).max(1) as f32,
+        };
+        let Some(new) = stroke(world, (entity, &own), kind, pass, &change, strength)? else {
+            continue;
+        };
+        before.extend(new.before);
+        after.extend(new.after);
+        drafts.extend(new.draft.map(|draft| (new.file.clone(), draft)));
+        if !new.is_named {
             let set = |path: &str, value| Command::Set {
                 id,
                 component: "Terrain".into(),
                 path: path.into(),
                 value,
             };
-            let edits = vec![set("depth", json!(terrain.depth)), set(kind, json!(name))];
+            edits.extend([set("depth", json!(own.depth)), set(kind, json!(new.file))]);
+        }
+    }
+    for (file, raster) in drafts {
+        (world.resource_mut::<Files>()).begin_draft(&file, raster, false);
+    }
+    // Before the terrain names the picture and reads it.
+    put(world, &after);
+    let (before_it, after_it) = match edits.is_empty() {
+        true => (BTreeMap::new(), BTreeMap::new()),
+        false => {
             let (_, before, after) = edit::change(world, &Command::Batch { edits })?;
             (before, after)
         }
