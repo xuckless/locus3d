@@ -169,6 +169,28 @@ fn it_keeps_off_the_body_and_the_ground_and_bends_no_farther_than_it_may() {
 }
 
 #[test]
+fn a_still_one_is_woken_and_one_far_from_the_camera_goes_with_the_animation() {
+    let mut stage = Stage::new(&json!({"swings": 1, "gravity": 0}), false);
+    let ball = stage.engine.spawn(json!({"Shape": {"Sphere": {"radius": 0.2}}, "Solid": "AsSeen", "RigidBody": "Static", "Transform": {"translation": [5, 2, -0.4]}}));
+    let eye = stage.engine.spawn(json!({"Camera3d": {}}));
+    stage.engine.call(json!({"do": "pause"}));
+    stage.step(600);
+    let still = stage.tail();
+    stage.step(1);
+    assert_eq!(stage.tail(), still);
+    let put = |stage: &mut Stage, id: Id, to: Value| {
+        stage.engine.call(json!({"do": "set", "id": id, "component": "Transform", "path": "translation", "value": to}));
+    };
+    put(&mut stage, ball, json!([0.05, 2, -0.55]));
+    stage.step(60);
+    let pushed = stage.tail();
+    assert!(apart(pushed, still) > 0.05, "{pushed:?}");
+    put(&mut stage, eye, json!([0, 0, 100]));
+    stage.step(1);
+    assert!(apart(stage.tail(), straight(BACK)) < 1e-4);
+}
+
+#[test]
 fn the_same_moves_have_it_swing_the_same() {
     let swing = || {
         let mut stage = Stage::new(&json!({}), true);

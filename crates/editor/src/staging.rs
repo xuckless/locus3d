@@ -145,12 +145,17 @@ pub fn poses(model: &Entity<Model>, home: &FocusHandle, cx: &App) -> impl IntoEl
         ]);
     }
     let home = home.clone();
-    let save = Act::SavePose.row();
-    let button = switch(save.title, Some(save.icon), false, cx)
-        .on_click(move |_, window, cx| home.dispatch_action(&Do(Act::SavePose), window, cx));
-    let button = Tooltip::new("save-pose-tip", save.title).trigger(button);
+    let mut acts = vec![Act::SavePose];
+    acts.extend(known.swings().map(|_| Act::Swing));
+    let buttons = acts.into_iter().map(|act| {
+        let (row, home) = (act.row(), home.clone());
+        let button = switch(row.title, Some(row.icon), act.is_on(known), cx)
+            .on_click(move |_, window, cx| home.dispatch_action(&Do(act), window, cx));
+        Tooltip::new(format!("{act:?}-tip"), row.title).trigger(button)
+    });
+    let buttons: Vec<_> = buttons.collect();
     let take = menu("Take a Pose", "bone", false, Some("Pose".into()), items, cx);
-    slip(cx).gap_0p5().child(take).child(button)
+    slip(cx).gap_0p5().child(take).children(buttons)
 }
 
 /// While the view looks through a camera: which one, the form of its picture, and the way out.

@@ -131,6 +131,8 @@ pub struct Around {
     pub start: Start,
     /// By this all of it was moved since the last tick, as someone who is put somewhere else takes his cape along.
     pub carried: Pose,
+    /// This is added to how fast each particle goes, as `carried` turns that too.
+    pub gains: Vec3,
     pub gravity: Vec3,
     pub wind: Vec3,
     /// How much the wind against its face moves a particle, a metre: by this times the square of how fast that is. One that
@@ -155,6 +157,7 @@ impl Default for Around {
         Self {
             start: Start::Goes,
             carried: Pose::default(),
+            gains: Vec3::ZERO,
             gravity: Vec3::Y * -9.81,
             wind: Vec3::ZERO,
             drag: 0.5,

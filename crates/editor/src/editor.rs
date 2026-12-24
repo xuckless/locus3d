@@ -316,6 +316,7 @@ impl Editor {
             // Theirs are commands.
             Act::Undo
             | Act::Redo
+            | Act::Swing
             | Act::Delete
             | Act::Focus
             | Act::Select

@@ -6,6 +6,7 @@ mod cut;
 mod draw;
 pub mod hair;
 
+use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
 use avian3d::parry::shape::TypedShape;
@@ -111,6 +112,10 @@ const CALM: f32 = 0.5;
 const FRICTION: f32 = 0.4;
 /// Hair takes over so much of the wind in a second.
 const HAIR_AIR: f32 = 4.0;
+/// This share of how a head turns takes its hair along as it is, and all that is more than so many radians in a tick: hair
+/// that lags behind a sudden turn would lie over the face.
+const HAIR_TURNS: f32 = 0.7;
+const HAIR_LAGS: f32 = 0.012;
 /// How far strands stay off a body.
 const HAIR_THICK: f32 = 0.004;
 /// Farther than this in one tick, in metres, nobody went: it was put somewhere else, and the cloth with it.
@@ -120,6 +125,8 @@ const FAR: f32 = 40.0;
 const HAIR_FAR: f32 = 15.0;
 /// After so many ticks the ground is measured anew.
 const LOOKS: u32 = 30;
+/// After so many ticks in which nothing around it changed it has come to rest, and sleeps until something does.
+const REST: u32 = 600;
 
 /// The form of something that cloth stays out of, as its entity sees it: a box with round corners, of half this size and
 /// with this radius.
@@ -213,6 +220,8 @@ pub struct Worn {
     shifted: Vec3,
     is_far: bool,
     is_awake: bool,
+    /// For so many ticks nothing around it has changed.
+    still: u32,
 }
 
 /// How things were at the end of the last tick that it was awake in.
@@ -222,6 +231,10 @@ struct Last {
     /// All that it had to stay out of.
     near: Vec<(Entity, Isometry3d)>,
     ground: Option<Ground>,
+    /// Gravity and wind.
+    forces: [Vec3; 2],
+    /// How what it hangs by was turned.
+    head: Quat,
     /// The ticks since the ground was measured.
     old: u32,
 }
@@ -382,7 +395,9 @@ fn wear(world: &mut World) {
         }
         for (part, mesh, entity, kind) in wanted {
             if let Some(mut worn) = world.get_mut::<Worn>(part) {
-                worn.kind = kind;
+                if worn.kind != kind {
+                    (worn.kind, worn.still) = (kind, 0);
+                }
             } else if let Some(worn) = begin(world, &mut wardrobe, part, mesh, entity, kind) {
                 world.entity_mut(part).insert(worn);
             }
@@ -558,6 +573,7 @@ fn begin(
         shifted: Vec3::ZERO,
         is_far: false,
         is_awake: true,
+        still: 0,
     })
 }
 
@@ -603,7 +619,24 @@ fn forms(collider: &Collider) -> Option<Vec<Form>> {
     .then_some(all)
 }
 
+/// How far hair is turned with a head at once.
+fn carries(from: Quat, to: Quat) -> Quat {
+    let (axis, angle) = (to * from.inverse()).to_axis_angle();
+    // The short way around.
+    let angle = angle - if angle > PI { TAU } else { 0.0 };
+    let lags = (angle * (1.0 - HAIR_TURNS)).clamp(-HAIR_LAGS, HAIR_LAGS);
+    Quat::from_axis_angle(axis, angle - lags)
+}
+
 impl Worn {
+    /// How the bone is turned that the first point goes with, from where the model has it.
+    fn head(&self, matrices: &[Affine3A]) -> Quat {
+        let bones = self.cut.bones.as_ref().and_then(|bones| bones.first());
+        let head = bones.map_or(0, |(bones, _)| usize::from(bones[0]));
+        let head = matrices.get(head).copied().unwrap_or_default();
+        head.to_scale_rotation_translation().1
+    }
+
     /// What the next tick is to do with it.
     fn work(
         &mut self,
@@ -611,31 +644,40 @@ impl Worn {
         space: &SpatialQuery,
         binds: &Assets<SkinnedMeshInverseBindposes>,
         part: Entity,
-        [gravity, wind]: [Vec3; 2],
+        forces: [Vec3; 2],
     ) -> Option<Went> {
+        let [gravity, wind] = forces;
         let matrices = matrices(world, binds, part);
         let goals = self.cut.goals(&matrices);
         let top = place(world, self.top).affine();
         let shift = std::mem::take(&mut self.shifted);
         let last = self.last.take();
+        let head = self.head(&matrices);
+        let mut gains = Vec3::ZERO;
         let (start, carried, last) = match last {
             None => (Start::Anew, Pose::default(), None),
-            Some(last) => {
+            // As a whole: first where the world went, and then where the figure did.
+            Some(last) if last.top.translation.distance(top.translation) > LEAP => {
                 let way = top * last.top.inverse();
-                let is_leap = last.top.translation.distance(top.translation) > LEAP;
                 let (_, turn, _) = way.to_scale_rotation_translation();
-                let carried = match is_leap {
-                    // As a whole: first where the world went, and then where the figure did.
-                    true => Pose {
-                        at: way.transform_point3(shift),
-                        turn,
-                    },
-                    false => Pose {
-                        at: shift,
-                        ..default()
-                    },
+                let at = way.transform_point3(shift);
+                (Start::Goes, Pose { at, turn }, None)
+            }
+            Some(mut last) => {
+                let turn = match self.kind {
+                    Kind::Cloth(_) => Quat::IDENTITY,
+                    Kind::Hair(_) => carries(last.head, head),
                 };
-                (Start::Goes, carried, (!is_leap).then_some(last))
+                let middle = self.around.center();
+                // Only what hair does about the head is turned with it, and not that both go somewhere.
+                let goes = self.cut.around(&goals).center() - middle;
+                let goes = goes / world.resource::<Time>().delta_secs();
+                gains = goes - turn * goes;
+                for goal in &mut last.goals {
+                    *goal = middle + turn * (*goal - middle);
+                }
+                let at = middle + turn * (shift - middle);
+                (Start::Goes, Pose { at, turn }, Some(last))
             }
         };
         self.around = self.cut.around(&goals);
@@ -678,6 +720,10 @@ impl Worn {
             }
         }
 
+        let is_same = last.as_ref().is_some_and(|last| {
+            shift == Vec3::ZERO && (&last.goals, &last.near, last.forces) == (&goals, &near, forces)
+        });
+        let known = last.as_ref().and_then(|last| last.ground.clone());
         let (from, old, ground) = match last {
             Some(last) => (Some(last.goals), last.old + 1, last.ground),
             None => (None, 0, None),
@@ -695,6 +741,23 @@ impl Worn {
             None => (Some(measure(world, space, middle.with_y(high), wide)), 0),
         };
 
+        self.still = match is_same && ground == known {
+            true => self.still + 1,
+            false => 0,
+        };
+        if self.still > REST {
+            self.last = Some(Last {
+                goals,
+                top,
+                near,
+                ground,
+                forces,
+                head,
+                old,
+            });
+            return None;
+        }
+
         let from = from.as_ref().unwrap_or(&goals);
         let both = from.iter().zip(&goals).zip(&self.cut.rooms);
         // One that hangs quite even would do so for ever, as nothing tells it to which side to fall.
@@ -705,13 +768,7 @@ impl Worn {
         let (pull, drag, tears, gravity) = match &self.kind {
             Kind::Cloth(cloth) => (0.0, AIR / cloth.weight, cloth.tears, gravity),
             // The style is how it hangs on an upright head already: only what is other than that moves it.
-            Kind::Hair(hair) => {
-                let bones = self.cut.bones.as_ref().and_then(|bones| bones.first());
-                let head = bones.map_or(0, |(bones, _)| usize::from(bones[0]));
-                let head = matrices.get(head).copied().unwrap_or_default();
-                let (_, turn, _) = head.to_scale_rotation_translation();
-                (hair.pull(), HAIR_AIR, 0.0, gravity - turn * gravity)
-            }
+            Kind::Hair(hair) => (hair.pull(), HAIR_AIR, 0.0, gravity - head * gravity),
         };
         let went = Went {
             slot: self.slot,
@@ -731,6 +788,7 @@ impl Worn {
             around: Around {
                 start,
                 carried,
+                gains,
                 gravity,
                 wind,
                 drag,
@@ -748,6 +806,8 @@ impl Worn {
             top,
             near,
             ground,
+            forces,
+            head,
             old,
         });
         Some(went)

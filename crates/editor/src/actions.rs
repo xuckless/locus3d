@@ -31,6 +31,7 @@ pub enum Act {
     Join,
     Pack,
     SavePose,
+    Swing,
     Delete,
     Palette,
     Left,
@@ -84,7 +85,7 @@ pub struct Row {
 }
 
 /// Keys follow Godot where it has one.
-pub const ACTIONS: [Row; 36] = [
+pub const ACTIONS: [Row; 37] = [
     row(
         Act::New,
         "New Scene",
@@ -236,6 +237,15 @@ pub const ACTIONS: [Row; 36] = [
         false,
         None,
         Run::Editor(|known| editing(known) && known.posed().is_some()),
+    ),
+    row(
+        Act::Swing,
+        "Bone Swings by Itself",
+        "wind",
+        Menu::Edit,
+        false,
+        None,
+        Run::Command(|known| in_mode(known, &[Mode::Edit], known.swings()?.1)),
     ),
     row(
         Act::Delete,
@@ -502,6 +512,7 @@ impl Act {
             Self::Pose => status.tool == Tool::Pose,
             Self::Sculpt => status.tool == Tool::Sculpt,
             Self::Through => status.through.is_some(),
+            Self::Swing => known.swings().is_some_and(|(is_on, _)| is_on),
             Self::Play => status.mode == Mode::Playing,
             Self::Pause => status.mode == Mode::Paused,
             _ => false,

@@ -30,6 +30,7 @@ struct Thing {
     drag: f32,
     wind: vec3f,
     calm: f32,
+    gains: vec3f,
     corner: vec3f,
     cell: f32,
     friction: f32,
@@ -114,7 +115,7 @@ fn begin(@builtin(global_invocation_id) id: vec3u) {
     let thing = things[states[id.x].owner];
     let light = places[id.x].w;
     var place = turned(thing.turn, places[id.x].xyz) + thing.by;
-    var velocity = turned(thing.turn, states[id.x].velocity);
+    var velocity = turned(thing.turn, states[id.x].velocity) + thing.gains;
     if thing.start == ANEW {
         place = goals[id.x].end;
         velocity = vec3f(0.0);
