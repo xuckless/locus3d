@@ -123,13 +123,16 @@ declare module "locus" {
     "NavLink": NavLink;
     "Navigator": Navigator;
     "Navmesh": Navmesh;
+    "Noticed": Noticed;
     "Orbit": Orbit;
     "PointLight": PointLight;
+    "Presence": Presence;
     "Ragdoll": Ragdoll;
     "RigidBody": RigidBody;
     "Route": Route;
     "Scatter": Scatter;
     "Script": Script;
+    "Senses": Senses;
     "Shape": Shape;
     "Solid": Solid;
     "SpotLight": SpotLight;
@@ -183,6 +186,9 @@ declare module "locus" {
   export type NavLink = { to: Vec3; both_ways: boolean; by: Crossing; width: number; cost: number; open: boolean };
   export type Navigator = { goal: Goal; speed: number; distance: number };
   export type Navmesh = { size: Vec3; radius: number; height: number; step_height: number; steepest_slope: number; cell: number };
+  export type Notice = { entity: number; state: NoticeState; by: Sense; certainty: number; place: Vec3; velocity: Vec3; age: number };
+  export type NoticeState = "Suspected" | "Present" | "Remembered";
+  export type Noticed = Array<Notice>;
   export type Okhsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Okhsva = { hue: number; saturation: number; value: number; alpha: number };
   export type Okhwba = { hue: number; whiteness: number; blackness: number; alpha: number };
@@ -192,6 +198,7 @@ declare module "locus" {
   export type Pictures = { color: string; normal: string; packed: string; occlusion: string; roughness: string; metallic: string; emission: string; height: string };
   export type Playing = { state: string; over: number; since: number; fade: number; in_step: boolean; speed: number; looped: boolean; root_motion: RootMotion };
   export type PointLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number };
+  export type Presence = { side: string; visible: number };
   export type Quat = [number, number, number, number];
   export type Ragdoll = { state: RagdollState; strength: number; mass: number; balance: number; hit: null | Blow };
   export type RagdollState = "Animated" | "Driven" | "Limp" | "GettingUp";
@@ -201,6 +208,8 @@ declare module "locus" {
   export type RouteState = "Idle" | "Seeking" | "Walking" | "AtDoor" | "Crossing" | "Arrived" | "Lost";
   export type Scatter = { density: number; seed: number; height: Vec2; slope: Vec2; scale: Vec2; lean: number; surface: null | number; sight: number };
   export type Script = { file: string };
+  export type Sense = "Sight" | "Touch";
+  export type Senses = { sight: number; cone: number; eyes: Vec3; reaction: number; memory: number; sides: Array<string> };
   export type Shape = { Cuboid: { size: Vec3 } } | { Sphere: { radius: number } } | { Capsule: { radius: number; length: number } } | { Cylinder: { radius: number; height: number } } | { Plane: { size: Vec2 } };
   export type Sky = { Gradient: { top: Color; horizon: Color; ground: Color } } | { Picture: string } | "Atmosphere";
   export type Solid = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };

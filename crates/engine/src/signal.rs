@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::character::Near;
 use crate::ids::{Ids, owner};
 use crate::instance::inner_id;
-use crate::{follow, script, server};
+use crate::{follow, script, senses, server};
 
 /// The engine's own signals. The data of the first two is the other's id.
 const TOUCHED: &str = "touched";
@@ -78,7 +78,7 @@ pub fn plugin(app: &mut App) {
         FixedPostUpdate,
         // Before the end of the tick is taken for what is drawn, which is in FixedLast.
         // The camera first, so that a function that is called finds it where this tick leaves it.
-        (follow::follow, touch, script::deliver)
+        (follow::follow, touch, senses::notice, script::deliver)
             .chain()
             .after(PhysicsSystems::Last),
     );

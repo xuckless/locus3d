@@ -17,7 +17,7 @@ use crate::shape::Lens;
 #[derive(Component)]
 pub struct Eye;
 
-/// What only the Eye sees, over everything: help for the person's hand, which is in no picture.
+/// What only the Eye sees, and in the editor the game's camera: help for the person who edits, which is in no picture.
 pub const HELP: RenderLayers = RenderLayers::layer(14);
 
 /// A camera that takes a picture for a command, into an image of its own.
@@ -98,6 +98,11 @@ pub fn eye_in_use(world: &mut World) -> Option<Entity> {
         .ok()
 }
 
+/// Whether the view shows what is on the layer `HELP`.
+pub fn shows_help(world: &mut World) -> bool {
+    *world.resource::<Screen>() == Screen::Editor || eye_in_use(world).is_some()
+}
+
 /// Lets the right camera draw the view, and no other.
 pub fn choose(world: &mut World) {
     let shown = match *world.resource::<Screen>() {
@@ -116,7 +121,11 @@ pub fn choose(world: &mut World) {
             switched.push(entity);
         }
     }
+    let is_editor = *world.resource::<Screen>() == Screen::Editor;
     for entity in switched {
+        if is_editor && Some(entity) == shown {
+            (world.entity_mut(entity)).insert(RenderLayers::default().union(&HELP));
+        }
         match Some(entity) == shown {
             true => world.entity_mut(entity).insert(Shown::default()),
             false => world.entity_mut(entity).remove::<Shown>(),

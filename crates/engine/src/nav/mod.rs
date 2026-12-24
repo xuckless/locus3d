@@ -9,6 +9,8 @@ mod ground;
 mod picture;
 pub mod walk;
 
+pub use picture::Lines;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use avian3d::prelude::{Collider, ColliderOf, PhysicsSystems, RigidBody};

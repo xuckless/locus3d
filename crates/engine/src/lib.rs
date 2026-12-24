@@ -32,6 +32,7 @@ pub mod ragdoll;
 pub mod scene;
 mod schema;
 pub mod script;
+pub mod senses;
 pub mod server;
 pub mod shape;
 pub mod signal;
@@ -70,6 +71,7 @@ use nav::walk::{Navigator, Route};
 use nav::{NavArea, NavLink, Navmesh};
 use ragdoll::Ragdoll;
 use script::{Project, Script};
+use senses::{Noticed, Presence, Senses};
 use shape::{Joint, Lens, Mass, Shape, Solid, Surface, Trigger};
 use signal::Connections;
 use terrain::Terrain;
@@ -193,7 +195,7 @@ impl Plugin for EnginePlugin {
                 (cameras::plugin, environment::plugin, terrain::plugin),
                 picture::plugin,
                 (gizmo::plugin, brush::plugin),
-                (pointer::plugin, nav::plugin),
+                (pointer::plugin, nav::plugin, senses::plugin),
                 execute::plugin,
                 script::plugin,
                 signal::plugin,
@@ -243,6 +245,9 @@ impl Plugin for EnginePlugin {
             .author::<Stance>()
             .author_checked::<Navigator>(nav::walk::check_navigator)
             .author::<Route>()
+            .author_checked::<Senses>(senses::check_senses)
+            .author_checked::<Presence>(senses::check_presence)
+            .author::<Noticed>()
             .author_checked::<Follow>(follow::check_follow)
             .author::<Orbit>()
             .author_checked::<Script>(script::check_script)
