@@ -11,8 +11,10 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
+use glam::Vec3;
 use gltf::Semantic;
 use image::{ImageFormat, RgbaImage};
+use locus_cook::far::Views;
 use locus_cook::{Did, Format, Report, cook, cook_all};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -485,6 +487,76 @@ fn moved(node: &gltf::Node, buffer: &[u8]) -> Vec<Moved> {
         (place.map(f32::to_bits), hung.collect())
     }))
     .collect()
+}
+
+#[test]
+fn a_model_that_stands_becomes_simpler_and_a_leafy_one_four_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    // One cube on another that is turned over, which is half as large.
+    let half = json!([0.5, 0, 0, 0, 0, -0.5, 0, 0, 0, 0, 0.5, 0, 0, 1.5, 0, 1]);
+    let nodes = json!([{"mesh": 0, "children": [1]}, {"mesh": 0, "matrix": half}]);
+    model::put(dir.path(), "cubes.glb", &model::glb(nodes, json!({})));
+    let still = locus_cook::still(dir.path(), "assets/cubes.glb", 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!((still.low, still.high), ([-1.0; 3], [1.0, 2.0, 1.0]));
+    assert!(still.views.is_none() && !still.is_leafy);
+    let counts = still.levels.iter().map(|level| level.indices.len());
+    assert!(counts.is_sorted_by(|finer, coarser| finer > coarser));
+    // What is mirrored is not inside out.
+    let first = &still.levels[0];
+    for three in first.indices.as_chunks::<3>().0 {
+        let [a, b, c] = three.map(|at| Vec3::from(first.places[at as usize]));
+        let middle = match a.min(b).min(c).y >= 1.0 {
+            true => Vec3::Y * 1.5,
+            false => Vec3::ZERO,
+        };
+        let out = (a + b + c) / 3.0 - middle;
+        assert!((b - a).cross(c - a).dot(out) > 0.0, "{a} {b} {c}");
+    }
+
+    // A square that faces to the left, and is seen from the right too.
+    let leaf = json!({
+        "materials": [{"alphaMode": "MASK", "doubleSided": true, "pbrMetallicRoughness": {"baseColorFactor": [0, 1, 0, 1]}}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 2, "material": 0}]}],
+    });
+    model::put(
+        dir.path(),
+        "leaf.glb",
+        &model::glb(json!([{"mesh": 0}]), leaf),
+    );
+    let still = locus_cook::still(dir.path(), "assets/leaf.glb", 0)
+        .unwrap()
+        .unwrap();
+    assert!(still.is_leafy);
+    let views = still.views.unwrap();
+    let mut side = Views::WIDTH;
+    for (colors, normals) in views.colors.iter().zip(&views.normals) {
+        assert_eq!(
+            (colors.len(), normals.len()),
+            (side * side * 4, side * side * 4)
+        );
+        side /= 2;
+    }
+    let texel =
+        |of: &[Vec<u8>], x: usize, y: usize| of[0][(y * Views::WIDTH + x) * 4..][..4].to_vec();
+    let quarter = Views::WIDTH / 4;
+    for (x, y) in [(3, 1), (3, 3)] {
+        let (x, y) = (x * quarter, y * quarter);
+        assert_eq!(texel(&views.colors, x, y), [0, 255, 0, 255]);
+        assert_eq!(
+            texel(&views.normals, x, y),
+            [128, 128, 255, 255],
+            "towards who looks"
+        );
+    }
+    for (x, y) in [(1, 1), (1, 3)] {
+        assert_eq!(
+            texel(&views.colors, x * quarter, y * quarter)[3],
+            0,
+            "from its edge"
+        );
+    }
 }
 
 #[test]

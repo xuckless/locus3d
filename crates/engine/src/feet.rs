@@ -330,6 +330,22 @@ impl Foothold {
 /// How far ahead of the ankle a foot ends, where 1 is the bone of its toes.
 const TIP: f32 = 1.6;
 
+/// Whether a collider stops others and is none of the entity's own.
+pub fn others(world: &World, entity: Entity) -> impl Fn(Entity) -> bool {
+    let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
+    let mut line = std::iter::successors(Some(entity), above);
+    let body = line
+        .find(|entity| world.get::<RigidBody>(*entity).is_some())
+        .unwrap_or(entity);
+    move |collider| {
+        let own = world
+            .get::<Limb>(collider)
+            .is_some_and(|limb| limb.of == entity);
+        !own && world.get::<Sensor>(collider).is_none()
+            && std::iter::successors(Some(collider), above).all(|part| part != body)
+    }
+}
+
 /// What is under a foot, its heel or its toes, whichever is higher: on stairs it stands with both on one step. Where there
 /// is nothing, the ground is level at the entity's place.
 fn ground(
@@ -341,18 +357,7 @@ fn ground(
     foot: Entity,
     held: Vec2,
 ) -> Foothold {
-    let above = |entity: &Entity| world.get::<ChildOf>(*entity).map(ChildOf::parent);
-    let mut line = std::iter::successors(Some(entity), above);
-    let body = line
-        .find(|entity| world.get::<RigidBody>(*entity).is_some())
-        .unwrap_or(entity);
-    let is_ground = |collider: Entity| {
-        let own = world
-            .get::<Limb>(collider)
-            .is_some_and(|limb| limb.of == entity);
-        !own && world.get::<Sensor>(collider).is_none()
-            && std::iter::successors(Some(collider), above).all(|part| part != body)
-    };
+    let is_ground = others(world, entity);
     let ankle = place(world, foot).translation();
     let toes = world.get::<Children>(foot).into_iter().flatten();
     let toes = toes.map(|bone| (place(world, *bone).translation() - ankle).with_y(0.0) * TIP);
@@ -392,7 +397,7 @@ fn ground(
 }
 
 /// Turns a bone where it is, by a turn told in the axes of the world.
-fn turn(world: &mut World, bone: Entity, by: impl FnOnce(Quat) -> Quat) {
+pub fn turn(world: &mut World, bone: Entity, by: impl FnOnce(Quat) -> Quat) {
     let now = place(world, bone).rotation();
     if let Some(mut local) = world.get_mut::<Transform>(bone) {
         let above = now * local.rotation.inverse();

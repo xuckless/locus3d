@@ -75,7 +75,7 @@ pub const ICONS: [(&str, &str, Tone); 21] = [
 ];
 
 /// The other types that people meet often, for their sections in the inspector.
-const ASPECTS: [(&str, &str, Tone); 30] = [
+const ASPECTS: [(&str, &str, Tone); 31] = [
     ("Name", "tag", Tone::Quiet),
     ("Transform", "move-3d", Tone::Quiet),
     ("Visibility", "eye", Tone::Quiet),
@@ -89,6 +89,7 @@ const ASPECTS: [(&str, &str, Tone); 30] = [
     ("Mass", "dumbbell", Tone::Body),
     ("Joint", "bone", Tone::Body),
     ("Ragdoll", "bandage", Tone::Body),
+    ("Jiggle", "wind", Tone::Body),
     ("Steer", "navigation", Tone::Body),
     ("Stance", "accessibility", Tone::Body),
     ("Navigator", "map-pin", Tone::Body),

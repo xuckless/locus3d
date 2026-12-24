@@ -17,6 +17,7 @@ use bevy::asset::io::{
 use bevy::camera::visibility::RenderLayers;
 use bevy::gizmos::transform_gizmo::TransformGizmoCamera;
 use bevy::image::{CompressedImageFormatSupport, CompressedImageFormats};
+use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 use bevy::tasks::futures_lite::future::yield_now;
@@ -24,6 +25,7 @@ use common::Engine;
 use image::{ImageFormat, RgbImage};
 use locus_cook::{Did, Format, cook};
 use locus_engine::Screen;
+use locus_engine::levels::Far;
 use locus_engine::script::Project;
 use locus_protocol::{Entity, Reply};
 use model::{glb, put};
@@ -362,4 +364,26 @@ fn a_figure_is_one_mesh_far_away_and_only_for_the_eye() {
     assert_eq!(drawn(&mut engine), [puppet::TRIANGLES; 2]);
     engine.call(json!({"do": "despawn", "id": puppet}));
     assert_eq!(drawn(&mut engine), [0_usize; 0]);
+}
+
+#[test]
+fn a_figure_that_is_cooked_while_it_is_shown_keeps_its_shape() {
+    let dir = tempfile::tempdir().unwrap();
+    let (json, bin) = puppet::puppet();
+    put(dir.path(), "puppet.glb", &model::pack(&json, &bin));
+    let mut engine = engine(dir.path(), CompressedImageFormats::BC);
+    engine.spawn(json!({"Model": "puppet.glb"}));
+    // One that is cooked has a mesh for when it is far away.
+    let mut is_cooked = false;
+    while !is_cooked {
+        engine.0.update();
+        let world = engine.0.world_mut();
+        is_cooked = world.query::<&Far>().iter(world).next().is_some();
+        let mut skins = world.query::<&SkinnedMesh>();
+        let binds = world.resource::<Assets<SkinnedMeshInverseBindposes>>();
+        for skin in skins.iter(world) {
+            let binds = binds.get(&skin.inverse_bindposes).unwrap();
+            assert_eq!(skin.joints.len(), binds.len());
+        }
+    }
 }

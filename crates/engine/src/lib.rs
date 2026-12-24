@@ -24,8 +24,9 @@ mod graph;
 mod ids;
 mod input;
 pub mod instance;
+pub mod jiggle;
 pub mod kit;
-mod levels;
+pub mod levels;
 mod look;
 pub mod material;
 pub mod mind;
@@ -82,6 +83,7 @@ use feet::{Feet, Footing};
 use follow::{Follow, Orbit};
 use graph::AnimationGraph;
 use instance::Instance;
+use jiggle::Jiggle;
 use kit::Socket;
 use material::Material;
 use mind::{Dialogue, Persona};
@@ -242,7 +244,7 @@ impl Plugin for EnginePlugin {
                     (animation::pose::plugin, animation::posing::plugin),
                     feet::plugin,
                     preview::plugin,
-                    ragdoll::plugin,
+                    (ragdoll::plugin, jiggle::plugin),
                     (effect::plugin, sound::plugin),
                 ),
                 server::plugin,
@@ -277,6 +279,7 @@ impl Plugin for EnginePlugin {
             .author::<AnimationState>()
             .author_checked::<Feet>(feet::check_feet)
             .author::<Footing>()
+            .author_checked::<Jiggle>(jiggle::check_jiggle)
             .author_checked::<Ragdoll>(ragdoll::check_ragdoll)
             .author_checked::<Character>(character::check_character)
             .author::<Steer>()

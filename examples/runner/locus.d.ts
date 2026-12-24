@@ -68,9 +68,9 @@ declare module "locus" {
 
   /**
    * Plays a sound file once, such as "sounds/hit.wav": at a place, or without one everywhere alike. What stays, such as a
-   * fire, is a `Sound` of an entity.
+   * fire, is a `Sound` of an entity. `by` is who makes it, so that those with `Senses` hear that one.
    */
-  export function playSound(file: string, at?: Vec3, sound?: Partial<Omit<Sound, "file">>): void;
+  export function playSound(file: string, at?: Vec3, sound?: Partial<Omit<Sound, "file">> & { by?: Id }): void;
 
   /** How loud a bus is, from 0 to 1, until the game ends. */
   export function setVolume(bus: "All" | "Music" | "Effects" | "Voices", volume: number): void;
@@ -145,6 +145,7 @@ declare module "locus" {
     "Follow": Follow;
     "Footing": Footing;
     "Instance": string;
+    "Jiggle": Jiggle;
     "Joint": Joint;
     "Lens": Lens;
     "Mass": number;
@@ -195,6 +196,7 @@ declare module "locus" {
   export type Camera3dDepthLoadOp = { Clear: number } | "Load";
   export type Cell = { x: number; z: number };
   export type Cells = { size: number; reach: number };
+  export type Chain = { bone: string; swings: number; damping: number; gravity: number; bend: number; radius: number };
   export type Character = { speed: number; crouch_speed: number; air_speed: number; acceleration: number; air_acceleration: number; jump_height: number; steepest_slope: number; step_height: number; ground_hold: number; crouch_height: number; push_force: number; turn_speed: number; coyote_time: number; jump_buffer: number };
   export type Color = { Srgba: Srgba } | { LinearRgba: LinearRgba } | { Hsla: Hsla } | { Hsva: Hsva } | { Hwba: Hwba } | { Laba: Laba } | { Lcha: Lcha } | { Oklaba: Oklaba } | { Oklcha: Oklcha } | { Xyza: Xyza } | { Okhsla: Okhsla } | { Okhsva: Okhsva } | { Okhwba: Okhwba };
   export type Connection = { signal: string; target: number; function: string };
@@ -222,6 +224,7 @@ declare module "locus" {
   export type Hsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Hsva = { hue: number; saturation: number; value: number; alpha: number };
   export type Hwba = { hue: number; whiteness: number; blackness: number; alpha: number };
+  export type Jiggle = { chains: Array<Chain> };
   export type Joint = { min: Vec3; max: Vec3 };
   export type Laba = { lightness: number; a: number; b: number; alpha: number };
   export type Layer = { material: string; color: string; normal: string; roughness: string; tint: Color; rough: number; tile: number };
@@ -259,8 +262,8 @@ declare module "locus" {
   export type RouteState = "Idle" | "Seeking" | "Walking" | "AtDoor" | "Crossing" | "Arrived" | "Lost";
   export type Scatter = { density: number; seed: number; height: Vec2; slope: Vec2; scale: Vec2; lean: number; surface: null | number; sight: number };
   export type Script = { file: string };
-  export type Sense = "Sight" | "Touch";
-  export type Senses = { sight: number; cone: number; eyes: Vec3; reaction: number; memory: number; sides: Array<string> };
+  export type Sense = "Sight" | "Touch" | "Hearing";
+  export type Senses = { sight: number; cone: number; eyes: Vec3; hearing: number; reaction: number; memory: number; sides: Array<string> };
   export type Shape = { Cuboid: { size: Vec3 } } | { Sphere: { radius: number } } | { Capsule: { radius: number; length: number } } | { Cylinder: { radius: number; height: number } } | { Plane: { size: Vec2 } };
   export type ShotOf = { camera: number; seconds: number };
   export type Shots = { playing: boolean; looped: boolean; list: Array<ShotOf> };

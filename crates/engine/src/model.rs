@@ -91,8 +91,8 @@ impl Again {
 enum Coming {
     /// A newer version of it. What depends on how it looks waits for that.
     Version,
-    /// The same as the cooker leaves it. Its meshes and textures take the place of those that are shown, and nothing else
-    /// changes: neither an entity nor a body can tell.
+    /// The same as the cooker leaves it. It takes the place of what is shown, and nothing else changes: neither a node nor
+    /// a body can tell.
     Cooked,
 }
 
@@ -105,7 +105,7 @@ pub struct Looks {
 }
 
 /// The file of a path and the scene it names.
-fn split(path: &str) -> Option<(&str, usize)> {
+pub fn split(path: &str) -> Option<(&str, usize)> {
     match path.split_once('#') {
         None => Some((path, 0)),
         Some((file, label)) => Some((file, label.strip_prefix("Scene")?.parse().ok()?)),
@@ -337,7 +337,7 @@ pub fn plugin(app: &mut App) {
         )
         // What was loaded in this frame has been told by then, and what is begun here is there in the next one at the
         // earliest: so no news can be of an older load.
-        .add_systems(Last, load_again);
+        .add_systems(Last, load_again.pipe(dress_again));
 }
 
 fn load(assets: &AssetServer, project: &Path, file: &str) -> Handle<Gltf> {
@@ -415,14 +415,14 @@ pub fn swap(world: &mut World, file: &str) -> bool {
     true
 }
 
-/// Begins the loads that are wanted, each when the one before it has ended.
+/// Begins the loads that are wanted, each when the one before it has ended. The files that are there as they were cooked.
 fn load_again(
     mut models: MessageReader<AssetEvent<Gltf>>,
     mut pictures: MessageReader<AssetEvent<Image>>,
     mut failed: MessageReader<UntypedAssetLoadFailedEvent>,
     assets: Res<AssetServer>,
     mut looks: ResMut<Looks>,
-) {
+) -> Vec<AssetPath<'static>> {
     /// The asset that a load has just put in its place.
     fn there<A: Asset>(event: &AssetEvent<A>) -> Option<UntypedAssetId> {
         match event {
@@ -434,14 +434,20 @@ fn load_again(
         .chain(pictures.read().filter_map(there))
         .chain(failed.read().map(|event| event.id));
     let coming = &mut looks.coming;
+    let mut cooked = Vec::new();
     for id in ended {
         let path = assets.get_path(id).map(AssetPath::into_owned);
         if let Some(path) = path
-            && let Some((again, _)) = coming.get_mut(&path)
+            && let Some((again, what)) = coming.get_mut(&path)
         {
             match again.ended() {
                 Some(next) => *again = next,
-                None => drop(coming.remove(&path)),
+                None => {
+                    if *what == Coming::Cooked {
+                        cooked.push(path.clone());
+                    }
+                    coming.remove(&path);
+                }
             }
         }
     }
@@ -459,6 +465,22 @@ fn load_again(
             assets.reload(path);
             *again = Again::UnderWay;
         }
+    }
+    cooked
+}
+
+/// A cooked mesh has a skin of only its own bones, and there may be one more for all of them: the parts are made anew,
+/// and seen from the next frame on.
+fn dress_again(In(files): In<Vec<AssetPath<'static>>>, world: &mut World) {
+    let mut models = world.query::<(&SceneId, Entity, &Look)>();
+    let is_cooked = |look: &Look| look.0.path().is_some_and(|path| files.contains(path));
+    let using: Vec<(Id, Entity, Handle<Gltf>)> = (models.iter(world))
+        .filter(|(.., look)| is_cooked(look))
+        .map(|(id, entity, look)| (id.0, entity, look.0.clone()))
+        .collect();
+    for (id, entity, look) in using {
+        dress(world, id, entity, &look);
+        world.resource_mut::<Looks>().given += 1;
     }
 }
 
