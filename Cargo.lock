@@ -6376,6 +6376,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "locus-soft"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glam 0.33.12",
+ "pollster",
+ "wgpu 30.0.2",
+]
+
+[[package]]
 name = "locus-view"
 version = "0.1.0"
 dependencies = [
