@@ -34,7 +34,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let side = textureLoad(sides, id.xy, 0).rgb;
     let mirror = textureLoad(mirrored, id.xy, 0);
     let motion = textureLoad(motions, id.xy * 2u, 0).xy;
-    let exact = vec2<f32>(id.xy) - motion * vec2<f32>(textureDimensions(motions)) / 2.0;
+    let exact = vec2<f32>(id.xy) - motion * vec2<f32>(size);
     let corner = floor(exact);
     let part = exact - corner;
 

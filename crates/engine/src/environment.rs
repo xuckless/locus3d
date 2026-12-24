@@ -20,6 +20,7 @@ use bevy::light::{
 use bevy::pbr::{AtmosphereSettings, ContactShadows, ScreenSpaceAmbientOcclusion};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
+use bevy::render::camera::{MipBias, TemporalJitter};
 use bevy::render::render_resource::{
     Extent3d, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor,
     TextureViewDimension,
@@ -32,6 +33,7 @@ use rayon::prelude::*;
 use crate::cameras;
 use crate::ids::SceneId;
 use crate::script::{Project, inside};
+use crate::upscale::{self, Upscaling};
 
 /// Whether the GPU is that of a phone, for which some of it is too much. An emulator counts as one.
 const PHONE: bool = cfg!(target_os = "android");
@@ -64,6 +66,8 @@ pub struct Environment {
     /// under a roof there is less of the sky. For a desktop GPU with ray tracing; without one the scene is lit without them.
     pub rays: bool,
     pub edges: Edges,
+    /// Draws the scene smaller than it is shown, where the GPU has too much to do.
+    pub upscaling: Upscaling,
 }
 
 /// What is seen where nothing else is.
@@ -138,6 +142,7 @@ impl Default for Environment {
             occlusion: true,
             rays: false,
             edges: Edges::default(),
+            upscaling: Upscaling::default(),
         }
     }
 }
@@ -190,9 +195,12 @@ fn light(around: Environment) -> Environment {
     }
 }
 
-/// Whether the GPU can follow rays. Said by what does it.
+/// What not every GPU can. Said by what does it.
 #[derive(Resource, Default)]
-pub struct Traces(pub bool);
+pub struct Can {
+    pub rays: bool,
+    pub dlss: bool,
+}
 
 /// On a camera whose picture is lit by them.
 #[derive(Component)]
@@ -238,7 +246,7 @@ pub fn plugin(app: &mut App) {
             size: if PHONE { 2048 } else { 4096 },
         })
         .init_resource::<Shown>()
-        .init_resource::<Traces>()
+        .init_resource::<Can>()
         .add_systems(
             PostUpdate,
             (
@@ -515,7 +523,7 @@ fn surround(
     suns: Query<Entity, With<DirectionalLight>>,
     new_suns: Query<Entity, Added<DirectionalLight>>,
     shown: Res<Shown>,
-    traces: Res<Traces>,
+    can: Res<Can>,
     mut last: Local<Option<Environment>>,
     mut commands: Commands,
 ) {
@@ -524,14 +532,21 @@ fn surround(
     };
     let is_new = last.as_ref() != Some(around);
     if is_new {
-        if around.rays && !traces.0 {
-            warn!(
+        if matches!(around.upscaling, Upscaling::Dlss(_)) && !can.dlss {
+            warn_once!(
+                "there is no DLSS, which `upscaling` of the Environment asks for: it takes an RTX GPU and an engine built with its feature `dlss`. The picture is made large in the plain way"
+            );
+        }
+        if around.rays && !can.rays {
+            warn_once!(
                 "this GPU can't follow rays, which `rays` of the Environment asks for: the scene is lit without them"
             );
         }
         *last = Some(around.clone());
     }
-    let has_rays = around.rays && traces.0;
+    let has_rays = around.rays && can.rays;
+    let upscaling = around.upscaling.possible(can.dlss);
+    let has_dlss = matches!(upscaling, Upscaling::Dlss(_));
     let shadows = CascadeShadowConfigBuilder {
         first_cascade_far_bound: around.shadows / 15.0,
         maximum_distance: around.shadows,
@@ -556,7 +571,7 @@ fn surround(
         }
         commands.entity(camera).insert(Surrounded);
         let samples = match around.edges {
-            Edges::Multisampled if !has_rays => Msaa::Sample4,
+            Edges::Multisampled if !has_rays && !has_dlss => Msaa::Sample4,
             _ => Msaa::Off,
         };
         // The gizmo's camera draws over the picture of another, and only into one of the same kind. That picture is
@@ -574,7 +589,8 @@ fn surround(
         };
         let mut camera = commands.entity(camera);
         camera
-            .remove::<(Smaa, TemporalAntiAliasing, ScreenSpaceAmbientOcclusion)>()
+            .remove::<(Smaa, TemporalAntiAliasing, TemporalJitter, MipBias)>()
+            .remove::<ScreenSpaceAmbientOcclusion>()
             .remove::<(ContactShadows, Rays, InTwoSteps)>()
             .remove::<AtmosphereEnvironmentMapLight>()
             .remove::<OfSky>()
@@ -655,9 +671,20 @@ fn surround(
         if has_rays {
             camera.insert((Rays, InTwoSteps::default()));
         }
+        upscale::set(&mut camera, upscaling);
         match around.edges {
+            // It evens out noise as `Temporal` does, and takes edges as they are drawn.
+            _ if has_dlss => {
+                camera.insert(ShadowFilteringMethod::Temporal);
+            }
             // The light is put on once for each pixel.
             Edges::Multisampled if has_rays => {
+                camera.insert(Smaa {
+                    preset: SmaaPreset::Ultra,
+                });
+            }
+            // The pictures before are as large as the drawn one, and Bevy takes them for as large as the shown one.
+            Edges::Temporal if upscaling.is_smaller() => {
                 camera.insert(Smaa {
                     preset: SmaaPreset::Ultra,
                 });
@@ -677,7 +704,7 @@ fn surround(
             }
             Edges::Off | Edges::Multisampled => {}
         }
-        if around.occlusion && samples == Msaa::Off {
+        if around.occlusion && samples == Msaa::Off && !upscaling.is_smaller() {
             camera.insert(ScreenSpaceAmbientOcclusion::default());
         }
     }

@@ -15,6 +15,7 @@ use crate::animation::pose::{self, Posed};
 use crate::animation::posing;
 use crate::author::Authored;
 use crate::behaviour::Tree;
+use crate::cooked;
 use crate::edit::{self, Gesture, History};
 use crate::graph::Graph;
 use crate::look::{self, Selection};
@@ -303,7 +304,7 @@ fn observe(world: &mut World, command: Command) -> Progress {
         && interface::settle(world)
         && (!asks_for_ways(&command) || nav::settle(world))
         && (!matches!(command, Command::Screenshot { .. })
-            || patches::settle(world) && cells::far::settle(world));
+            || cooked::settle(world) && patches::settle(world) && cells::far::settle(world));
     if !is_there || !settled {
         return Progress::Later(Job::Settling(command));
     }
