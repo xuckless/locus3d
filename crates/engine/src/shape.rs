@@ -93,8 +93,7 @@ impl Default for Mass {
 }
 
 /// How far a body can turn from its rest against the next body above it, in degrees about its own X, Y and Z. A bone goes
-/// along Y: a knee turns about X alone, and Y is the twist of a shoulder. It is what a ragdoll will be made from; until
-/// there is one, nothing turns by it.
+/// along Y: a knee turns about X alone, and Y is the twist of a shoulder. A `Ragdoll` above it keeps to it.
 #[derive(Component, Reflect, Clone, Debug)]
 #[reflect(Component, Default)]
 #[type_path = "locus"]

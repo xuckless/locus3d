@@ -6,6 +6,8 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use locus_protocol::Id;
 
+use crate::ragdoll::Limb;
+
 /// Marks an entity of the scene. Entities without one (a glTF's parts, the editor's camera) are derived or the engine's
 /// own, and no command sees them.
 #[derive(Component, Clone, Copy, Debug)]
@@ -49,12 +51,15 @@ fn leave(mut world: DeferredWorld, context: HookContext) {
     world.resource_mut::<Ids>().entities.remove(&id);
 }
 
-/// The scene entity that `entity` is or is a part of, for example of a glTF's mesh.
+/// The scene entity that `entity` is or is a part of, for example of a glTF's mesh. The body of a ragdoll's bone is that bone.
 pub fn owner(world: &World, mut entity: Entity) -> Option<Id> {
     loop {
         if let Some(id) = world.get::<SceneId>(entity) {
             return Some(id.0);
         }
-        entity = world.get::<ChildOf>(entity)?.parent();
+        entity = match world.get::<Limb>(entity) {
+            Some(limb) => limb.bone,
+            None => world.get::<ChildOf>(entity)?.parent(),
+        };
     }
 }

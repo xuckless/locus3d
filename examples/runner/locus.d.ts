@@ -112,6 +112,7 @@ declare module "locus" {
     "Name": string;
     "Orbit": Orbit;
     "PointLight": PointLight;
+    "Ragdoll": Ragdoll;
     "RigidBody": RigidBody;
     "Script": Script;
     "Shape": Shape;
@@ -143,6 +144,7 @@ declare module "locus" {
   export type Foothold = { height: number; normal: Vec3; place: Vec2; held: Vec2 };
   export type Footing = { place: null | number; hips: number; feet: Array<Foothold> };
   export type Ground = { entity: number; point: Vec3; normal: Vec3 };
+  export type Hit = { bone: string; impulse: Vec3; at: null | Vec3 };
   export type Hsla = { hue: number; saturation: number; lightness: number; alpha: number };
   export type Hsva = { hue: number; saturation: number; value: number; alpha: number };
   export type Hwba = { hue: number; whiteness: number; blackness: number; alpha: number };
@@ -162,6 +164,8 @@ declare module "locus" {
   export type Playing = { state: string; over: number; since: number; fade: number; in_step: boolean; speed: number; looped: boolean; root_motion: RootMotion };
   export type PointLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number };
   export type Quat = [number, number, number, number];
+  export type Ragdoll = { state: RagdollState; strength: number; mass: number; balance: number; hit: null | Hit };
+  export type RagdollState = "Animated" | "Driven" | "Limp" | "GettingUp";
   export type RigidBody = "Dynamic" | "Static" | "Kinematic";
   export type RootMotion = "Mesh" | "Entity" | "Told";
   export type Script = { file: string };

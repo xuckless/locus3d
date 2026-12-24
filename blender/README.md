@@ -84,7 +84,7 @@ Select a bone in Pose Mode: Properties, Bone has the same panel.
 - `Mass` is in kilograms.
 - `Joint` says how far the bone turns against the body above it, in degrees about its own axes. A Limit Rotation constraint in local space, on the bone or on a control that lies where it does, such as Rigify's `shin_fk.L`, fills it in. One set in the panel goes before that.
 
-These are what a ragdoll needs: capsules, masses, joints at the heads of the bones, hinges (two axes at 0) and cones with a twist (about Y). The engine makes no ragdoll of them yet; a `Joint` does nothing by itself.
+The engine's `Ragdoll`, on the entity with the `Model`, makes bodies of them: the capsules, the masses, hinges (two axes at 0) and cones with a twist (about Y). For Rigify's and CloudRig's human rigs it works them out by itself; what a bone says here goes before that.
 
 ## In the engine
 

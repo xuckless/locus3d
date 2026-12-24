@@ -142,6 +142,16 @@ The controller is on one entity, `{"Character": {}, "Solid": {"Of": {"Capsule": 
 
 Give `at` the speed that each action was made for, or the feet slide. An action with `"root_motion": "Entity"` walks the character while it stands on the ground, before what `go` says; walls and steps count as ever. A script does the same with `drive` in the `Steer`: `{"velocity": [0, 0, -3], "turn": 0}`, for one tick, along the axes of the world.
 
+### Being hit, falling and getting up
+
+`{"Ragdoll": {"mass": 60}}` beside the `Model` lets it be hit. It works at once on Rigify and CloudRig characters; of any other, give the bones `Solid`, `Mass` and `Joint`. All is in the component, which commands and scripts set:
+
+- `hit` pushes one bone, once: `{"bone": "DEF-upper_arm.L", "impulse": [40, 0, 0], "at": null}`, in newton seconds along the axes of the world. `at` is a place in the world; with it `bone` may be empty. A shove has 40, and 100 from behind has it fall.
+- `state` is what it does. `Animated` is as if it had none. A hit makes it `Driven`: it follows the animation by its muscles and gives way, and after a second it is `Animated` again. When its hips are pushed farther than `balance` it is `Limp` and falls. It lies until something sets `GettingUp`, and then it stands up where it lies. Set `Limp` for one that dies.
+- Its signals: "recovered", "fell", "rested" when it lies still, "stood". Connect "rested" to a function that sets `GettingUp`.
+
+A `Character` above it does not walk while it lies, goes along with it, and walks again from where it stands. While it gets up its `Steer` is cleared.
+
 ## Scripts
 
 {guide}

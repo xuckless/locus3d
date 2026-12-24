@@ -25,7 +25,7 @@ use crate::character::{self, Drive, Steer};
 use crate::graph::{self, AnimationGraph, Graph, Graphs, Layer, Point, State, Transition};
 use crate::ids::SceneId;
 use crate::instance::{self, Templates};
-use crate::{execute, feet, model, signal};
+use crate::{execute, feet, model, ragdoll, signal};
 
 /// Plays an action of the entity's `Model` while the game runs, by its name in Blender; `animations` lists them. A new name
 /// starts from the beginning. For more than one after the other there is `AnimationGraph`.
@@ -138,6 +138,7 @@ pub fn check_animation(animation: &mut Animation) -> Result<(), String> {
 /// Refuses an entity that would play or move what its model does not have.
 pub fn check(templates: &Templates, project: &Path, components: &Components) -> Result<(), String> {
     feet::check(templates, components)?;
+    ragdoll::check(templates, components)?;
     let said = |component: &str, field: &str| {
         let value = components.get(component)?[field].as_str();
         value.filter(|name| !name.is_empty())
