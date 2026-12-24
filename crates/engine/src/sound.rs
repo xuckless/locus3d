@@ -18,6 +18,7 @@ use bevy::prelude::*;
 use bevy::reflect::TypeRegistry;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures::check_ready};
 use locus_protocol::{Bus as Mixed, CommandError, Components, Id, Level, Mode, Sounds as Listed};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::author::{self, close};
@@ -706,6 +707,120 @@ pub fn move_by(world: &mut World, by: Vec3) {
 /// For a game that has ended.
 pub fn end(world: &mut World) {
     *world.resource_mut::<Sounds>() = Sounds::default();
+}
+
+/// What is heard in a game that is saved.
+#[derive(Serialize, Deserialize)]
+pub struct Kept {
+    begun: u64,
+    volumes: BTreeMap<Mixed, f32>,
+    sounds: Vec<KeptSound>,
+}
+
+/// As a `Playing`.
+#[derive(Serialize, Deserialize)]
+struct KeptSound {
+    /// Whose it is, if anybody's.
+    id: Option<Id>,
+    sound: Value,
+    /// Else it is over, or waits for its signal.
+    plays: bool,
+    key: u64,
+    /// In the world.
+    at: Vec3,
+    tuned: f32,
+    length: f64,
+    clock: f64,
+    behind: bool,
+    /// None before its first tick.
+    muffled: Option<f32>,
+    loudness: f32,
+    from: Vec3,
+}
+
+pub fn keep(world: &World) -> Kept {
+    let sounds = world.resource::<Sounds>();
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let origin = world.resource::<Origin>().0;
+    let keep = |one: &Playing| KeptSound {
+        id: (one.owner).and_then(|owner| Some(world.get::<SceneId>(owner)?.0)),
+        sound: author::to_json(&registry, &one.sound),
+        plays: one.state == State::Plays,
+        key: one.key,
+        at: one.at + origin,
+        tuned: one.tuned,
+        length: one.length,
+        clock: one.clock,
+        behind: one.behind,
+        muffled: Some(one.muffled).filter(|muffled| !muffled.is_nan()),
+        loudness: one.loudness,
+        from: one.from,
+    };
+    // One of an entity that is gone is forgotten in the next tick.
+    let is_somebodys =
+        |one: &&Playing| (one.owner).is_none_or(|owner| world.get::<SceneId>(owner).is_some());
+    Kept {
+        begun: sounds.begun,
+        volumes: sounds.volumes.clone(),
+        sounds: (sounds.playing.iter().filter(is_somebodys))
+            .map(keep)
+            .collect(),
+    }
+}
+
+/// For a game that was loaded: all goes on from where it was.
+pub fn go_on(world: &mut World, kept: Kept) {
+    if let Some(mut out) = world.get_non_send_mut::<Out>()
+        && let Out::To(mixer) = &mut *out
+    {
+        mixer.silence();
+    }
+    let origin = world.resource::<Origin>().0;
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let ids = world.resource::<Ids>();
+    let playing = kept.sounds.into_iter().filter_map(|one| {
+        let owner = one.id.map(|id| ids.get(id));
+        if owner == Some(None) {
+            return None;
+        }
+        // One that an older engine kept in another way begins anew.
+        let sound = author::from_text(&registry, &one.sound.to_string()).ok()?;
+        Some(Playing {
+            state: match one.plays {
+                true => State::Plays,
+                false => State::Silent,
+            },
+            key: one.key,
+            at: one.at - origin,
+            tuned: one.tuned,
+            length: one.length,
+            clock: one.clock,
+            behind: one.behind,
+            muffled: one.muffled.unwrap_or(f32::NAN),
+            loudness: one.loudness,
+            from: one.from,
+            owner: owner.flatten(),
+            sound,
+        })
+    });
+    let playing = playing.collect();
+    let tick = world.resource::<Game>().tick();
+    let project = world.resource::<Project>().0.clone();
+    let mut sounds = world.resource_mut::<Sounds>();
+    *sounds = Sounds {
+        playing,
+        begun: kept.begun,
+        volumes: kept.volumes,
+        tick,
+        known: std::mem::take(&mut sounds.known),
+    };
+    let files: Vec<String> = (sounds.playing.iter())
+        .map(|one| one.sound.file.clone())
+        .collect();
+    for file in files {
+        sounds.know(&project, &file);
+    }
 }
 
 /// Writes what is to be heard into a file, tick by tick, or without one ends that.

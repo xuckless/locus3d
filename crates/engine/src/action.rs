@@ -28,12 +28,12 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::author::close;
-use crate::input;
 use crate::instance::{Stamp, stamp};
 use crate::mode::{self, Game};
 use crate::scene::{file_error, write_whole};
-use crate::script::Project;
+use crate::script::{Project, own_files};
 use crate::touch::Fingers;
+use crate::{input, replay};
 
 const FILE: &str = "input.json";
 const OWN_FILE: &str = "input.user.json";
@@ -102,7 +102,7 @@ struct Map {
     sources: BTreeMap<String, (Source, CustomInput)>,
 }
 
-type Rebound = BTreeMap<String, Vec<Binding>>;
+pub type Rebound = BTreeMap<String, Vec<Binding>>;
 
 /// The gamepad buttons that went down since the last tick, also if they are up again.
 #[derive(Resource, Default)]
@@ -240,7 +240,12 @@ pub fn rebind(
     action: &str,
     bindings: Option<Vec<Binding>>,
 ) -> Result<(), CommandError> {
-    let path = world.resource::<Project>().0.join(OWN_FILE);
+    if replay::is_on(world) {
+        return Err(CommandError::BadValue(
+            "a game that is recorded or replayed keeps its inputs: stop it first".into(),
+        ));
+    }
+    let path = own_files(world).join(OWN_FILE);
     let map = world.resource::<Map>();
     if let Some(trouble) = &map.trouble {
         // Written anew, a broken file would lose what is in it.
@@ -262,6 +267,27 @@ pub fn rebind(
     world.resource_mut::<Map>().rebound = rebound;
     build(world);
     Ok(())
+}
+
+/// The contexts that this game turned on or off.
+pub fn turned(world: &World) -> &BTreeMap<String, bool> {
+    &world.resource::<Map>().turned
+}
+
+/// The player's own inputs, by action.
+pub fn rebound(world: &World) -> &Rebound {
+    &world.resource::<Map>().rebound
+}
+
+/// Goes by somebody else's own inputs until `give_back`.
+pub fn borrow(world: &mut World, rebound: Rebound) {
+    world.resource_mut::<Map>().rebound = rebound;
+    build(world);
+}
+
+pub fn give_back(world: &mut World) {
+    world.resource_mut::<Map>().stamps = None;
+    refresh(world);
 }
 
 /// What the `Hold` command holds of actions, checked.
@@ -327,13 +353,17 @@ impl Map {
 
 /// Reads the files anew if they changed.
 pub fn refresh(world: &mut World) {
+    if replay::is_on(world) {
+        return;
+    }
     let Project(project) = world.resource();
-    let stamps = [FILE, OWN_FILE].map(|file| stamp(project, file));
+    let own = own_files(world);
+    let stamps = [stamp(project, FILE), stamp(own, OWN_FILE)];
     if world.resource::<Map>().stamps == Some(stamps) {
         return;
     }
     let contexts = load(project, FILE, |file: &File| check(&file.contexts));
-    let rebound = load(project, OWN_FILE, |rebound: &Rebound| {
+    let rebound = load(own, OWN_FILE, |rebound: &Rebound| {
         rebound
             .values()
             .try_for_each(|bindings| check_bindings(bindings))
@@ -559,9 +589,31 @@ pub fn feed(world: &mut World) {
             .unwrap_or_default(),
     };
     let map = world.resource::<Map>();
-    let inputs: Vec<_> = (map.sources.values())
-        .map(|(source, custom)| (*custom, amount(*source).into()))
+    let amounts: Vec<_> = (map.sources.iter())
+        .map(|(name, (source, custom))| (name.clone(), *source, *custom, amount(*source)))
         .collect();
+    // Those that the tick has not from `input`.
+    let is_other = |source: &Source| {
+        matches!(
+            source,
+            Source::Gamepad(_) | Source::TouchStick(_) | Source::TouchTurn(_) | Source::TouchTap
+        )
+    };
+    let mut others: BTreeMap<String, f32> = (amounts.iter())
+        .filter(|(_, source, _, amount)| is_other(source) && *amount != 0.0)
+        .map(|(name, .., amount)| (name.clone(), *amount))
+        .collect();
+    replay::feel(world, &mut others);
+    let inputs: Vec<_> = (amounts.into_iter())
+        .map(|(name, source, custom, amount)| match is_other(&source) {
+            true => (
+                custom,
+                others.get(&name).copied().unwrap_or_default().into(),
+            ),
+            false => (custom, amount.into()),
+        })
+        .collect();
+    let map = world.resource::<Map>();
     let held = input::held(world);
     let mocks: Vec<_> = (map.acting.iter())
         .map(|(name, (kind, entity))| {

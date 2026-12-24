@@ -91,7 +91,9 @@ Begun: terrain and sky (branch `world`).
 - [ ] Streaming, further: putting a full cell of a running game away takes up to 6 ms at once; `Cells` in an `Instance`; the cells drawn in the editor
 - [x] Levels of detail for every model, made by the cooker and chosen by the error in pixels; a figure is one mesh with few bones far away
 - [x] Cells that are away are seen as one mesh each (HLOD), ground, buildings and trees, simpler with each doubling of the distance; leafy trees in them as four pictures on two crossed squares. Made beside the game and kept nowhere
-- [ ] Far things, further: the copies of a `Scatter` that are there are an entity each, 113 000 in a forest of 45 trees on 100 by 100 m, which costs the CPU more than the GPU takes to draw it (`examples/speed.rs`); characters that stand in a cell that is away are not seen
+- [x] The copies of a `Scatter` are drawn as patches: by themselves near the eye, else all of a patch as one mesh, simpler with each doubling of the distance. A forest of 55 000 trees is 9 000 entities, not 113 000
+- [ ] Figures of fewer entities: each bone of a model is one, 392 of the 450 of a Rain. Bevy reads the skin from them, so fewer need a skin of our own that takes a pose from one component, with an entity only for a bone that a script, an attachment or the feet ask for
+- [ ] Far things, further: characters that stand in a cell that is away are not seen
 - [x] Large coordinates: no shaking 100 km from the middle, in physics and picture. The engine's own zero moves along with the camera (`origin.rs`), unseen from outside; `big_space` would have made every Transform another, and Avian does not know it
 - [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget
 - [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles
@@ -104,7 +106,7 @@ Begun: terrain and sky (branch `world`).
 
 ## Phase 5: Simulation and effects
 
-- [ ] GPU solver (XPBD), in ticks, with the CPU as its measure in tests: distance, bend, volume and pins; the same input settles in the same way
+- [x] GPU solver (XPBD), in ticks, with the CPU as its measure in tests: distance, bend, volume and pins; the same input settles in the same way (`crates/soft`)
 - [ ] Cloth: capes, skirts, flags; pinned by a vertex mask from Blender; against bone colliders, the world and itself; wind; torn when asked
 - [ ] Hair: strands from Blender's hair curves, guides simulated and the rest following; drawn as strands with their own light, as cards or a mesh far away and on Android
 - [x] Jiggle: chains of bones for ponytails, tails, ears and scarves, by the component `Jiggle`, on the CPU, for any rig; they keep off the body and the ground
@@ -132,7 +134,7 @@ Begun: terrain and sky (branch `world`).
 A game made on the engine is not part of this for now. Each feature is proved by a test and an example instead.
 
 - [ ] Game UI and HUD, localisation (Fluent), controller focus
-- [ ] Saves, versioned serialisation, replays
+- [x] Saved games: a game as how it differs from its scene, so an old one goes on in a newer scene; cells that are away are in it; a script keeps its variables by `saving` and `loading`. Replays: what went into each tick, played again and compared entity by entity. The ways of walkers and the steps of behaviours begin anew after a load; particles are not kept
 - [ ] Profiler: CPU flamegraph, GPU pass timers, memory, physics wireframes
 - [ ] Ask before a project that came from elsewhere may build or start anything, in the editor and for `locus`: cargo runs the `build.rs` and the macros of its Rust scripts as soon as it is opened
 - [ ] Packaging for Linux, Windows and Android; asset bundles, pipeline precompilation; the licence notices of everything built in, made by a tool (V8 brings libraries of its own)

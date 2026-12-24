@@ -151,6 +151,20 @@ fn every_command_in_every_mode() {
             json!({"do": "emit", "id": 0, "signal": "rang"}),
             [false, true, true],
         ),
+        (json!({"do": "save_game", "name": "a"}), [false, true, true]),
+        // There is none of that name.
+        (json!({"do": "load_game", "name": "none"}), ALWAYS),
+        (json!({"do": "delete_game", "name": "none"}), ALWAYS),
+        (json!({"do": "saved_games"}), ALWAYS),
+        // The scene has changes that are not saved.
+        (
+            json!({"do": "record", "path": dir.path().join("a.jsonl")}),
+            EDIT,
+        ),
+        (
+            json!({"do": "replay", "path": dir.path().join("a.jsonl")}),
+            EDIT,
+        ),
         (json!({"do": "questions"}), ALWAYS),
         (json!({"do": "use_answers", "from": "model"}), EDIT),
         (
@@ -192,8 +206,8 @@ fn every_command_in_every_mode() {
         (json!({"do": "preview", "file": "scenes/none.bsn"}), ALWAYS),
         (json!({"do": "quit"}), ALWAYS),
     ];
-    // These are refused wherever they would work, for reasons of their own.
-    const REFUSED: [&str; 7] = [
+    // These are refused for reasons of their own where they are possible.
+    const REFUSED: [&str; 11] = [
         "screenshot",
         "focus",
         "revert",
@@ -201,6 +215,10 @@ fn every_command_in_every_mode() {
         "path",
         "reach",
         "join",
+        "load_game",
+        "delete_game",
+        "record",
+        "replay",
     ];
     let schema = schema_for!(Command).to_value();
     let all: BTreeSet<&str> = (schema["oneOf"].as_array().unwrap().iter())
@@ -681,7 +699,11 @@ fn stop_brings_back_the_scene_as_it_was() {
     // The history is that of the scene, not of the game.
     engine.call(json!({"do": "undo"}));
     assert_eq!(engine.get(Id(1)).parent, None);
-    assert!(engine.spawn(json!({})) > made, "an id is never used again");
+    let next = engine.spawn(json!({}));
+    assert!(
+        scene.iter().all(|entity| entity.id < next) && next < made,
+        "a scene and its games never have an id in common"
+    );
 }
 
 #[test]

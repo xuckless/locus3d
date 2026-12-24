@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, VecDeque};
 use avian3d::prelude::{ContactGraph, PhysicsSystems};
 use bevy::prelude::*;
 use locus_protocol::{CommandError, Components, Id, Level};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::character::Near;
@@ -52,7 +53,7 @@ pub struct Connection {
 }
 
 /// A function that is to be called.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Call {
     pub from: Id,
     pub signal: String,
@@ -61,6 +62,7 @@ pub struct Call {
     /// JSON.
     pub data: String,
     /// The call, of those in `Signals::made`, that emitted the signal.
+    #[serde(skip)]
     cause: Option<usize>,
 }
 
@@ -192,6 +194,26 @@ pub fn emit(
 /// The pairs that touched at the end of the last tick, the lower id first.
 pub fn touching(world: &World) -> &[(Id, Id)] {
     &world.resource::<Signals>().touching
+}
+
+/// The calls that later ticks make, between two of them.
+pub fn to_come(world: &World) -> Vec<Call> {
+    let Signals {
+        waiting,
+        later,
+        away,
+        ..
+    } = world.resource();
+    waiting.iter().chain(later).chain(away).cloned().collect()
+}
+
+/// For a saved game that goes on.
+pub fn resume(world: &mut World, touching: Vec<(Id, Id)>, calls: Vec<Call>) {
+    world.insert_resource(Signals {
+        waiting: calls.into(),
+        touching,
+        ..default()
+    });
 }
 
 /// Emits what bodies do to each other. An entity's parts, such as a model's, are one with it.

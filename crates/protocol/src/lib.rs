@@ -336,6 +336,38 @@ pub enum Command {
         #[serde(default)]
         data: Value,
     },
+    /// Keep the running game under a name: all in it that is otherwise than in its scene, also in cells that are away, with
+    /// the velocities of bodies, and what each script gives in `saving(self)`. It is a file in the project's `saves/`, or
+    /// for a finished game in the player's own directory. One of the same name is replaced.
+    SaveGame {
+        name: String,
+        /// Any JSON for a menu to show, such as {"level": 2}. `saved_games` gives it back.
+        #[serde(default)]
+        about: Value,
+    },
+    /// Go on from a saved game of the open scene, in the mode the game is in; from a scene being edited, held before the next
+    /// tick. Scripts start anew, and those that gave something get it back in `loading(self, data)` before that tick. `stop`
+    /// puts the scene back as ever.
+    LoadGame { name: String },
+    /// Delete a saved game.
+    DeleteGame { name: String },
+    /// List the saved games, the newest first.
+    SavedGames {},
+    /// Start the game held before its first tick, as `pause` does, and write down all that goes into it until it ends: keys,
+    /// pointer, gamepads, and the commands of others. `replay` plays it again. The scene has to be saved. Saved games are
+    /// kept apart from the player's own until then.
+    Record {
+        /// The file, such as "bug.replay.jsonl".
+        path: PathBuf,
+    },
+    /// Play a recorded game again from its first tick, as fast as it goes, and hold it after its last. Answers whether every
+    /// entity is then as it was: a way to find what a change broke. Look around then, or `stop`.
+    Replay {
+        path: PathBuf,
+        /// Play it at its own pace for a person to look at instead, and answer at once. How it ended is in the log.
+        #[serde(default)]
+        watch: bool,
+    },
     /// End the game and put the scene back as it was before Play.
     Stop {},
 
@@ -1132,6 +1164,33 @@ pub enum Reply {
     Framed(Framed),
     /// The path of a picture.
     Picture(PathBuf),
+    SavedGames(Vec<SavedGame>),
+    Replayed(Replayed),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SavedGame {
+    pub name: String,
+    /// When it was saved, in seconds since 1970; 0 in a game that is recorded or replayed.
+    pub time: u64,
+    /// How far the game was, in ticks.
+    pub tick: u64,
+    /// Its scene, by its path in the project.
+    pub scene: Option<String>,
+    /// What was given with it.
+    pub about: Value,
+    /// Why it can't be loaded.
+    pub error: Option<String>,
+}
+
+/// How a replay ended.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Replayed {
+    pub ticks: u64,
+    /// Whether all is as it was when it was recorded. None: its file has no end, as after a crash.
+    pub same: Option<bool>,
+    /// The entities that are otherwise.
+    pub differs: Vec<Id>,
 }
 
 /// Why a command did nothing. A failed command never leaves a half-made change.

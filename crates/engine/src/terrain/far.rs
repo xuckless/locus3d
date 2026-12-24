@@ -11,7 +11,7 @@ use image::imageops::{FilterType, resize};
 use super::files::Drafts;
 use super::scatter::{self, Scatter};
 use super::{BESIDE, Field, Plot, Terrain, dig, looks, tiles};
-use crate::cells::far::Mold;
+use crate::afar::Mold;
 use crate::material::MaterialFile;
 
 /// Squares to a side that it has at most, and where it is seen from the nearest at least.
