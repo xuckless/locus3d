@@ -12,8 +12,7 @@ use bevy::prelude::*;
 use bevy_transform_interpolation::NoTransformEasing;
 use rayon::prelude::*;
 
-use super::field::Field;
-use super::{Ground, Lands};
+use super::{Ground, Land, Lands};
 use crate::model::{self, Model, Part};
 use crate::shape::{self, Solid};
 
@@ -36,6 +35,8 @@ pub struct Scatter {
     pub scale: Vec2,
     /// From 0, upright as trees, to 1, square to the ground as stones.
     pub lean: f32,
+    /// Only where this one of the Terrain's surfaces is painted, counted from 0, and the denser the more there is of it.
+    pub surface: Option<u32>,
     /// They are seen from no farther than this, in metres. With 0 from everywhere.
     pub sight: f32,
 }
@@ -49,6 +50,7 @@ impl Default for Scatter {
             slope: vec2(0.0, 30.0),
             scale: vec2(0.8, 1.2),
             lean: 0.0,
+            surface: None,
             sight: 0.0,
         }
     }
@@ -217,7 +219,7 @@ impl Cells {
     }
 
     /// The copy of a cell, if one stands there.
-    fn copy(&self, scatter: &Scatter, field: &Field, cell: u32) -> Option<Transform> {
+    fn copy(&self, scatter: &Scatter, land: &Land, cell: u32) -> Option<Transform> {
         let at = uvec2(cell % self.count.x, cell / self.count.x);
         let mut chance = Chance(u64::from(scatter.seed) << 32 | u64::from(cell));
         // The first says little about what it began with.
@@ -225,7 +227,12 @@ impl Cells {
         let within = vec2(chance.next(), chance.next());
         let (turn, size) = (chance.next(), chance.next());
         let place = (at.as_vec2() + within) * self.side - self.size / 2.0;
-        let (height, normal) = field.at(place)?;
+        let (height, normal) = land.field.at(place)?;
+        if let Some(surface) = scatter.surface
+            && chance.next() >= land.share(place, surface)
+        {
+            return None;
+        }
         let slope = normal.y.min(1.0).acos().to_degrees();
         let fits = |range: Vec2, value: f32| range.x <= value && value <= range.y;
         if !fits(scatter.height, height) || !fits(scatter.slope, slope) {
@@ -314,16 +321,19 @@ fn sow(world: &mut World, entity: Entity, on: (Entity, Ground)) {
     let pieces = pieces(world, entity);
     show_model(world, entity, Visibility::Hidden);
     world.resource_scope(|world, lands: Mut<Lands>| {
-        let field = &lands.get(&on.1).expect("those in use are kept").field;
-        let cells = Cells::new(&scatter, field.size);
+        let land = lands.get(&on.1).expect("those in use are kept");
+        let cells = Cells::new(&scatter, land.field.size);
         let count = u64::from(cells.count.x) * u64::from(cells.count.y);
         let mut copies = BTreeMap::new();
+        if let Some(surface) = scatter.surface.filter(|surface| !land.has(*surface)) {
+            error!("nothing of a Scatter is shown: its Terrain has no surface {surface}; the first is 0");
+        }
         if count > u64::from(MOST) {
             error!("a Scatter of density {} would try {count} places on this terrain, and {MOST} are the most: nothing of it is shown", scatter.density);
         } else {
             let places: Vec<(u32, Transform)> = (0..count as u32)
                 .into_par_iter()
-                .filter_map(|cell| Some((cell, cells.copy(&scatter, field, cell)?)))
+                .filter_map(|cell| Some((cell, cells.copy(&scatter, land, cell)?)))
                 .collect();
             for (cell, copy) in places {
                 copies.insert(cell, spawn(world, entity, &scatter, &pieces, copy));
@@ -334,23 +344,32 @@ fn sow(world: &mut World, entity: Entity, on: (Entity, Ground)) {
     });
 }
 
+/// What was done to the ground.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Why {
+    Raised,
+    Painted,
+}
+
 /// Moves, adds and takes away copies on ground that changed.
-pub fn follow(world: &mut World, terrain: Entity, field: &Field, changed: &[Rect]) {
+pub fn follow(world: &mut World, terrain: Entity, land: &Land, changed: &[Rect], why: Why) {
     let mut scatters = world.query::<(Entity, &Scatter, &Sown)>();
     let on_it: Vec<(Entity, Scatter)> = (scatters.iter(world))
-        .filter(|(.., sown)| sown.on.0 == terrain)
+        .filter(|(_, scatter, sown)| {
+            sown.on.0 == terrain && (why == Why::Raised || scatter.surface.is_some())
+        })
         .map(|(entity, scatter, _)| (entity, scatter.clone()))
         .collect();
     for (entity, scatter) in on_it {
         let mut sown = (world.entity_mut(entity).take::<Sown>()).expect("just seen");
-        let cells = Cells::new(&scatter, field.size);
+        let cells = Cells::new(&scatter, land.field.size);
         let mut touched: Vec<u32> = (changed.iter())
             .flat_map(|ground| cells.touched(*ground))
             .collect();
         touched.sort_unstable();
         touched.dedup();
         for cell in touched {
-            let copy = cells.copy(&scatter, field, cell);
+            let copy = cells.copy(&scatter, land, cell);
             match (sown.copies.get(&cell), copy) {
                 (Some(old), Some(copy)) => {
                     let copy = copy.compute_affine();

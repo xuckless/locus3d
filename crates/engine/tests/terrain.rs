@@ -9,6 +9,7 @@ use std::fs;
 use std::path::Path;
 
 use bevy::prelude::*;
+use bevy::render::render_resource::{TextureFormat, TextureViewDimension};
 use common::{Engine, command};
 use locus_engine::edit::Gesture;
 use locus_engine::script::Project;
@@ -468,4 +469,135 @@ fn copies_stand_where_they_may_and_go_with_the_ground() {
     assert_eq!(hit.id, ground);
     let itself = down(&mut engine, 0.0, 0.0).expect("the stone");
     assert_ne!(itself.id, ground);
+}
+
+/// The first texels of the pictures that hold all surfaces of a terrain: of the colours, whose fourth part is the roughness,
+/// and of the normals, whose fourth is the occlusion.
+fn made(engine: &mut Engine, format: TextureFormat) -> Vec<[u8; 4]> {
+    down(engine, 0.0, 0.0).expect("ground");
+    let images = engine.0.world().resource::<Assets<Image>>();
+    let arrays = images.iter().filter(|(_, image)| {
+        let view = image.texture_view_descriptor.as_ref();
+        view.and_then(|view| view.dimension) == Some(TextureViewDimension::D2Array)
+            && image.texture_descriptor.format == format
+    });
+    let first = |image: &Image| image.data.as_ref().unwrap()[..4].try_into().unwrap();
+    arrays.map(|(_, image)| first(image)).collect()
+}
+
+#[test]
+fn a_surface_is_made_of_a_material_file_as_walls_are() {
+    let (mut engine, project) = engine();
+    let assets = project.path().join("assets");
+    let picture = |file: &str, color: [u8; 4]| {
+        let picture = image::RgbaImage::from_pixel(4, 4, image::Rgba(color));
+        picture.save(assets.join(file)).unwrap();
+    };
+    picture("moss.png", [10, 90, 20, 255]);
+    picture("bumps.png", [218, 100, 218, 255]);
+    picture("packed.png", [77, 180, 0, 255]);
+    let file = assets.join("moss.material.json");
+    let good = r#"{"pictures": {"color": "moss.png", "normal": "bumps.png", "packed": "packed.png"}, "directx": true}"#;
+    fs::write(&file, good).unwrap();
+    let mut ground = terrain("slope.png", 32.0);
+    ground["Terrain"]["surfaces"] = json!([{"material": "moss.material.json"}, {"tile": 2}]);
+    let id = engine.spawn(ground.clone());
+    let (colors, normals) = (TextureFormat::Rgba8UnormSrgb, TextureFormat::Rgba8Unorm);
+    assert_eq!(made(&mut engine, colors), [[10, 90, 20, 180]]);
+    assert_eq!(
+        made(&mut engine, normals),
+        [[218, 155, 218, 77]],
+        "green is turned up"
+    );
+    let Reply::Materials(all) = engine.call(json!({"do": "materials"})) else {
+        panic!("a list of materials");
+    };
+    assert_eq!(
+        (all.files.len(), &all.files[0].entities[..]),
+        (1, &[id][..])
+    );
+
+    picture("moss.png", [200, 90, 20, 255]);
+    fs::write(&file, good.replace("true", "false")).unwrap();
+    engine.0.update();
+    assert!(made(&mut engine, colors).contains(&[200, 90, 20, 180]));
+    let now = made(&mut engine, normals);
+    assert!(now.contains(&[218, 100, 218, 77]), "{now:?}");
+    fs::write(&file, "{").unwrap();
+    engine.0.update();
+    assert_eq!(
+        made(&mut engine, normals).len(),
+        now.len(),
+        "a broken one changes nothing"
+    );
+    assert!(
+        engine
+            .refused(json!({"do": "spawn", "components": ground}))
+            .to_string()
+            .contains("moss.material.json:1")
+    );
+    for (file, reason) in [
+        ("../moss.material.json", "inside the project"),
+        ("mos.material.json", "close to it"),
+    ] {
+        ground["Terrain"]["surfaces"][0]["material"] = json!(file);
+        let error = engine
+            .refused(json!({"do": "spawn", "components": ground}))
+            .to_string();
+        assert!(error.contains(reason), "{file}: {error}");
+    }
+}
+
+#[test]
+fn copies_grow_where_their_surface_is_painted() {
+    let (mut engine, project) = engine();
+    let stone = json!([{"name": "Stone", "mesh": 0}]);
+    model::put(project.path(), "stone.glb", &model::glb(stone, json!({})));
+    let mut ground = terrain("", 40.0);
+    ground["Terrain"]["surfaces"] = json!([{}, {}]);
+    let ground = engine.spawn(ground);
+    let mut sow = |surface: Value| {
+        let of = json!({"density": 400, "scale": [0.1, 0.1], "surface": surface});
+        let stones = json!({"Model": "stone.glb", "Solid": "AsSeen", "Scatter": of});
+        engine.call(json!({"do": "spawn", "parent": ground, "components": stones}));
+        let copies = copies(&mut engine);
+        engine.call(json!({"do": "undo"}));
+        copies
+    };
+    let everywhere = sow(json!(null));
+    assert_eq!(sow(json!(0)), everywhere, "all is the first");
+    assert_eq!(sow(json!(1)), []);
+    assert_eq!(sow(json!(7)), [], "there is none");
+
+    let of = json!({"density": 400, "scale": [0.1, 0.1], "surface": 1});
+    let stones = json!({"Model": "stone.glb", "Solid": "AsSeen", "Scatter": of});
+    engine.call(json!({"do": "spawn", "parent": ground, "components": stones}));
+    let way = json!([[-40, 0, -30], [40, 0, -30]]);
+    engine.call(sculpt(
+        ground,
+        json!({"paint": {"surface": 1}}),
+        way.clone(),
+        1.0,
+    ));
+    let first = copies(&mut engine);
+    let near = |at: &&Vec3| (at.z + 30.0).abs() < 10.0 && at.x.abs() < 50.0;
+    assert!(
+        first.len() > 20 && first.iter().all(|at| near(&at)),
+        "{first:?}"
+    );
+    assert!(
+        first.iter().all(|at| everywhere.contains(at)),
+        "none is elsewhere for it"
+    );
+    let there = everywhere.iter().filter(near).count();
+    assert!(first.len() < there, "at the rim there are fewer");
+    // More of it, on ground that is shown already.
+    engine.call(sculpt(ground, json!({"paint": {"surface": 1}}), way, 1.0));
+    let more = copies(&mut engine);
+    assert!(more.len() > first.len() && first.iter().all(|at| more.contains(at)));
+    engine.call(json!({"do": "undo"}));
+    assert_eq!(copies(&mut engine), first);
+    engine.enter(Mode::Paused);
+    engine.call(json!({"do": "step", "ticks": 1}));
+    assert_eq!(copies(&mut engine), first, "the game makes them anew");
 }
