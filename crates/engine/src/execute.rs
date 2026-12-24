@@ -12,7 +12,9 @@ use locus_protocol::{
 
 use crate::animation::pose::{self, Posed};
 use crate::author::Authored;
+use crate::behaviour::Tree;
 use crate::edit::{self, Gesture, History};
+use crate::graph::Graph;
 use crate::look::{self, Selection};
 use crate::mode::{self, Game, Order};
 use crate::origin::Origin;
@@ -21,8 +23,8 @@ use crate::scene::{self, SceneFile};
 use crate::schema::schema;
 use crate::terrain::Along;
 use crate::{
-    TICK_HZ, action, brush, cells, effect, environment, gizmo, graph, input, instance, material,
-    model, nav, pointer, preview, script, signal, terrain,
+    TICK_HZ, action, brush, cells, data_file, effect, environment, gizmo, input, instance,
+    material, model, nav, pointer, preview, script, signal, terrain,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -180,7 +182,9 @@ fn waits(world: &mut World, command: &Command) -> bool {
         Command::Step { .. } => {
             world.resource::<Game>().mode() == Mode::Paused && !script::ready(world)
         }
-        Command::Scripts {} | Command::Connections {} => !script::checked(world),
+        Command::Scripts {} | Command::Connections {} | Command::Behaviours {} => {
+            !script::checked(world)
+        }
         Command::Preview { file } => !preview::ready(world, file),
         // Else the same question would have another answer a moment later.
         Command::Query { .. } => cells::are_coming(world),
@@ -333,7 +337,8 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             seconds,
         } => done(pose::show(world, id, animation, seconds)),
         Command::Live { model, nodes } => done(instance::show_live(world, &model, &nodes)),
-        Command::Graphs {} => Ok(Reply::Graphs(graph::list(world))),
+        Command::Graphs {} => Ok(Reply::Graphs(data_file::list::<Graph>(world))),
+        Command::Behaviours {} => Ok(Reply::Behaviours(data_file::list::<Tree>(world))),
         Command::Cells {} => Ok(Reply::Cells(cells::list(world))),
         Command::Materials { id, file } => {
             material::list(world, id, file.as_deref()).map(Reply::Materials)
@@ -455,6 +460,7 @@ fn only_looks(command: &Command) -> bool {
             | Command::Pose { .. }
             | Command::Live { .. }
             | Command::Graphs {}
+            | Command::Behaviours {}
             | Command::Cells {}
             | Command::Materials { .. }
             | Command::Effects {}

@@ -27,7 +27,8 @@ use serde_json::{Value, json};
 
 use crate::cameras::{place, place_below};
 use crate::character::{self, Drive, Steer};
-use crate::graph::{self, AnimationGraph, Graph, Graphs, Layer, Point, State, Transition};
+use crate::data_file::{self, Files};
+use crate::graph::{self, AnimationGraph, Graph, Layer, Point, State, Transition};
 use crate::ids::SceneId;
 use crate::instance::{self, Templates};
 use crate::{execute, feet, model, ragdoll, signal};
@@ -154,7 +155,9 @@ pub fn check(templates: &Templates, project: &Path, components: &Components) -> 
         (Some(_), Some(_)) => {
             return Err("an entity has an Animation or an AnimationGraph, not both".into());
         }
-        (_, file) => file.map(|file| graph::read(project, file)).transpose()?,
+        (_, file) => file
+            .map(|file| data_file::read::<Graph>(project, file))
+            .transpose()?,
     };
     let path = components.get("Model").and_then(|path| path.as_str());
     let model = path.map(model::name_of).unwrap_or_default();
@@ -374,10 +377,10 @@ pub fn read(
 type Part = (Id, usize);
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Graphs>()
+    app.init_resource::<Files<Graph>>()
         // Before the scripts, so that they find the pose of this tick and have the last word on it.
         .add_systems(FixedPreUpdate, play)
-        .add_systems(PreUpdate, graph::refresh.before(execute::work))
+        .add_systems(PreUpdate, data_file::refresh::<Graph>.before(execute::work))
         .add_observer(|gone: On<Remove<Animation>>, mut commands: Commands| {
             commands.entity(gone.entity).queue_silenced(end);
         })
@@ -620,7 +623,8 @@ impl Job {
         let state = entity.get::<AnimationState>().cloned().unwrap_or_default();
         let graph = match entity.get::<Animation>() {
             Some(animation) => Arc::new(graph_of(animation, &state)),
-            None => match given.map(|given| graph::get(world, &given.file)) {
+            // `refresh` tells what is wrong with it.
+            None => match given.map(|given| data_file::get::<Graph>(world, &given.file)) {
                 Some(Ok(graph)) => graph,
                 _ => return,
             },

@@ -464,6 +464,72 @@ fn a_changed_file_takes_over_while_playing_and_while_paused() {
     }
 }
 
+#[test]
+fn a_behaviour_asks_functions_in_both_languages() {
+    let sources = [
+        (
+            "ts",
+            r#"import type { Id } from "locus";
+export function tick(): void {}
+export const plain = (): void => {};
+export const wants = (_: Id, data: { with: number }): boolean => data.with === 3;
+export const much = (): number => 0.75;
+export const strike = (_: Id, data: { first: boolean }): boolean | "running" => data.first ? "running" : false;
+"#,
+        ),
+        (
+            "rs",
+            r#"use locus_script::{Id, Value, json};
+fn tick(_: &[Id], _: f32) {}
+fn plain(_: Id, _: Value, _: Id) {}
+fn wants(_: Id, data: Value, _: Id) -> bool { data["with"] == 3 }
+fn much(_: Id, _: Value, _: Id) -> f32 { 0.75 }
+fn strike(_: Id, data: Value, _: Id) -> Value {
+    if data["first"] == true { json!("running") } else { json!(false) }
+}
+locus_script::script!(tick, plain, wants, much, strike);
+"#,
+        ),
+    ];
+    for (language, source) in sources {
+        let mut game = Game::new();
+        let file = format!("scripts/asked.{language}");
+        game.write(&file, source);
+        let tree = json!({"do": {"best": [{
+            "name": "it", "score": [{"call": "much"}], "when": [{"call": "wants", "with": 3}],
+            "all": [{"call": "plain"}, {"call": "strike"}]
+        }]}});
+        let behaviour = format!("asked_{language}.behaviour.json");
+        game.write(&behaviour, &tree.to_string());
+        let id = game
+            .engine
+            .spawn(json!({"Script": {"file": file}, "Behaviour": {"file": behaviour}}));
+        game.call(json!({"do": "pause"}));
+        for (score, expected) in [
+            (
+                0.75,
+                vec![
+                    "best Running",
+                    "it Running",
+                    "call plain Done",
+                    "call strike Running",
+                ],
+            ),
+            // What it is at counts more.
+            (0.85, vec!["best Failed", "it Failed", "call strike Failed"]),
+        ] {
+            game.step(6);
+            let thoughts = game.engine.get(id).components["Thoughts"].clone();
+            let steps = thoughts["steps"].as_array().unwrap().iter();
+            let steps: Vec<String> = steps
+                .map(|step| format!("{} {}", step["what"], step["answer"]).replace('"', ""))
+                .collect();
+            assert_eq!(steps, expected, "{language}");
+            assert_eq!(thoughts["steps"][1]["score"], json!(score), "{language}");
+        }
+    }
+}
+
 /// When a mistake shows.
 #[derive(Clone, Copy, PartialEq)]
 enum Shows {

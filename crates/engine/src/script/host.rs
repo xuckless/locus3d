@@ -14,7 +14,7 @@ use crate::character::Stance;
 use crate::ids::{Ids, owner};
 use crate::origin::{self, Origin};
 use crate::script::Project;
-use crate::{action, animation, cameras, edit, effect, graph, input, shape, signal};
+use crate::{action, animation, behaviour, cameras, edit, effect, graph, input, shape, signal};
 
 wasmtime::component::bindgen!({
     path: "src/script/script.wit",
@@ -156,6 +156,9 @@ impl wit::entities::Host for Host {
             let new = kind.over(&registry, &now, given);
             let normal = kind.normalise(&registry, &new).map_err(told)?;
             if normal != now {
+                if kind.name == "Behaviour" {
+                    behaviour::check_given(world, &normal)?;
+                }
                 if ["Animation", "AnimationGraph", "Feet", "Ragdoll"].contains(&kind.name) {
                     let mut all = kinds.capture(&registry, world.entity(entity));
                     all.insert(kind.name.into(), normal);

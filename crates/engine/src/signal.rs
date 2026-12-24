@@ -56,6 +56,20 @@ pub struct Call {
     cause: Option<usize>,
 }
 
+impl Call {
+    /// Of a function that is asked for its answer, by a Behaviour of the same entity.
+    pub fn question(of: Id, function: &str, data: &Value) -> Self {
+        Self {
+            from: of,
+            signal: String::new(),
+            target: of,
+            function: function.into(),
+            data: data.to_string(),
+            cause: None,
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct Signals {
     waiting: VecDeque<Call>,
@@ -99,6 +113,15 @@ pub fn move_targets(components: &mut Components, instance: Id) {
     let navigator = components.get_mut("Navigator");
     if let Some(goal) = navigator.and_then(|navigator| navigator.pointer_mut("/goal/Entity")) {
         *goal = json!(inner_id(instance, Id(goal.as_u64().expect("normalised"))));
+    }
+    let behaviour = components.get_mut("Behaviour");
+    let marks = behaviour.and_then(|behaviour| behaviour["marks"].as_object_mut());
+    let marks = marks
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, all)| all.as_array_mut());
+    for mark in marks.flatten() {
+        *mark = json!(inner_id(instance, Id(mark.as_u64().expect("normalised"))));
     }
 }
 

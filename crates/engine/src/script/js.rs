@@ -13,6 +13,7 @@ use super::host::Host;
 use super::js_values::{IMPORTS, ToJs, name, string};
 use super::watchdog::{BUDGET, Watchdog};
 use crate::signal::Call;
+use serde_json::Value;
 
 /// The module scripts import.
 const MODULE: &str = "locus";
@@ -255,20 +256,15 @@ impl JsProgram {
 }
 
 impl JsProgram {
-    fn run(
+    fn run<T>(
         &self,
         world: &mut World,
-        call: impl for<'s, 'i> FnOnce(&mut PinScope<'s, 'i>) -> Option<Local<'s, v8::Value>>,
-    ) -> Result<(), ScriptError> {
+        call: impl for<'s, 'i> FnOnce(&mut PinScope<'s, 'i>) -> Option<T>,
+    ) -> Result<T, ScriptError> {
         JS.with(|js| {
             let mut js = js.borrow_mut();
             js.host().enter(world);
-            let result = js.run(
-                &self.path,
-                &self.context,
-                "the script gave no answer",
-                |scope| call(scope).map(|_| ()),
-            );
+            let result = js.run(&self.path, &self.context, "the script gave no answer", call);
             js.host().leave(world);
             result
         })
@@ -282,7 +278,8 @@ impl Program for JsProgram {
             let dt = dt.to_js(scope);
             Local::new(scope, &self.pass).call(scope, this, &[dt])?;
             let mine = mine.to_vec().to_js(scope);
-            Local::new(scope, &self.tick).call(scope, this, &[mine, dt])
+            Local::new(scope, &self.tick).call(scope, this, &[mine, dt])?;
+            Some(())
         })
     }
 
@@ -290,8 +287,8 @@ impl Program for JsProgram {
         &self.functions
     }
 
-    fn receive(&mut self, world: &mut World, call: &Call) -> Result<(), ScriptError> {
-        self.run(world, |scope| {
+    fn receive(&mut self, world: &mut World, call: &Call) -> Result<Value, ScriptError> {
+        let answer = self.run(world, |scope| {
             let this = v8::undefined(scope).into();
             let module = Local::new(scope, &self.module);
             let function = export(scope, module, &call.function)?;
@@ -301,8 +298,13 @@ impl Program for JsProgram {
                 v8::json::parse(scope, data)?,
                 call.from.0.to_js(scope),
             ];
-            Local::new(scope, &function).call(scope, this, &arguments)
-        })
+            let answer = Local::new(scope, &function).call(scope, this, &arguments)?;
+            match answer.is_undefined() {
+                true => Some(String::new()),
+                false => Some(v8::json::stringify(scope, answer)?.to_rust_string_lossy(scope)),
+            }
+        })?;
+        Ok(serde_json::from_str(&answer).unwrap_or_default())
     }
 
     fn said(&mut self) -> Vec<(Level, String)> {

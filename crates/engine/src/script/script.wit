@@ -1,7 +1,7 @@
 /// Everything a script can do. Both hosts (V8 for TypeScript, Wasmtime for components) implement this one file, and
 /// `locus.js` and `sdk.rs` give it the form that scripts see. All of it but `log` works only while an export runs.
 /// An error is a sentence that says what would have worked.
-package locus:script@0.4.0;
+package locus:script@0.5.0;
 
 interface entities {
     /// An entity's lasting id, the one commands use.
@@ -126,6 +126,7 @@ world script {
     export tick: func(mine: list<u64>, dt: f32);
     /// The names `receive` takes.
     export functions: func() -> list<string>;
-    /// Calls one of its functions for a signal: `entity` is the one that hears it, `sender` the one that emitted it.
-    export receive: func(function: string, entity: u64, data: string, sender: u64);
+    /// Calls one of its functions for a signal: `entity` is the one that hears it, `sender` the one that emitted it. Or for
+    /// the Behaviour of `entity`, which is then the sender too, and takes the answer. That is JSON, null without one.
+    export receive: func(function: string, entity: u64, data: string, sender: u64) -> string;
 }
