@@ -44,7 +44,7 @@ pub fn cook_picture(_: image::RgbaImage, _: Role, _: Option<Format>) -> Result<V
 }
 
 /// To be raised with every change to what comes out for the same source.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// What a game is cooked for.
 pub struct Target {

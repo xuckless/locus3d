@@ -180,5 +180,6 @@ pub fn create(project: &Path, language: &Language, engine: &Path) -> io::Result<
         put(file, &fs::read_to_string(typings.path().join(file))?)?;
     }
     // What is in it is from here.
-    trust::Trusted::own().allow(&project)
+    trust::Trusted::own().allow(&project)?;
+    Ok(())
 }

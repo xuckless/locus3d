@@ -20,6 +20,10 @@ use bevy::math::Affine2;
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::reflect::TypeRegistry;
+use bevy::render::erased_render_asset::prepare_erased_assets;
+use bevy::render::render_asset::prepare_assets;
+use bevy::render::texture::GpuImage;
+use bevy::render::{Render, RenderApp};
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use image::imageops::FilterType;
 use image::{Rgba, RgbaImage};
@@ -42,6 +46,7 @@ use crate::model::{self, ASSETS, Looks, Model, Part};
 use crate::scene::{file_error, write_whole};
 use crate::schema::schema;
 use crate::script::{Project, inside};
+use crate::terrain::GroundMaterial;
 use crate::terrain::{Terrain, scatter};
 use crate::{execute, server, shape};
 
@@ -570,6 +575,17 @@ pub fn plugin(app: &mut App) {
         })
         .add_systems(PreUpdate, refresh.before(execute::work))
         .add_systems(PostUpdate, follow_meshes.after(AssetEventSystems));
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        // Bevy 0.20 leaves open which comes first. A material and its pictures are loaded anew in the same frame, and it
+        // would go on with the old ones if it did. Only a system can be put between two of others.
+        render.add_systems(
+            Render,
+            (|| {})
+                .after(prepare_assets::<GpuImage>)
+                .before(prepare_erased_assets::<MeshMaterial3d<StandardMaterial>>)
+                .before(prepare_erased_assets::<MeshMaterial3d<GroundMaterial>>),
+        );
+    }
 }
 
 fn lay_one(entity: EntityWorldMut) {

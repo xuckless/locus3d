@@ -9,7 +9,7 @@
 //! | Pause | starts the game, held before its first tick | holds it | nothing |
 //! | Step | refused | refused | runs the ticks |
 //! | Stop | nothing | ends the game, scene back | ends the game, scene back |
-//! | Undo, Redo, NewScene, Open, Pose, Sculpt, SetMaterial | yes | refused | refused |
+//! | Undo, Redo, NewScene, Open, Pose, Seek, Key, Sculpt, SetMaterial | yes | refused | refused |
 //! | edits | history | not history, gone at Stop | not history, gone at Stop |
 //! | Save | yes | writes the scene that Stop brings back | the same |
 //! | Live | yes | all but what the game moves | the same |
@@ -45,7 +45,8 @@ use crate::cells::{self, Store};
 use crate::edit::{self, Records};
 use crate::ids::Ids;
 use crate::{
-    TICK_HZ, action, behaviour, effect, input, interface, mind, nav, replay, saves, script, sound,
+    TICK_HZ, action, behaviour, cloth, effect, input, interface, mind, nav, replay, saves, script,
+    sound,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +86,8 @@ pub fn edit_only(command: &Command) -> bool {
             | Command::NewScene {}
             | Command::Open { .. }
             | Command::Pose { .. }
+            | Command::Seek { .. }
+            | Command::Key { .. }
             | Command::Reach { .. }
             | Command::UsePose { .. }
             | Command::SavePose { .. }
@@ -276,6 +279,7 @@ pub fn transition(world: &mut World, order: Order) -> Result<(), CommandError> {
         (_, Mode::Edit) => {
             script::end(world);
             effect::end(world);
+            cloth::end(world);
             sound::end(world);
         }
         _ => {}

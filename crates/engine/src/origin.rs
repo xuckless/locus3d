@@ -20,7 +20,7 @@ use crate::edit::History;
 use crate::feet::Footing;
 use crate::follow::Orbit;
 use crate::ids::SceneId;
-use crate::{brush, effect, jiggle, mode, ragdoll, shape, sound};
+use crate::{brush, cloth, effect, jiggle, mode, ragdoll, shape, sound};
 
 /// Where in the world the engine's zero is, in whole steps.
 #[derive(Resource, Default)]
@@ -147,6 +147,7 @@ pub fn shift(world: &mut World, to: Vec3) {
     }
     ragdoll::move_by(world, by);
     jiggle::move_by(world, by);
+    cloth::move_by(world, by);
     effect::move_by(world, by);
     sound::move_by(world, by);
     world.resource_mut::<History>().revision += 1;
@@ -222,6 +223,21 @@ pub fn out(world: &World, entity: Entity, components: &mut Components) {
         && let Some(place) = in_world(world, entity)
     {
         shape::put_translation(components, place.as_vec3());
+    }
+}
+
+/// The other way: a component of an entity, as all who are not the engine see it.
+pub fn seen(world: &World, entity: Entity, name: &str, value: Value) -> Value {
+    let mut one = Components::from([(name.to_owned(), value)]);
+    out(world, entity, &mut one);
+    one.remove(name).expect("just put in")
+}
+
+/// Where the Transform of an entity counts from, seen from the engine's zero.
+pub fn zero(world: &World, entity: Entity) -> Vec3 {
+    match is_top(world, entity) {
+        true => world.resource::<Origin>().0,
+        false => Vec3::ZERO,
     }
 }
 

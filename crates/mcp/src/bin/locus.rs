@@ -174,7 +174,8 @@ fn package(mut args: &[&str]) -> Result<(), String> {
 /// anybody the engine starts all the same, and runs none of it.
 fn ask_for_trust() -> Result<(), String> {
     let list = Trusted::own();
-    let project = env::current_dir().map_err(|error| error.to_string())?;
+    let project = env::current_dir().and_then(|project| project.canonicalize());
+    let project = project.map_err(|error| error.to_string())?;
     if list.has(&project) || !(io::stdin().is_terminal() && io::stderr().is_terminal()) {
         return Ok(());
     }
@@ -185,7 +186,10 @@ fn ask_for_trust() -> Result<(), String> {
     let mut answer = String::new();
     (io::stdin().read_line(&mut answer)).map_err(|error| error.to_string())?;
     match answer.trim().to_lowercase().as_str() {
-        "y" | "yes" => list.allow(&project).map_err(|error| error.to_string()),
+        "y" | "yes" => list
+            .allow(&project)
+            .map(|_| ())
+            .map_err(|error| error.to_string()),
         _ => Ok(()),
     }
 }
@@ -194,8 +198,8 @@ fn trust(directory: &Path, allow: bool) -> Result<(), String> {
     let list = Trusted::own();
     let at = |error: io::Error| format!("{}: {error}", directory.display());
     if allow {
-        list.allow(directory).map_err(at)?;
-        println!("allowed: {}", directory.display());
+        let real = list.allow(directory).map_err(at)?;
+        println!("allowed, with all that is in it: {}", real.display());
         return Ok(());
     }
     list.forget(directory).map_err(at)?;

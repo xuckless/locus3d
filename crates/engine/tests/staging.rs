@@ -484,11 +484,28 @@ fn a_game_is_seen_through_its_shots() {
     stage.engine.call(json!({"do": "pause"}));
     assert_eq!(step(&mut stage, 11), 20);
 
-    let bad = json!({"Shots": {"list": [{"camera": 1, "seconds": 0}]}});
-    let bad = stage
-        .engine
-        .refused(json!({"do": "spawn", "components": bad}));
-    assert!(matches!(bad, CommandError::BadValue(why) if why.contains("longer than 0")));
+    // From the camera before it, slowly at both ends, as it does each time.
+    stage.engine.call(json!({"do": "stop"}));
+    let list =
+        json!([{"camera": near, "seconds": 0.05}, {"camera": far, "seconds": 0.2, "glide": 0.1}]);
+    stage.engine.call(
+        json!({"do": "insert", "id": reel, "components": {"Shots": {"playing": true, "list": list}}}),
+    );
+    for _ in 0..2 {
+        stage.engine.call(json!({"do": "pause"}));
+        let seen = [(); 11].map(|()| step(&mut stage, 1));
+        assert_eq!(seen, [20, 20, 20, 20, 23, 30, 40, 50, 57, 60, 60]);
+        stage.engine.call(json!({"do": "stop"}));
+    }
+
+    for (shot, why) in [
+        (json!({"camera": 1, "seconds": 0}), "longer than 0"),
+        (json!({"camera": 1, "seconds": 1, "glide": 2}), "glide"),
+    ] {
+        let bad = json!({"do": "spawn", "components": {"Shots": {"list": [shot]}}});
+        let bad = stage.engine.refused(bad);
+        assert!(matches!(bad, CommandError::BadValue(text) if text.contains(why)));
+    }
 }
 
 #[test]

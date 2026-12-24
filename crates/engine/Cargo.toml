@@ -11,6 +11,10 @@ default = ["tools"]
 tools = ["dep:ash", "dep:locus-view", "dep:swc_common", "dep:swc_ts_fast_strip", "dep:wit-component", "locus-cook/cook", "wasmtime/all-arch", "wasmtime/cranelift", "wasmtime/parallel-compilation"]
 # Only so that the program of a finished game is not built with everything else.
 player = []
+# NVIDIA's DLSS as a choice of the Environment. Off, as its SDK is not free software: crates/engine/DLSS.md.
+dlss = ["bevy/dlss"]
+# Beside it, as Bevy has it: builds as if it were not there, where the SDK is not, such as for `--all-features`.
+force_disable_dlss = ["bevy/force_disable_dlss"]
 
 [[bin]]
 name = "locus-engine"
@@ -45,6 +49,7 @@ lewton.workspace = true
 locus-cook.workspace = true
 locus-project.workspace = true
 locus-protocol.workspace = true
+locus-soft.workspace = true
 locus-view = { workspace = true, optional = true }
 navmesh-rs.workspace = true
 rayon.workspace = true
@@ -67,7 +72,7 @@ pulseaudio.workspace = true
 rustix = { version = "1", features = ["process"] }
 
 # V8 has no prebuilt library for Android (TODO.md, phase 4), and its build script would fetch an NDK to make one. No phone
-# follows rays in time. Of Solari never its feature `dlss`, which is not under a permissive licence.
+# follows rays in time.
 [target.'cfg(not(target_os = "android"))'.dependencies]
 bevy = { workspace = true, features = ["bevy_solari"] }
 v8.workspace = true

@@ -163,8 +163,11 @@ pub fn role(materials: &Value, texture: usize) -> Role {
 pub fn cook(mut image: RgbaImage, role: Role, format: Option<Format>) -> Result<Vec<u8>, String> {
     let (width, height) = image.dimensions();
     match role {
-        Role::Normal { scale } if scale != 1.0 => {
-            (image.pixels_mut()).for_each(|texel| texel.0 = normal(texel.0, scale));
+        // At a scale of 1 only what is painted between the islands, which is no direction.
+        Role::Normal { scale } => {
+            let texels = image.pixels_mut();
+            (texels.filter(|texel| scale != 1.0 || texel.0[2] < 128))
+                .for_each(|texel| texel.0 = normal(texel.0, scale));
         }
         Role::Occlusion { strength } if strength != 1.0 => {
             for texel in image.pixels_mut() {
@@ -247,11 +250,49 @@ fn texels(image: &mut Image) -> impl Iterator<Item = &mut [u8; 4]> {
     levels.flat_map(|Surface { data, .. }| data.as_chunks_mut().0)
 }
 
-/// The mean of several directions is shorter than each, which would dim and flatten what is far away.
+/// The mean of several directions is shorter than each, which would dim what is far away.
 fn normal([x, y, z, a]: [u8; 4], scale: f32) -> [u8; 4] {
     let [x, y, z] = [x, y, z].map(|axis| f32::from(axis) / 127.5 - 1.0);
+    // Into the surface points nothing but the black around the islands, which would lean what is averaged with it.
+    if z <= 0.0 {
+        return [128, 128, 255, a];
+    }
     let axes = [x * scale, y * scale, z];
     let length = axes.iter().map(|axis| axis * axis).sum::<f32>().sqrt();
     let [x, y, z] = axes.map(|axis| ((axis / length.max(0.01) + 1.0) * 127.5).round() as u8);
     [x, y, z, a]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fine bumps are seen from afar as a flat surface, also at the edges of an island that has black around it.
+    #[test]
+    fn far_mips_of_fine_bumps_are_flat() {
+        let size = 64;
+        let bumps = RgbaImage::from_fn(size, size, |x, y| {
+            let lean = if (x + y) % 4 < 2 { 217 } else { 39 };
+            image::Rgba(match x < size / 2 {
+                true => [lean, 128, 217, 255],
+                false => [0, 0, 0, 255],
+            })
+        });
+        for scale in [1.0, 0.08] {
+            let cooked = cook(bumps.clone(), Role::Normal { scale }, None).unwrap();
+            let reader = ktx2::Reader::new(&cooked[..]).unwrap();
+            let lean = |level: &ktx2::Level| {
+                let texels = level.data.as_chunks::<4>().0;
+                let of = texels.iter().map(|[x, y, ..]| {
+                    let [x, y] = [x, y].map(|axis| f32::from(*axis) / 127.5 - 1.0);
+                    x.hypot(y)
+                });
+                of.fold(0.0, f32::max)
+            };
+            let levels: Vec<f32> = reader.levels().map(|level| lean(&level)).collect();
+            assert_eq!(levels.len(), 7);
+            assert!(levels[0] > 0.6 * scale, "{levels:?}");
+            assert!(levels[3..].iter().all(|lean| *lean < 0.03), "{levels:?}");
+        }
+    }
 }

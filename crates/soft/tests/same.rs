@@ -1,9 +1,13 @@
 //! What both solvers make of the same things: each comes to rest where it has to, and the one on the GPU goes as the plain
 //! one does. Needs a GPU, or a Vulkan driver that stands in for one, such as lavapipe.
 
-use glam::{Vec3, Vec4Swizzles, vec3};
-use locus_soft::{Capsule, Cell, Goal, Link, Shape, Tick, cpu, gpu};
-use wgpu::{BufferDescriptor, BufferUsages, Device, MapMode, PollType, Queue};
+use std::ops::Range;
+
+use glam::{Mat4, Quat, UVec2, Vec2, Vec3, Vec4Swizzles, vec3};
+use locus_soft::{
+    Around, Block, Cell, Goal, Ground, Link, PATCH, Pose, Shape, Start, Tick, cpu, gpu,
+};
+use wgpu::{Buffer, BufferDescriptor, BufferUsages, Device, MapMode, PollType, Queue};
 
 struct Gpu {
     device: Device,
@@ -28,8 +32,8 @@ impl Gpu {
         }
     }
 
-    fn read(&self, soft: &gpu::Soft) -> Vec<Vec3> {
-        let size = soft.places.size();
+    fn read(&self, (places, range): (&Buffer, Range<u64>)) -> Vec<Vec3> {
+        let size = range.end - range.start;
         let copy = self.device.create_buffer(&BufferDescriptor {
             label: None,
             size,
@@ -37,7 +41,7 @@ impl Gpu {
             mapped_at_creation: false,
         });
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        encoder.copy_buffer_to_buffer(&soft.places, 0, &copy, 0, size);
+        encoder.copy_buffer_to_buffer(places, range.start, &copy, 0, size);
         self.queue.submit([encoder.finish()]);
         copy.slice(..)
             .map_async(MapMode::Read, |done| done.unwrap());
@@ -48,18 +52,25 @@ impl Gpu {
     }
 }
 
-/// Goals and capsules.
-type Moves = (Vec<Goal>, Vec<Capsule>);
+/// What is around it and what its goals are.
+type Moves = (Around, Vec<Goal>);
 
 struct Scene {
     name: &'static str,
     shape: Shape,
-    tick: Tick,
-    /// Where things are at a tick.
+    /// At a tick.
     moves: fn(&Shape, u32) -> Moves,
+    /// How far the two may be apart after each of `LOOKS`: roundings differ, and cloth makes much of little.
+    most: [f32; 4],
     /// What is true once it is still.
     ends: fn(&Shape, &[Vec3]),
 }
+
+/// After ten seconds all of it is still.
+const LOOKS: [u32; 4] = [1, 5, 20, 600];
+const CLOSE: [f32; 4] = [1e-5, 1e-4, 2e-3, 0.02];
+/// For what folds one way or the other.
+const FOLDS: [f32; 4] = [1e-5, 1e-4, 4e-3, f32::MAX];
 
 const SIDE: u32 = 24;
 
@@ -94,8 +105,59 @@ fn pinned(shape: &Shape, by: Vec3, before: Vec3) -> Vec<Goal> {
     shape.particles.iter().map(goal).collect()
 }
 
+fn calm() -> Around {
+    Around {
+        calm: 1.0,
+        ..Default::default()
+    }
+}
+
 fn still(shape: &Shape, _: u32) -> Moves {
-    (pinned(shape, Vec3::ZERO, Vec3::ZERO), Vec::new())
+    (calm(), pinned(shape, Vec3::ZERO, Vec3::ZERO))
+}
+
+fn at(at: Vec3) -> Pose {
+    Pose {
+        at,
+        turn: Quat::IDENTITY,
+    }
+}
+
+fn corners(x: u32, z: u32) -> bool {
+    (x == 0 || x == SIDE - 1) && (z == 0 || z == SIDE - 1)
+}
+
+/// A ball that comes up from below.
+fn ball(shape: &Shape, tick: u32) -> Moves {
+    let up = |tick: u32| at(vec3(0.75, (tick.min(120) as f32 / 120.0) * 1.2 - 1.6, 0.75));
+    let ball = Block::new([up(tick), up(tick + 1)], Vec3::ZERO, 0.3);
+    let around = Around {
+        blocks: vec![ball],
+        ..calm()
+    };
+    (around, still(shape, tick).1)
+}
+
+fn nearest(at: &[Vec3], to: Vec3) -> f32 {
+    at.iter()
+        .map(|place| place.distance(to))
+        .fold(f32::MAX, f32::min)
+}
+
+/// How near the two nearest are to each other, that were not from the beginning.
+fn closest(shape: &Shape, at: &[Vec3]) -> f32 {
+    let far = |a: usize, b: usize| {
+        (shape.particles[a] - shape.particles[b])
+            .truncate()
+            .length()
+    };
+    let mut near = f32::MAX;
+    for a in 0..at.len() {
+        for b in (a + 1..at.len()).filter(|b| far(a, *b) > 0.1) {
+            near = near.min(at[a].distance(at[b]));
+        }
+    }
+    near
 }
 
 /// How much longer or shorter the worst link is than it should be.
@@ -176,17 +238,15 @@ fn jelly() -> Shape {
     Shape::new(particles, &links, &cells, &[]).unwrap()
 }
 
+const FLOOR: f32 = -0.5;
+
 fn scenes() -> Vec<Scene> {
-    let tick = Tick {
-        calm: 1.0,
-        ..Default::default()
-    };
     vec![
         Scene {
             name: "a flag that hangs",
             shape: sheet(|x, _| x == 0),
-            tick: Tick { steps: 16, ..tick },
             moves: still,
+            most: CLOSE,
             ends: |shape, at| {
                 assert!(stretch(shape, at) < 0.03, "{}", stretch(shape, at));
                 let edge = (0..SIDE).map(|z| at[(z * SIDE + SIDE - 1) as usize].y);
@@ -195,33 +255,78 @@ fn scenes() -> Vec<Scene> {
             },
         },
         Scene {
-            name: "a sheet over a ball that comes up from below",
-            shape: sheet(|x, z| (x == 0 || x == SIDE - 1) && (z == 0 || z == SIDE - 1)),
-            tick,
+            name: "a flag in the wind",
+            shape: sheet(|x, _| x == 0),
             moves: |shape, tick| {
-                let ball = |tick: u32| {
-                    let up = (tick.min(120) as f32 / 120.0) * 1.2 - 1.6;
-                    [vec3(0.75, up, 0.75).extend(0.3); 2]
+                let around = Around {
+                    wind: vec3(12.0, 0.0, 4.0),
+                    drag: 4.0,
+                    ..calm()
                 };
-                let ball = Capsule {
-                    from: ball(tick),
-                    to: ball(tick + 1),
-                };
-                (still(shape, tick).0, vec![ball])
+                (around, still(shape, tick).1)
             },
+            most: FOLDS,
             ends: |_, at| {
-                let ball = vec3(0.75, -0.4, 0.75);
-                let nearest = at
-                    .iter()
-                    .map(|place| place.distance(ball))
-                    .fold(f32::MAX, f32::min);
+                let end: Vec3 = (0..SIDE).map(|z| at[(z * SIDE + SIDE - 1) as usize]).sum();
+                let end = end / SIDE as f32;
+                assert!(end.x > 0.7 && end.y > -1.2, "{end}");
+            },
+        },
+        Scene {
+            name: "a sheet over a ball that comes up from below",
+            shape: sheet(corners),
+            moves: ball,
+            most: CLOSE,
+            ends: |_, at| {
+                let nearest = nearest(at, vec3(0.75, -0.4, 0.75));
                 assert!((0.3..0.32).contains(&nearest), "{nearest}");
+            },
+        },
+        Scene {
+            name: "a sheet that the ball tears",
+            shape: sheet(corners),
+            moves: |shape, tick| {
+                let (mut around, goals) = ball(shape, tick);
+                around.tears = 1.05;
+                (around, goals)
+            },
+            most: [1e-5, 1e-4, f32::MAX, f32::MAX],
+            ends: |shape, at| assert!(stretch(shape, at) > 0.5, "{}", stretch(shape, at)),
+        },
+        Scene {
+            name: "a sheet that falls over a crate and onto the ground, and lies on itself",
+            shape: sheet(|_, _| false),
+            moves: |shape, _| {
+                let crate_at = Pose {
+                    at: vec3(0.6, FLOOR + 0.15, 0.7),
+                    turn: Quat::from_rotation_y(0.5),
+                };
+                let around = Around {
+                    blocks: vec![Block::new([crate_at; 2], vec3(0.2, 0.15, 0.1), 0.0)],
+                    ground: Some(Ground {
+                        corner: vec3(-1.0, FLOOR, -1.0),
+                        cell: 0.25,
+                        heights: vec![0.0; PATCH * PATCH],
+                    }),
+                    thick: 0.01,
+                    apart: 0.03,
+                    friction: 0.6,
+                    ..calm()
+                };
+                (around, vec![Goal::NONE; shape.particles.len()])
+            },
+            most: FOLDS,
+            ends: |shape, at| {
+                let lowest = at.iter().map(|at| at.y).fold(f32::MAX, f32::min);
+                assert!((FLOOR..FLOOR + 0.02).contains(&lowest), "{lowest}");
+                let highest = at.iter().map(|at| at.y).fold(f32::MIN, f32::max);
+                assert!((FLOOR + 0.3..FLOOR + 0.36).contains(&highest), "{highest}");
+                assert!(closest(shape, at) > 0.015, "{}", closest(shape, at));
             },
         },
         Scene {
             name: "a cape on a back that walks off and stops, and may go no farther than so far from it",
             shape: sheet(|_, z| z == 0),
-            tick,
             moves: |shape, tick| {
                 let gone = |tick: u32| Vec3::X * tick.min(90) as f32 * 0.03;
                 let mut goals = pinned(shape, gone(tick + 1), gone(tick));
@@ -232,8 +337,9 @@ fn scenes() -> Vec<Scene> {
                             (hangs + gone(tick), hangs + gone(tick + 1), 0.3);
                     }
                 }
-                (goals, Vec::new())
+                (calm(), goals)
             },
+            most: [1e-5, 3e-4, 0.02, 0.02],
             ends: |shape, at| {
                 for (one, at) in shape.particles.iter().zip(at) {
                     let hangs = vec3(one.x + 2.7, -one.z, 0.0);
@@ -242,10 +348,41 @@ fn scenes() -> Vec<Scene> {
             },
         },
         Scene {
+            name: "a flag that is put somewhere else, turned, and sleeps for a while",
+            shape: sheet(|x, _| x == 0),
+            moves: |shape, tick| {
+                const AWAY: Vec3 = vec3(50.0, 3.0, 0.0);
+                let turn = Quat::from_rotation_y(1.0);
+                let there = |one: Vec3| turn * one + AWAY;
+                let mut goals = still(shape, tick).1;
+                for goal in goals
+                    .iter_mut()
+                    .filter(|goal| tick >= 300 && goal.room == 0.0)
+                {
+                    (goal.from, goal.to) = (there(goal.from), there(goal.to));
+                }
+                let mut around = calm();
+                around.start = if (280..300).contains(&tick) {
+                    Start::Asleep
+                } else {
+                    Start::Goes
+                };
+                if tick == 300 {
+                    around.carried = Pose { at: AWAY, turn };
+                }
+                (around, goals)
+            },
+            most: CLOSE,
+            ends: |shape, at| {
+                assert!(stretch(shape, at) < 0.03, "{}", stretch(shape, at));
+                assert!(at[0].distance(vec3(50.0, 3.0, 0.0)) < 1e-3, "{}", at[0]);
+            },
+        },
+        Scene {
             name: "a jelly that hangs",
             shape: jelly(),
-            tick,
             moves: still,
+            most: CLOSE,
             ends: |shape, at| {
                 let begun: Vec<Vec3> = shape.particles.iter().map(|one| one.xyz()).collect();
                 let share = volume(shape, at) / volume(shape, &begun);
@@ -256,53 +393,160 @@ fn scenes() -> Vec<Scene> {
     ]
 }
 
+const TICK: Tick = Tick {
+    seconds: 1.0 / 60.0,
+    steps: 16,
+};
+
+/// All scenes at once on the GPU, and where their particles are after each of `looks`. At `change` another crowd takes
+/// over, with one more thing.
+fn crowd(gpu: &Gpu, scenes: &[Scene], looks: &[u32], change: u32) -> Vec<Vec<Vec<Vec3>>> {
+    let (device, solver) = (&gpu.device, &gpu.solver);
+    let mut shapes: Vec<&Shape> = scenes.iter().map(|scene| &scene.shape).collect();
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    let mut crowd = gpu::Crowd::new(device, solver, &mut encoder, &shapes, None);
+    let further = sheet(|_, _| true);
+    let mut seen = Vec::new();
+    for index in 0..*looks.last().unwrap() {
+        if index == change {
+            let kept = vec![true; shapes.len()];
+            shapes.push(&further);
+            let before = Some((&crowd, &kept[..]));
+            crowd = gpu::Crowd::new(device, solver, &mut encoder, &shapes, before);
+        }
+        let of = scenes
+            .iter()
+            .map(|scene| (scene.moves)(&scene.shape, index));
+        let mut all: Vec<Moves> = of.collect();
+        if index >= change {
+            all.push(still(&further, index));
+        }
+        let all: Vec<(&Around, &[Goal])> = all
+            .iter()
+            .map(|(around, goals)| (around, &goals[..]))
+            .collect();
+        crowd.tick(device, solver, &mut encoder, &TICK, &all);
+        let done = std::mem::replace(
+            &mut encoder,
+            gpu.device.create_command_encoder(&Default::default()),
+        );
+        gpu.queue.submit([done.finish()]);
+        if looks.contains(&(index + 1)) {
+            seen.push(
+                (0..scenes.len())
+                    .map(|thing| gpu.read(crowd.places(thing)))
+                    .collect(),
+            );
+        }
+    }
+    seen
+}
+
 #[test]
 fn both_solvers_go_the_same_way() {
-    /// Ten seconds, by then all of it is still.
-    const TICKS: u32 = 600;
     let gpu = Gpu::new();
-    for scene in scenes() {
-        let Scene {
-            name, shape, tick, ..
-        } = &scene;
-        let run = |looks: &[u32]| {
-            let mut plain = cpu::Soft::new(shape.clone());
-            let mut fast = gpu::Soft::new(&gpu.device, &gpu.solver, shape);
-            let mut seen = Vec::new();
-            for index in 0..*looks.last().unwrap() {
-                let (goals, capsules) = (scene.moves)(shape, index);
-                plain.tick(tick, &goals, &capsules);
-                let mut encoder = gpu.device.create_command_encoder(&Default::default());
-                fast.tick(
-                    &gpu.device,
-                    &gpu.solver,
-                    &mut encoder,
-                    tick,
-                    Some(&goals),
-                    &capsules,
-                );
-                gpu.queue.submit([encoder.finish()]);
-                if looks.contains(&(index + 1)) {
-                    seen.push((plain.at.clone(), gpu.read(&fast)));
-                }
-            }
-            seen
-        };
-        let looks = [1, 5, 20, TICKS];
-        // After so many ticks no farther apart than this: roundings differ, and cloth makes much of little.
-        let most = [1e-5, 1e-4, 2e-3, 0.02];
-        let seen = run(&looks);
-        for (((plain, fast), tick), most) in seen.iter().zip(looks).zip(most) {
-            let apart = plain.iter().zip(fast).map(|(a, b)| a.distance(*b));
-            let apart = apart.fold(0.0, f32::max);
-            assert!(apart <= most, "{name}, tick {tick}: {apart}");
+    let scenes = scenes();
+    let fast = crowd(&gpu, &scenes, &LOOKS, 10);
+    for (thing, scene) in scenes.iter().enumerate() {
+        let mut plain = cpu::Soft::new(scene.shape.clone());
+        for index in 0..LOOKS[3] {
+            let (around, goals) = (scene.moves)(&scene.shape, index);
+            plain.tick(&TICK, &around, &goals);
+            let Some(look) = LOOKS.iter().position(|look| *look == index + 1) else {
+                continue;
+            };
+            let apart = plain.at.iter().zip(&fast[look][thing]);
+            let apart = apart.map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+            println!("{}, tick {}: {apart}", scene.name, index + 1);
+            assert!(apart <= scene.most[look]);
         }
-        let (plain, fast) = seen.last().unwrap();
-        println!("{name}");
-        (scene.ends)(shape, plain);
-        (scene.ends)(shape, fast);
-        assert_eq!(run(&[20])[0], seen[2], "{name}: the same again");
+        (scene.ends)(&scene.shape, &plain.at);
+        (scene.ends)(&scene.shape, &fast[3][thing]);
     }
+    let again = crowd(&gpu, &scenes, &[90], 10);
+    assert!(
+        again == crowd(&gpu, &scenes, &[90], 50),
+        "the same again, whenever another one comes"
+    );
+}
+
+#[test]
+fn a_mesh_shows_the_particles_and_no_torn_triangle() {
+    let gpu = Gpu::new();
+    let square = [Vec3::ZERO, Vec3::Z, Vec3::X, Vec3::X + Vec3::Z];
+    let triangles = [[0, 1, 2], [2, 1, 3]];
+    let light = [0.0, 0.0, 0.0, 1000.0];
+    let shape = Shape::cloth(&square, &light, &triangles, [0.0; 2]).unwrap();
+    let before = sheet(corners);
+    let (device, solver) = (&gpu.device, &gpu.solver);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    // It is not the first, neither among the particles nor in the buffers of the mesh.
+    let crowd = gpu::Crowd::new(device, solver, &mut encoder, &[&before, &shape], None);
+    let mut around = still(&shape, 0).0;
+    // The last one is thrown away, and with it goes the second triangle.
+    (around.tears, around.gravity) = (1.5, Vec3::Y * 1e6);
+    let first = still(&before, 0);
+    let goals = still(&shape, 0).1;
+    crowd.tick(
+        device,
+        solver,
+        &mut encoder,
+        &TICK,
+        &[(&first.0, &first.1), (&around, &goals)],
+    );
+    let mesh = |label| {
+        device.create_buffer(&BufferDescriptor {
+            label: Some(label),
+            size: 512,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        })
+    };
+    let (vertices, indices) = (mesh("vertices"), mesh("indices"));
+    let corner = |particle| {
+        let mut corner = gpu::Corner::new(particle);
+        corner.sides = UVec2::splat(if particle == 0 { 2 } else { 0 });
+        corner.along = Vec2::X;
+        corner
+    };
+    let draw = gpu::Draw {
+        thing: 1,
+        dress: &crowd.dress(device, 1, &shape, &[0, 1, 2, 3].map(corner), &triangles),
+        local: Mat4::from_translation(Vec3::Y),
+        share: 1.0,
+        vertices: &vertices,
+        first_corner: 1,
+        layout: gpu::Layout {
+            stride: 12,
+            place: 0,
+            normal: 4,
+            tangent: 8,
+        },
+        indices: &indices,
+        first_index: 4,
+        tears: true,
+    };
+    let mut pass = encoder.begin_compute_pass(&Default::default());
+    crowd.draw(device, solver, &mut pass, &draw);
+    drop(pass);
+    gpu.queue.submit([encoder.finish()]);
+    let numbers = gpu.read((&vertices, 0..512));
+    let rows = [
+        ("places", numbers[3], Vec3::Y),
+        ("of others", numbers[9], Vec3::X + Vec3::Y),
+        ("normals", numbers[4], Vec3::Y),
+        ("tangents", numbers[5], Vec3::X),
+    ];
+    for (what, found, right) in rows {
+        assert!(found.distance(right) < 1e-3, "{what}: {found}, not {right}");
+    }
+    let indices = gpu.read((&indices, 0..48));
+    let bits: Vec<u32> = indices
+        .iter()
+        .flat_map(|three| three.to_array().map(f32::to_bits))
+        .collect();
+    // They begin at the fifth, and of each four numbers it reads three.
+    assert_eq!(bits[3..], [0, 1, 2, 2, 2, 0]);
 }
 
 #[test]

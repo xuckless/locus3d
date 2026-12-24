@@ -29,6 +29,7 @@ use crate::shape;
 use crate::signal;
 use crate::sound;
 use crate::terrain::{self, Squares};
+use crate::timeline;
 
 /// Whether the files are there and right that a component names.
 type Check = fn(&TypeRegistry, &Path, &Components) -> Result<(), String>;
@@ -400,6 +401,18 @@ impl Draft<'_> {
             let Project(project) = self.world.resource();
             material::check(self.registry, self.templates, project, &record.components)
                 .map_err(CommandError::BadValue)?;
+        }
+        let moves = |record: &Record| record.components.get("Timeline").cloned();
+        if let Some(timeline) = moves(&record)
+            && was.as_ref().and_then(moves).as_ref() != Some(&timeline)
+        {
+            timeline::check(self.kinds, self.registry, &timeline, |id, component| {
+                let mut of = match self.changed.get(&id) {
+                    Some(changed) => changed.clone()?,
+                    None => self.record(id).ok()?,
+                };
+                of.components.remove(component)
+            })?;
         }
         for (component, check) in [
             ("Effect", effect::check as Check),

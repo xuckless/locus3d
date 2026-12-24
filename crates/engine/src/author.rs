@@ -15,6 +15,8 @@ use locus_protocol::{CommandError, Components};
 use serde::de::{DeserializeSeed, Error};
 use serde_json::Value;
 
+use crate::origin;
+
 type Check = Box<dyn Fn(&mut dyn Reflect) -> Result<(), String> + Send + Sync>;
 
 /// One authored component type.
@@ -167,6 +169,39 @@ impl Kind {
     pub fn normalise(&self, registry: &TypeRegistry, json: &Value) -> Result<Value, CommandError> {
         let value = self.read(registry, json)?;
         Ok(to_json(registry, value.as_partial_reflect()))
+    }
+
+    /// The field at `path`.
+    pub fn get(
+        &self,
+        registry: &TypeRegistry,
+        json: &Value,
+        path: &str,
+    ) -> Result<Value, CommandError> {
+        let component = self.read(registry, json)?;
+        let field = component
+            .reflect_path(path)
+            .map_err(|error| self.misfit(registry, &format!("no field at {path:?}: {error}")))?;
+        Ok(to_json(registry, field))
+    }
+
+    /// Gives an entity this one, with its places in the world.
+    pub fn put(
+        &self,
+        registry: &TypeRegistry,
+        world: &mut World,
+        entity: Entity,
+        json: &Value,
+    ) -> Result<(), CommandError> {
+        let here = origin::given(world, entity, self.name, json);
+        let value = self.read(registry, &here)?;
+        component_of(registry, self.type_id).insert(
+            &mut world.entity_mut(entity),
+            value.as_partial_reflect(),
+            registry,
+        );
+        world.flush();
+        Ok(())
     }
 
     /// `json` with the field at `path` replaced.

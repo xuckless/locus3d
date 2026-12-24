@@ -50,7 +50,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Rigs from Blender: a Rigify character arrives as its deform bones, within 0.04 mm of Blender's; every action by name, shape keys, constraints baked
 - [x] Nodes that glTF can't express baked to textures. OpenPBR/MaterialX when a material needs it (`blender/README.md`)
 - [x] Physics from Blender: colliders, masses and joint limits on bones. The limits wait for the ragdoll
-- [ ] Vertex masks, for the cloth of phase 5
+- [x] Vertex masks, for the cloth of phase 5: the pin group of a Cloth modifier or a vertex group named Pin
 
 **Exit:** save in Blender, see it in the running game.
 
@@ -100,6 +100,9 @@ Begun: terrain and sky (branch `world`).
 - [ ] Meshlets on the desktop, made by the cooker, for models of millions of triangles
 - [x] Ray tracing on the desktop, as the choice `rays` of an `Environment`, plain where the GPU can't: light that bounces and reflections. `bevy_solari` holds what the rays meet; following them, with the lamps, and the denoiser are ours (`crates/engine/src/rays/`), as Solari's own light knows no lamps, needs a denoiser and would leave figures out. About 1.5 ms on an RTX 5060 at 1920 by 1080 in a room
 - [ ] Rays, further: figures get bounced light and throw none, and are not in mirrors; leaves count as whole cards; what is farther than 120 m is met by no ray; a mirror in motion blurs; the sun's shadows still come from its map
+- [x] `upscaling` in an `Environment`: the scene drawn smaller and made large again, in the plain way on every GPU
+- [ ] DLSS (`crates/engine/DLSS.md`), behind the feature `dlss`: written and run against a stand-in, not yet with NVIDIA's SDK. Then its ray reconstruction as a denoiser for `rays`, which needs what is seen in mirrors to be told apart: its colour, normal and motion
+- [ ] DLSS 5, neural rendering, when it is public: it will ask for the colour, motion vectors, a mask of where it may paint and how strongly
 - [x] Android, plain raster (`locus package --target android`): an APK of a project without Gradle, its files unpacked on the first start; textures in ASTC; a lighter `Environment`; a stick and turning by touch; Rust scripts compiled when it is packed. Terrain in tiles with its ground cooked, a `Navigator`, an animated model and a ragdoll run there too. The library is 106 MB, and 38 MB when it is sent. Seen in an emulator on a desktop's GPU (`tools/android-check.sh`), never on a phone
 - [ ] Android on a real phone: the drivers of Adreno and Mali, how fast and how warm, whether multisampled edges cost as little as they should, notches, sound. No gamepads: gilrs has none there. When Android ends the activity, as for a new theme, the game ends too and has to be started again
 - [ ] TypeScript on Android. Until then a script says that it can't run. Two ways, of which the first is recommended:
@@ -109,10 +112,11 @@ Begun: terrain and sky (branch `world`).
 ## Phase 5: Simulation and effects
 
 - [x] GPU solver (XPBD), in ticks, with the CPU as its measure in tests: distance, bend, volume and pins; the same input settles in the same way (`crates/soft`)
-- [ ] Cloth: capes, skirts, flags; pinned by a vertex mask from Blender; against bone colliders, the world and itself; wind; torn when asked
+- [x] Cloth: capes, skirts, flags; pinned by a vertex mask from Blender; against bone colliders, the world and itself; wind; torn when asked
+- [ ] Cloth against the walls of solid models, and one cloth against another; its cost in a crowd
 - [ ] Hair: strands from Blender's hair curves, guides simulated and the rest following; drawn as strands with their own light, as cards or a mesh far away and on Android
 - [x] Jiggle: chains of bones for ponytails, tails, ears and scarves, by the component `Jiggle`, on the CPU, for any rig; they keep off the body and the ground
-- [ ] Jiggle asleep when it is still or nobody sees it, and set up in the editor by a click on a bone
+- [ ] Jiggle set up in the editor by a click on a bone
 - [ ] All three: set up in the editor and by commands, asleep when still or unseen, whole after a teleport, and together with the ragdoll
 - [x] Particles as files (`.effect.json`, on Hanabi): sparks, dust, smoke, fire and the trail of a weapon, by the component `Effect` or once by `burst`; on the ground, lit by the sun and the sky; the same in every run, but for the order in which clouds cover each other
 - [ ] Particles that point lights and shadow maps light, that haze covers, and that walls stop as well as the ground
@@ -128,7 +132,7 @@ Begun: terrain and sky (branch `world`).
 - [x] Behaviour as files: trees and utility scores, with actions and conditions in scripts; what an NPC thinks can be read by a command and seen in the editor; the same in every run
 - [ ] Local models, in a process of their own, never waited for by a tick: dialogue as a stream, choosing among actions that exist, vision; answers recorded, so that a playtest repeats without a model; works without any model, and none is shipped or fetched unasked. Built and tested with a stand-in that answers from a file, and llama.cpp's server as far as it goes without a model (b13683: it starts, takes our key only, and says why a file is no model). Not tested, as no model is there: that a real one loads and streams, keeps to the grammar of its choices, takes a picture, stops when nobody listens, and what it takes of memory beside a game. On Android there are only recorded answers yet
 - [x] Staging, after ArtCraft's idea and without its code, which is for Three.js: limbs that reach, poses as files, mirrored and in part; sockets where the pieces of a kit meet, steps for the gizmo, things put down on what is below, a scene file made of what was put together; looking through a camera, framing by the kind of shot, and `Shots` that cut between cameras. In the editor and by commands
-- [ ] Staging, further: cameras that glide from shot to shot, and a timeline with keys
+- [x] Staging, further: cameras that glide from shot to shot, and a `Timeline` with keys for any field of any entity, to the tick; in the editor its panel, where a moment is looked at and what is moved in it gets keys
 - [ ] Text or image to 3D mesh and textures through the cooker, behind a provider interface
 
 ## Phase 7: Ship 1.0

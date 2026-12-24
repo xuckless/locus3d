@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use locus_protocol::{Amount, Command, CommandError, Components, Id, Level, Reply};
 use serde_json::Value;
 
-use crate::author::{Authored, component_of};
+use crate::author::Authored;
 use crate::character::Stance;
 use crate::ids::{Ids, owner};
 use crate::origin::{self, Origin};
@@ -112,21 +112,6 @@ fn components(json: &str) -> Outcome<Components> {
         .map_err(|error| format!("components are given as an object by type name: {error}"))
 }
 
-/// A component as scripts see it.
-fn in_world(world: &World, entity: Entity, name: &str, value: Value) -> Value {
-    let mut one = Components::from([(name.to_owned(), value)]);
-    origin::out(world, entity, &mut one);
-    one.remove(name).expect("just put in")
-}
-
-/// Where the Transform of an entity counts from, seen from the engine's zero.
-fn zero(world: &World, entity: Entity) -> Vec3 {
-    match world.get::<ChildOf>(entity) {
-        Some(_) => Vec3::ZERO,
-        None => world.resource::<Origin>().0,
-    }
-}
-
 impl wit::entities::Host for Host {
     fn query(&mut self, with: Vec<String>, without: Vec<String>) -> Outcome<Vec<u64>> {
         let found = edit::find(self.world()?, &with, &without).map_err(told)?;
@@ -140,7 +125,7 @@ impl wit::entities::Host for Host {
         let kind = world.resource::<Authored>().find(&component);
         let kind = kind.map_err(told)?;
         let value = kind.capture(&registry, world.entity(entity));
-        Ok(value.map(|value| in_world(world, entity, kind.name, value).to_string()))
+        Ok(value.map(|value| origin::seen(world, entity, kind.name, value).to_string()))
     }
 
     /// Straight into the world, unlike the other changes: this is what games do most.
@@ -155,7 +140,7 @@ impl wit::entities::Host for Host {
             let now = kind
                 .capture(&registry, world.entity(entity))
                 .ok_or_else(|| told(CommandError::NoComponent(kind.name.into())))?;
-            let now = in_world(world, entity, kind.name, now);
+            let now = origin::seen(world, entity, kind.name, now);
             let new = kind.over(&registry, &now, given);
             let normal = kind.normalise(&registry, &new).map_err(told)?;
             if normal != now {
@@ -165,17 +150,10 @@ impl wit::entities::Host for Host {
                 if ["Animation", "AnimationGraph", "Feet", "Jiggle", "Ragdoll"].contains(&kind.name)
                 {
                     let mut all = kinds.capture(&registry, world.entity(entity));
-                    all.insert(kind.name.into(), normal);
+                    all.insert(kind.name.into(), normal.clone());
                     animation::check(world.resource(), &world.resource::<Project>().0, &all)?;
                 }
-                let new = origin::given(world, entity, kind.name, &new);
-                let value = kind.read(&registry, &new).map_err(told)?;
-                component_of(&registry, kind.type_id).insert(
-                    &mut world.entity_mut(entity),
-                    value.as_partial_reflect(),
-                    &registry,
-                );
-                world.flush();
+                kind.put(&registry, world, entity, &normal).map_err(told)?;
             }
             Ok(())
         })
@@ -221,7 +199,7 @@ impl wit::entities::Host for Host {
             let entity = entity(world, id)?;
             let transform = world.get::<Transform>(entity);
             let transform = transform.ok_or_else(|| format!("entity {id} has no Transform"))?;
-            numbers.extend((transform.translation + zero(world, entity)).to_array());
+            numbers.extend((transform.translation + origin::zero(world, entity)).to_array());
             numbers.extend(transform.rotation.to_array());
             numbers.extend(transform.scale.to_array());
         }
@@ -251,7 +229,7 @@ impl wit::entities::Host for Host {
             };
             shape::check_transform(&mut value)
                 .map_err(|error| format!("the Transform of entity {id}: {error}"))?;
-            value.translation -= zero(world, entity);
+            value.translation -= origin::zero(world, entity);
             *(world.get_mut::<Transform>(entity))
                 .ok_or_else(|| format!("entity {id} has no Transform"))? = value;
         }
