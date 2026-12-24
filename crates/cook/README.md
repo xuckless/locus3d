@@ -25,7 +25,7 @@ The pictures of a material file (`crates/engine/src/material.rs`) are cooked the
 | Bones | Each mesh gets a skin of the bones that move it, and not of all that the figure has |
 | Figures | All that hangs on one skin, as one more mesh of 3000 triangles at most, for a source of twice that or more: without what nobody sees, with the pictures' colours on its corners, and small bones moved by the one above. The engine shows it in place of all the parts from where it is less than 0.7 pixels off: about 40 m for a person at 1080p. `BLEND` materials are not on it, nor shapes such as a smile |
 
-For cells that are away the engine asks for a model as something that stands still (`far::Still`): meshes of 3000 triangles at most and fewer, with the pictures' colours on their corners, and, if it is mostly leaves or has more than 300 triangles, pictures of its four sides. That is not kept, as it takes less time than reading a cooked model.
+For cells that are away the engine asks for a model as something that stands still (`far::Still`): meshes of 3000 triangles at most and fewer, with the pictures' colours on their corners, and, if it is mostly leaves or has more than 300 triangles, pictures of its four sides. That is not kept, but made again in each run.
 
 Encoders: BC7F from Basis Universal is better at normals than bc7e, the ISPC one (41 dB against 37), and worse at colours where neither can be told from the source (54 against 57). It takes half the time or less, and is built from source where bc7e comes prebuilt. For ASTC, astcenc.
 

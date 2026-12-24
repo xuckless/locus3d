@@ -1,6 +1,6 @@
 //! Cells that are not there, as one sees them from far away: the ground, and what stands on it, as one mesh each, with fewer
 //! triangles the farther it is. So the land goes on where what is loaded ends. They are made beside the game from what the
-//! cells hold, a few milliseconds each, and kept nowhere. Nobody but the eye knows of them. Hierarchical levels of detail,
+//! cells hold, and kept nowhere. Nobody but the eye knows of them. Hierarchical levels of detail,
 //! as Unreal's World Partition has them.
 
 use std::collections::BTreeMap;
