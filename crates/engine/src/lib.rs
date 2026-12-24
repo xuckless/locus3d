@@ -34,6 +34,7 @@ pub mod jiggle;
 pub mod kit;
 pub mod levels;
 mod look;
+pub mod making;
 pub mod material;
 pub mod mind;
 mod mode;
@@ -46,6 +47,7 @@ mod picture;
 pub mod player;
 mod pointer;
 pub mod preview;
+mod program;
 pub mod ragdoll;
 #[cfg(not(target_os = "android"))]
 mod rays;
@@ -266,6 +268,7 @@ impl Plugin for EnginePlugin {
                     senses::plugin,
                     behaviour::plugin,
                     mind::plugin,
+                    making::plugin,
                 ),
                 execute::plugin,
                 (script::plugin, trust::plugin, saves::plugin, replay::plugin),

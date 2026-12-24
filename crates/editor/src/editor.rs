@@ -815,7 +815,7 @@ pub fn warn(why: &str, window: &mut Window, cx: &mut App) {
 }
 
 /// Overlays fail only in a window without `Root`, which ours has.
-fn report(result: Result<(), parallax::widgets::Error>) {
+pub fn report(result: Result<(), parallax::widgets::Error>) {
     if let Err(error) = result {
         log::error!("{error}");
     }

@@ -102,6 +102,7 @@ pub fn edit_only(command: &Command) -> bool {
             | Command::Record { .. }
             | Command::Replay { .. }
             | Command::UseAnswers { .. }
+            | Command::MakeModel { .. }
     )
 }
 

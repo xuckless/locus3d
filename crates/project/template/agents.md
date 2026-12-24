@@ -272,6 +272,14 @@ A `Persona` has a language model speak and choose for its entity: `{"Persona": {
 - `mind.json` for work and tests without a model: `{"stand_in": "answers.json"}`, and that file: `{"answers": [{"to": "key", "say": "What key?"}, {"to": "", "say": "Move along."}]}`; the first whose `to` is in the text is taken. For a model of your own, a GGUF file run by llama.cpp: `{"llama": {"model": "/path/model.gguf", "vision": "/path/mmproj.gguf"}}`. The program is not the project's to name: the person who runs the engine names `llama-server` in the variable `LOCUS_LLAMA_SERVER`, by its whole path, outside of any project. Nothing is ever fetched. Trust a model file from a stranger as little as any other file.
 - A model answers when it can, so a playtest needs a recording: `{"do": "use_answers", "from": {"record": "talk.answers.jsonl"}}` before `pause`, and before each step that is to hear an answer `{"do": "questions", "wait": true}`. With `{"recorded": "talk.answers.jsonl"}` the same playtest then repeats to the tick, without the model. After a change of what is asked, record it anew.
 
+## Models from words or pictures
+
+`{"do": "make_model", "file": "models/crate.glb", "text": "An old wooden crate"}` has one made, also from a picture: `"image": "assets/sketches/crate.png"`, a path in the project. It is done in the background, one after the other, and may take minutes. `{"do": "models_made", "wait": true}` answers when none is under way any more, or after a minute: ask again while one is `waiting` or `working`. When it is `done`, use it as any other: `{"Model": "models/crate.glb"}`. It has been through the cooker by then, so it can be loaded; `look` at it and take a `screenshot`, as it may be of another size than you want, or look to another side. `stop_making` ends one, or forgets one that `failed`.
+
+- `models/crate.licence.txt`, beside it, says from what and by whom it was made, and its licence where the maker gives one. If it says "Not known", tell the person before the game goes to others.
+- What makes them is a program on this machine, which the person names in the variable `LOCUS_GENERATOR` by its whole path, outside of any project. There is none at first, and none is fetched; `models_made` says so in `error`. It gets one line of JSON on its input, `{"text": "…", "image": null, "model": "/…/model.glb", "licence": "/…/licence.txt"}`, writes the .glb with its textures in it to `model` and, if it knows it, the licence as text to `licence`, and ends with 0. A shell script around such a program starts it by `exec`, so that it ends with the engine. What it prints is in `.locus/generator.log`.
+- `generator.json` for work and tests without one: `{"stand_in": "made.json"}`, and that file: `{"models": [{"to": "crate", "model": "assets/models/box.glb", "licence": "MIT-0"}]}`; the first whose `to` is in the text is taken.
+
 ## Scripts
 
 {guide}

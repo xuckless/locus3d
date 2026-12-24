@@ -29,8 +29,8 @@ use crate::terrain::{Along, patches};
 use crate::timeline::{self, Keyed, Shown};
 use crate::{
     TICK_HZ, action, brush, cameras, cells, data_file, effect, environment, gizmo, input, instance,
-    interface, kit, material, mind, model, nav, pointer, preview, replay, saves, script, signal,
-    sound, terrain, trust, words,
+    interface, kit, making, material, mind, model, nav, pointer, preview, replay, saves, script,
+    signal, sound, terrain, trust, words,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -204,6 +204,7 @@ fn waits(world: &mut World, command: &Command) -> bool {
         }
         Command::Preview { file } => !preview::ready(world, file),
         Command::Questions { wait } => *wait && mind::waits(world),
+        Command::ModelsMade { wait } => *wait && making::waits(world),
         // Else the same question would have another answer a moment later.
         Command::Query { .. } => cells::are_coming(world),
         Command::Sculpt { id, .. } | Command::SplitTerrain { id, .. } => {
@@ -513,6 +514,9 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         }
         Command::Ask { id, question } => done(mind::ask(world, id, question).map(drop)),
         Command::Questions { .. } => Ok(Reply::Questions(mind::list(world))),
+        Command::MakeModel { file, text, image } => done(making::make(world, file, text, image)),
+        Command::ModelsMade { .. } => Ok(Reply::ModelsMade(making::list(world))),
+        Command::StopMaking { file } => done(making::stop(world, &file)),
         Command::UseAnswers { from } => done(mind::use_answers(world, from)),
         Command::Emit { id, signal, data } => done(signal::emit(world, id, &signal, |_| data)),
         Command::Query {
@@ -655,6 +659,9 @@ fn only_looks(command: &Command) -> bool {
             | Command::Emit { .. }
             | Command::Ask { .. }
             | Command::Questions { .. }
+            | Command::MakeModel { .. }
+            | Command::ModelsMade { .. }
+            | Command::StopMaking { .. }
             | Command::UseAnswers { .. }
             | Command::Actions {}
             | Command::UseContext { .. }

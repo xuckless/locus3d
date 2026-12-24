@@ -69,7 +69,7 @@ wgpu.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 pulseaudio.workspace = true
 
-[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+[target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["process"] }
 
 # V8 has no prebuilt library for Android (TODO.md, phase 4), and its build script would fetch an NDK to make one. No phone

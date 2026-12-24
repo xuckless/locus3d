@@ -219,6 +219,21 @@ pub fn new_material(within: &Path) -> PathBuf {
     free.expect("the names don't end")
 }
 
+/// What a new model of these words would be called in a folder.
+pub fn new_model(within: &Path, words: &str) -> String {
+    // Enough to tell it by.
+    let mut name = words.to_lowercase();
+    name.retain(|letter| letter.is_alphanumeric() || letter.is_whitespace());
+    let words: Vec<&str> = name.split_whitespace().take(4).collect();
+    let name = match words.is_empty() {
+        true => "model".into(),
+        false => words.join(" "),
+    };
+    let mut names = names(&name).map(|name| format!("{name}.glb"));
+    let free = names.find(|name| !within.join(name).exists());
+    free.expect("the names don't end")
+}
+
 /// Makes a folder of a name that is free.
 pub fn new_folder(within: &Path) -> io::Result<PathBuf> {
     for path in names("New Folder").map(|name| within.join(name)) {
@@ -275,6 +290,22 @@ mod tests {
                 File::new(file.into()).title(),
                 (title.0.into(), title.1.into())
             );
+        }
+    }
+
+    #[test]
+    fn a_new_model_is_called_by_its_words() {
+        let at = tempfile::tempdir().unwrap();
+        fs::write(at.path().join("a crate.glb"), "").unwrap();
+        for (words, name) in [
+            (
+                "An old, wooden CRATE with corners",
+                "an old wooden crate.glb",
+            ),
+            ("a crate", "a crate 2.glb"),
+            ("../..", "model.glb"),
+        ] {
+            assert_eq!(new_model(at.path(), words), name);
         }
     }
 

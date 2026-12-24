@@ -351,6 +351,28 @@ pub enum Command {
         #[serde(default)]
         wait: bool,
     },
+    /// Have a model made from words or a picture, by a program on this machine that the person who owns it named; nothing
+    /// is fetched and nothing paid. It takes from seconds to minutes, in the background: use models_made to learn when it
+    /// is there. It goes through the cooker, and a file beside it, .licence.txt, says how it was made and what may be done
+    /// with it.
+    MakeModel {
+        /// Where it goes, by its path in the project's assets, such as "models/crate.glb". There is no such file yet.
+        file: String,
+        /// What it is. May be empty where the image says it all.
+        #[serde(default)]
+        text: String,
+        /// A picture of it, by its path in the project's directory, such as "assets/sketches/crate.png".
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image: Option<String>,
+    },
+    /// Tell who makes models here, and what became of those that make_model asked for since the engine was started.
+    ModelsMade {
+        /// Until none is under way any more, but for a minute at most: then ask again.
+        #[serde(default)]
+        wait: bool,
+    },
+    /// Stop the making of a model, or forget one that failed or is done. No file is deleted.
+    StopMaking { file: String },
     /// Say where the answers of the games to come are from: "model", {"record": "talk.answers.jsonl"}, which is the model
     /// too and writes down what it says and in which tick, or {"recorded": "talk.answers.jsonl"}, which needs no model
     /// and has a playtest repeat to the tick.
@@ -665,6 +687,44 @@ pub struct Questions {
     pub answers: Answers,
     /// The oldest first.
     pub open: Vec<Open>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ModelsMade {
+    /// None: there is nothing that makes models, and `error` says why.
+    pub maker: Option<String>,
+    pub error: Option<String>,
+    /// In the order they were asked for.
+    pub models: Vec<Made>,
+}
+
+/// A model that was asked for by words or a picture.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Made {
+    pub file: String,
+    pub text: String,
+    pub image: Option<String>,
+    pub state: MadeState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MadeState {
+    /// For those before it: they are made one after the other.
+    Waiting,
+    Working,
+    /// It is gone from the list as soon as it has stopped.
+    Stopping,
+    Done,
+    /// Why.
+    Failed(String),
+}
+
+impl MadeState {
+    /// Whether something is still to come of it.
+    pub fn is_open(&self) -> bool {
+        matches!(self, Self::Waiting | Self::Working | Self::Stopping)
+    }
 }
 
 /// A question that has no whole answer yet.
@@ -1211,6 +1271,7 @@ pub enum Reply {
     Path(Path),
     Actions(Actions),
     Questions(Questions),
+    ModelsMade(ModelsMade),
     Interface(Interface),
     /// How far the end of a limb is from where it was to go, in metres.
     Reached(f32),

@@ -176,6 +176,13 @@ fn every_command_in_every_mode() {
         ),
         (json!({"do": "questions"}), ALWAYS),
         (json!({"do": "use_answers", "from": "model"}), EDIT),
+        // There is nothing here that makes models, and none was asked for.
+        (
+            json!({"do": "make_model", "file": "a.glb", "text": "A crate"}),
+            EDIT,
+        ),
+        (json!({"do": "models_made"}), ALWAYS),
+        (json!({"do": "stop_making", "file": "a.glb"}), ALWAYS),
         (
             json!({"do": "ask", "id": 0, "question": {"text": "Who is there?"}}),
             [false, true, true],
@@ -216,7 +223,9 @@ fn every_command_in_every_mode() {
         (json!({"do": "quit"}), ALWAYS),
     ];
     // These are refused for reasons of their own where they are possible.
-    const REFUSED: [&str; 12] = [
+    const REFUSED: [&str; 14] = [
+        "make_model",
+        "stop_making",
         "press",
         "screenshot",
         "focus",

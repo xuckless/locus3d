@@ -136,7 +136,8 @@ Begun: terrain and sky (branch `world`).
 - [ ] Local models, in a process of their own, never waited for by a tick: dialogue as a stream, choosing among actions that exist, vision; answers recorded, so that a playtest repeats without a model; works without any model, and none is shipped or fetched unasked. Built and tested with a stand-in that answers from a file, and llama.cpp's server as far as it goes without a model (b13683: it starts, takes our key only, and says why a file is no model). Not tested, as no model is there: that a real one loads and streams, keeps to the grammar of its choices, takes a picture, stops when nobody listens, and what it takes of memory beside a game. On Android there are only recorded answers yet
 - [x] Staging, after ArtCraft's idea and without its code, which is for Three.js: limbs that reach, poses as files, mirrored and in part; sockets where the pieces of a kit meet, steps for the gizmo, things put down on what is below, a scene file made of what was put together; looking through a camera, framing by the kind of shot, and `Shots` that cut between cameras. In the editor and by commands
 - [x] Staging, further: cameras that glide from shot to shot, and a `Timeline` with keys for any field of any entity, to the tick; in the editor its panel, where a moment is looked at and what is moved in it gets keys
-- [ ] Text or image to 3D mesh and textures through the cooker, behind a provider interface
+- [x] Text or image to 3D mesh and textures through the cooker, behind a provider interface: `make_model`, and in the editor's asset browser. The provider is a program of the person's own, named by `LOCUS_GENERATOR`, or a stand-in. The licence is noted beside each model
+- [ ] The same with a real generator, which none has tried yet: how long it takes, what it takes of memory beside the engine, and whether size and direction of its models need mending
 
 ## Phase 7: Ship 1.0
 

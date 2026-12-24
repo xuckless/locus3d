@@ -9,7 +9,7 @@ use std::{
 };
 
 use image::{Frame, ImageReader, RgbaImage, imageops};
-use locus_protocol::{Command, Reply};
+use locus_protocol::{Command, Made, Reply};
 use parallax::{
     gpui::{Point, RenderImage, img},
     icons::icon,
@@ -27,6 +27,7 @@ use crate::{
     actions::{Act, Do},
     files::{self, File, Kind, Listing},
     look::{FIELD, ICON, INNER, LARGE_ICON, PICTURE, SMALL_ICON, TILE, Tone, WORDS},
+    making,
     model::{Model, Refused},
     panel::{bar, carried, dock_panel, empty, small_field, small_search},
     project,
@@ -39,12 +40,14 @@ const LOOK: Duration = Duration::from_secs(1);
 const CALM: Duration = Duration::from_secs(2);
 /// The most pixels a thumbnail has on a side, for screens of twice the density.
 const THUMBNAIL: u32 = 112;
-/// The row of a file's menu that only texts have.
+/// The rows of a file's menu that not all have: only texts, and only images.
 const EXTERNAL: &str = "Open in External Editor";
+const FROM_IMAGE: &str = "Make a Model from It";
 
 /// The buttons that make something in the folder that is shown.
 type Make = fn(&mut Assets, &mut Window, &mut Context<Assets>);
-const NEW: [(&str, &str, Make); 2] = [
+const NEW: [(&str, &str, Make); 3] = [
+    ("Make a Model from Words", "sparkles", Assets::make_model),
     ("New Material", "palette", Assets::new_material),
     ("New Folder", "folder-plus", Assets::new_folder),
 ];
@@ -90,6 +93,8 @@ pub struct Assets {
     selected: Option<PathBuf>,
     renaming: Option<Renaming>,
     thumbnails: HashMap<PathBuf, Thumbnail>,
+    /// The models that the engine was asked to make.
+    made: Vec<Made>,
     /// Whether thumbnails are being made, one after the other.
     drawing: bool,
     focus: FocusHandle,
@@ -122,8 +127,23 @@ impl Assets {
                     .background_executor()
                     .spawn(async move { files::scan(&project) });
                 let listing = scan.await;
+                let asked = assets.update(cx, |assets, cx| {
+                    let asked = Command::ModelsMade { wait: false };
+                    assets.model.read(cx).quietly(asked, None)
+                });
+                let Ok(asked) = asked else {
+                    return;
+                };
+                let made = match asked.await {
+                    Some(Ok(Reply::ModelsMade(made))) => made.models,
+                    _ => Vec::new(),
+                };
                 let seen = assets.update(cx, |assets, cx| {
                     assets.saw(listing, cx);
+                    if assets.made != made {
+                        assets.made = made;
+                        cx.notify();
+                    }
                     // The engine may have come up since.
                     assets.draw(cx);
                 });
@@ -141,6 +161,7 @@ impl Assets {
             selected: None,
             renaming: None,
             thumbnails: HashMap::new(),
+            made: Vec::new(),
             drawing: false,
             focus: cx.focus_handle(),
         }
@@ -305,6 +326,10 @@ impl Assets {
         cx.notify();
     }
 
+    fn make_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        making::ask(&self.model, &self.folder, None, window, cx);
+    }
+
     fn new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let project = self.model.read(cx).project.clone();
         match files::new_folder(&project.join(&self.folder)) {
@@ -396,13 +421,17 @@ impl Assets {
 
     fn menu(&self, file: &File, cx: &mut Context<Self>) -> Vec<MenuItem> {
         type Does = fn(&mut Assets, &File, &mut Window, &mut Context<Assets>);
-        let rows: [(&str, &str, Does); 7] = [
+        let rows: [(&str, &str, Does); 8] = [
             ("Open", "file-input", |assets, file, window, cx| {
                 assets.open(file, window, cx);
             }),
             (EXTERNAL, "external-link", |assets, file, _, cx| {
                 let place = Spot::of_file(&file.path);
                 (assets.model).update(cx, |model, cx| model.open_external(&place, cx));
+            }),
+            (FROM_IMAGE, "sparkles", |assets, file, window, cx| {
+                let image = Some(file.path.clone());
+                making::ask(&assets.model, &assets.folder, image, window, cx);
             }),
             ("Rename", "pencil", |assets, file, window, cx| {
                 assets.rename(file.path.clone(), window, cx);
@@ -429,7 +458,11 @@ impl Assets {
             Kind::Script | Kind::Material | Kind::Pose | Kind::Text
         );
         (rows.into_iter())
-            .filter(|(title, ..)| is_text || *title != EXTERNAL)
+            .filter(|(title, ..)| match *title {
+                EXTERNAL => is_text,
+                FROM_IMAGE => file.kind == Kind::Image,
+                _ => true,
+            })
             .map(|(title, image, does)| {
                 let (assets, file) = (cx.entity(), file.clone());
                 MenuItem::new(title)
@@ -645,6 +678,7 @@ impl Render for Assets {
             .track_focus(&self.focus)
             .on_action(cx.listener(|assets, Do(act), window, cx| assets.act(*act, window, cx)))
             .child(bar)
+            .children(making::under_way(&self.model, &self.made, cx))
             .child(div().flex_1().min_h_0().child(content))
     }
 }
