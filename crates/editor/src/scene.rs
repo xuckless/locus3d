@@ -1,8 +1,11 @@
 //! The scene panel: the entities as a tree, to choose, rename, move, add, copy and delete.
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
-use locus_protocol::{Command, Components, Id};
+use locus_protocol::{Command, Components, Entity as Thing, Id, Mode};
 use parallax::{
     gpui::{MouseButton, Point, ScrollStrategy},
     icons::icon,
@@ -20,18 +23,25 @@ use crate::{
     actions::Act,
     assets::Asset,
     editor::action_item,
-    known::{Branch, Known, entity_icon, label},
-    look::{FIELD, FOLD, ICON, INDENT, ROW, SMALL_ICON, Tone, glyph},
+    known::{Branch, entity_icon, label, sifted},
+    look::{DOT, FIELD, FOLD, ICON, INDENT, ROW, SMALL_ICON, Tone, glyph},
     model::Model,
-    panel::{bar, carried, dock_panel, empty, small_field},
+    panel::{bar, carried, dock_panel, empty, small_field, small_search},
     presets::PRESETS,
 };
 
 pub struct ScenePanel {
     model: Entity<Model>,
     tree: Entity<TreeState>,
-    /// Entities whose children are hidden.
-    folded: HashSet<Id>,
+    /// Entities that were opened or folded: all are open at first but the models, whose bones can be hundreds.
+    turned: HashSet<Id>,
+    /// Entities to be marked, as something in them is not as in its file.
+    changed: HashSet<Id>,
+    /// The first selected one, once it was scrolled to.
+    revealed: Option<Id>,
+    /// Only what has these words in its name is shown.
+    words: String,
+    filter: Entity<TextField>,
     renaming: Option<Renaming>,
     focus: FocusHandle,
     /// Where the editor's actions are heard.
@@ -65,6 +75,11 @@ fn tree_id(id: Id) -> SharedString {
     id.0.to_string().into()
 }
 
+/// Whether its children are seen when nobody has opened or folded it.
+fn opens(entity: &Thing) -> bool {
+    !entity.components.contains_key("Model")
+}
+
 fn id_of(item: &TreeItem) -> Option<Id> {
     item.id.parse().ok().map(Id)
 }
@@ -84,20 +99,37 @@ impl ScenePanel {
             }
         })
         .detach();
-        cx.subscribe(&tree, |panel, _, event: &TreeEvent, _| {
+        cx.subscribe(&tree, |panel, _, event: &TreeEvent, cx| {
             let (TreeEvent::Expanded(id) | TreeEvent::Collapsed(id)) = event;
             if let Ok(id) = id.parse().map(Id) {
-                match event {
-                    TreeEvent::Expanded(_) => panel.folded.remove(&id),
-                    TreeEvent::Collapsed(_) => panel.folded.insert(id),
-                };
+                panel.turn(id, matches!(event, TreeEvent::Expanded(_)), cx);
+            }
+        })
+        .detach();
+        let filter = cx.new(|cx| {
+            TextField::new("filter-entities", cx)
+                .label("Find entities")
+                .placeholder("Find")
+        });
+        // It tells of its changes only when a person types them.
+        cx.observe(&filter, |panel, filter, cx| {
+            let words = filter.read(cx).text().trim().to_lowercase();
+            if words != panel.words {
+                panel.words = words;
+                // The chosen one may be anywhere in what is shown now.
+                panel.revealed = None;
+                panel.sync(cx);
             }
         })
         .detach();
         Self {
             model,
             tree,
-            folded: HashSet::new(),
+            turned: HashSet::new(),
+            changed: HashSet::new(),
+            revealed: None,
+            words: String::new(),
+            filter,
             renaming: None,
             focus: cx.focus_handle(),
             home,
@@ -111,23 +143,46 @@ impl ScenePanel {
 
     /// Shows the model's entities and selection.
     fn sync(&mut self, cx: &mut Context<Self>) {
-        fn items(branches: Vec<Branch>, known: &Known, folded: &HashSet<Id>) -> Vec<TreeItem> {
-            let item = |branch: Branch| {
-                let entity = known.entities.iter().find(|entity| entity.id == branch.id);
-                TreeItem::new(tree_id(branch.id), entity.map_or(String::new(), label))
-                    .expanded(!folded.contains(&branch.id))
-                    .children(items(branch.children, known, folded))
+        fn items(
+            branches: Vec<Branch>,
+            entities: &HashMap<Id, &Thing>,
+            is_open: &impl Fn(&Thing) -> bool,
+        ) -> Vec<TreeItem> {
+            let item = |Branch { id, children }| {
+                let entity = entities[&id];
+                TreeItem::new(tree_id(id), label(entity))
+                    .expanded(is_open(entity))
+                    .children(items(children, entities, is_open))
             };
             branches.into_iter().map(item).collect()
         }
         let known = &self.model.read(cx).known;
-        let items = items(known.tree(), known, &self.folded);
-        let first = known.selected().first().copied().map(tree_id);
+        let entities: HashMap<Id, &Thing> = (known.entities.iter())
+            .map(|entity| (entity.id, entity))
+            .collect();
+        let words = &self.words;
+        let tree = match words.is_empty() {
+            true => known.tree(),
+            false => sifted(known.tree(), &|id| {
+                label(entities[&id]).to_lowercase().contains(words)
+            }),
+        };
+        let is_open =
+            |entity: &Thing| !words.is_empty() || opens(entity) != self.turned.contains(&entity.id);
+        let items = items(tree, &entities, &is_open);
+        // In a game nearly all of it moves.
+        let changed = (known.entities.iter())
+            .filter(|entity| known.mode() == Some(Mode::Edit) && !entity.changed.is_empty());
+        self.changed = changed
+            .flat_map(|entity| known.line(entity.id))
+            .map(|entity| entity.id)
+            .collect();
+        let first = known.selected().first().copied();
+        let is_new = std::mem::replace(&mut self.revealed, first) != first;
         self.tree.update(cx, |tree, cx| {
-            let before = tree.selected_item().map(|item| item.id.clone());
             tree.set_items(items, cx);
-            if let Some(first) = first {
-                if before.as_ref() != Some(&first) {
+            if let Some(first) = first.map(tree_id) {
+                if is_new {
                     tree.reveal_item(&first, ScrollStrategy::Nearest, cx);
                 }
                 tree.set_selected_index(tree.index_of(&first), cx);
@@ -136,11 +191,14 @@ impl ScenePanel {
         cx.notify();
     }
 
-    fn fold(&mut self, id: Id, cx: &mut Context<Self>) {
-        if !self.folded.remove(&id) {
-            self.folded.insert(id);
-        }
-        self.sync(cx);
+    /// Opens or folds an entity.
+    fn turn(&mut self, id: Id, open: bool, cx: &mut Context<Self>) {
+        let known = &self.model.read(cx).known;
+        let entity = known.entities.iter().find(|entity| entity.id == id);
+        match entity.is_some_and(|entity| opens(entity) != open) {
+            true => self.turned.insert(id),
+            false => self.turned.remove(&id),
+        };
     }
 
     /// Turns the first selected entity's label into a text field.
@@ -218,7 +276,8 @@ impl ScenePanel {
             Tone::Line.of(cx),
         );
         let label = entry.item().label.clone();
-        let chevron = if entry.is_expanded() {
+        let is_open = entry.is_expanded();
+        let chevron = if is_open {
             "chevron-down"
         } else {
             "chevron-right"
@@ -234,7 +293,8 @@ impl ScenePanel {
                 this.child(icon(chevron).size(SMALL_ICON).color(Tone::Quiet.of(cx)))
                     .on_click(cx.listener(move |panel, _, _, cx| {
                         cx.stop_propagation();
-                        panel.fold(id, cx);
+                        panel.turn(id, !is_open, cx);
+                        panel.sync(cx);
                     }))
             });
         let renaming = (self.renaming.as_ref()).filter(|renaming| renaming.id == id);
@@ -283,6 +343,19 @@ impl ScenePanel {
             .child(fold)
             .child(glyph(image, tone, cx))
             .child(name)
+            .when(self.changed.contains(&id), |this| {
+                let own = entity.is_some_and(|entity| !entity.changed.is_empty());
+                // Its own changes, or only those further in.
+                let tone = if own { Tone::Accent } else { Tone::Quiet };
+                this.child(
+                    div()
+                        .flex_none()
+                        .size(DOT)
+                        .mr_2()
+                        .rounded_full()
+                        .bg(tone.of(cx)),
+                )
+            })
             .on_click(cx.listener(move |panel, event: &ClickEvent, window, cx| {
                 // Or the tree would fold what was only meant to be chosen.
                 cx.stop_propagation();
@@ -342,6 +415,12 @@ impl ScenePanel {
         ]
         .into_iter()
         .chain(acts.map(|act| action_item(act.row(), known)))
+        .chain(self.changed.contains(&id).then(|| {
+            let model = self.model.clone();
+            MenuItem::new("Take Back Changes")
+                .leading(|_, _| icon("undo-2").size(ICON))
+                .on_select(move |_, cx| model.update(cx, |model, cx| model.revert_in(id, cx)))
+        }))
         .chain(known.instanced(id).into_iter().flat_map(|file| {
             let (model, path) = (self.model.clone(), PathBuf::from(file));
             let open = MenuItem::new(format!("Open {file}"))
@@ -364,18 +443,24 @@ impl Render for ScenePanel {
         let known = &self.model.read(cx).known;
         let ready = known.status.is_some();
         let nothing = known.entities.is_empty();
-        let bar = bar().child(
-            DropdownMenu::new("add-entity")
-                .trigger(
-                    Button::new("add-entity-button")
-                        .icon(icon("plus").size(ICON))
-                        .label("Add Entity")
-                        .variant(ButtonVariant::Ghost)
-                        .size(ControlSize::Small)
-                        .disabled(!ready),
-                )
-                .items(self.presets(None, cx)),
-        );
+        let bar = bar()
+            .child(
+                DropdownMenu::new("add-entity")
+                    .trigger(
+                        Button::new("add-entity-button")
+                            .icon(icon("plus").size(ICON))
+                            .label("Add Entity")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ControlSize::Small)
+                            .disabled(!ready),
+                    )
+                    .items(self.presets(None, cx)),
+            )
+            .child(
+                small_search("find-entity", &self.filter, cx)
+                    .flex_1()
+                    .min_w_0(),
+            );
         let panel = cx.entity();
         let scroll = self.tree.read(cx).scroll_handle().clone();
         let tree = UnstyledTree::new(&self.tree)
@@ -410,6 +495,9 @@ impl Render for ScenePanel {
                             "The scene is empty. Add an entity, or drag a scene or a model here from the assets.",
                             cx,
                         )),
+                        (true, false) if self.tree.read(cx).entry(0).is_none() => {
+                            this.child(empty("search", "Nothing here has that in its name", cx))
+                        }
                         (true, false) => this.child(tree).child(
                             div()
                                 .absolute()

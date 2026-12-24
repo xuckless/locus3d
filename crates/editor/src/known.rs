@@ -129,9 +129,8 @@ impl Known {
 
     /// The scene file an entity stands for or is part of, by its path in the project.
     pub fn instanced(&self, id: Id) -> Option<&str> {
-        let find = |id| self.entities.iter().find(|entity| entity.id == id);
-        let mut line = std::iter::successors(find(id), |entity| find(entity.parent?));
-        line.find_map(|entity| entity.components.get("Instance")?.as_str())
+        self.line(id)
+            .find_map(|entity| entity.components.get("Instance")?.as_str())
             .filter(|file| !file.is_empty())
     }
 
@@ -142,6 +141,12 @@ impl Known {
             .iter()
             .find(|script| script.entities.contains(&id))?;
         Some((script, script.error.as_ref()?))
+    }
+
+    /// The entity and all it is in, from the inside out.
+    pub fn line(&self, id: Id) -> impl Iterator<Item = &Entity> {
+        let find = |id| self.entities.iter().find(move |entity| entity.id == id);
+        std::iter::successors(find(id), move |entity| find(entity.parent?))
     }
 
     /// The selected entities without those under another selected one: what moving, copying or deleting them means.
@@ -167,6 +172,16 @@ impl Known {
         }
         branches(None, &mut under)
     }
+}
+
+/// What of a tree `fits`, with all that it is in.
+pub fn sifted(branches: Vec<Branch>, fits: &impl Fn(Id) -> bool) -> Vec<Branch> {
+    (branches.into_iter())
+        .filter_map(|Branch { id, children }| {
+            let children = sifted(children, fits);
+            (fits(id) || !children.is_empty()).then_some(Branch { id, children })
+        })
+        .collect()
 }
 
 fn branches(parent: Option<Id>, under: &mut HashMap<Option<Id>, Vec<Id>>) -> Vec<Branch> {
@@ -291,6 +306,11 @@ pub mod tests {
         ];
         for (name, entities, expected) in rows {
             assert_eq!(text(&known(entities, &[]).tree()), expected, "{name}");
+        }
+        let (_, nested, _) = rows[2];
+        for (id, expected) in [(3, "1(2(3))"), (4, "1(4)"), (1, "1"), (9, "")] {
+            let sifted = sifted(known(nested, &[]).tree(), &|this| this.0 == id);
+            assert_eq!(text(&sifted), expected, "only {id}");
         }
     }
 
