@@ -115,7 +115,7 @@ Begun: terrain and sky (branch `world`).
 - [x] Cloth: capes, skirts, flags; pinned by a vertex mask from Blender; against bone colliders, the world and itself; wind; torn when asked
 - [ ] Cloth against the walls of solid models, and one cloth against another; its cost in a crowd
 - [x] Hair: strands from Blender's hair curves, guides simulated and the rest following; drawn as strands with their own light, as wide ribbons far away and on Android
-- [ ] Hair, further: its own shadow by depth, so that it is less hard; pictures for its colour; its cost in a crowd
+- [ ] Hair, further: pictures for its colour; its cost in a crowd
 - [x] Jiggle: chains of bones for ponytails, tails, ears and scarves, by the component `Jiggle`, on the CPU, for any rig; they keep off the body and the ground
 - [x] Jiggle set up in the editor by a click on a bone
 - [x] All three: set up in the editor and by commands, asleep when still or unseen, whole after a teleport, and together with the ragdoll; a loaded game begins them anew

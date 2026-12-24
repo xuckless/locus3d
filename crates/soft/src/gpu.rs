@@ -168,6 +168,8 @@ struct Thing {
     drag: f32,
     wind: Vec3,
     calm: f32,
+    gains: Vec3,
+    unused: f32,
     corner: Vec3,
     cell: f32,
     friction: f32,
@@ -176,7 +178,7 @@ struct Thing {
     tears: f32,
     blocks: [u32; 2],
     heights: u32,
-    unused: u32,
+    unused_too: u32,
 }
 
 /// Many soft things. When one comes or goes, a new crowd takes over from the old one.
@@ -441,6 +443,8 @@ impl Crowd {
                 drag: around.drag,
                 wind: around.wind,
                 calm: around.calm,
+                gains: around.gains,
+                unused: 0.0,
                 corner: ground.map_or(Vec3::ZERO, |ground| ground.corner),
                 cell: ground.map_or(1.0, |ground| ground.cell),
                 friction: around.friction,
@@ -449,7 +453,7 @@ impl Crowd {
                 tears: around.tears,
                 blocks: [blocks.len(), blocks.len() + around.blocks.len()].map(|at| at as u32),
                 heights: ground.map_or(NONE, |_| heights.len() as u32),
-                unused: 0,
+                unused_too: 0,
             });
             blocks.extend(&around.blocks);
             if let Some(ground) = ground {

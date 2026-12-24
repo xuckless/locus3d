@@ -381,12 +381,17 @@ fn scenes() -> Vec<Scene> {
         Scene {
             name: "a strand in the wind that is drawn to where it was",
             shape: Shape::new(vec![Vec3::X.extend(1.0)], &[], &[], &[]).unwrap(),
-            moves: |_, _| {
-                let around = Around {
+            moves: |_, tick| {
+                let mut around = Around {
                     wind: Vec3::X * 5.0,
                     drag: 4.0,
                     ..calm()
                 };
+                // At first it is carried along in part.
+                if tick < 10 {
+                    around.carried.turn = Quat::from_rotation_y(0.02);
+                    around.gains = Vec3::Z * 0.1;
+                }
                 let goal = Goal {
                     from: Vec3::X,
                     to: Vec3::X,

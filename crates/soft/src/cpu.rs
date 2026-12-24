@@ -42,7 +42,7 @@ impl Soft {
             Start::Goes => {
                 for (at, velocity) in self.at.iter_mut().zip(&mut self.velocity) {
                     *at = carried.turn * *at + carried.at;
-                    *velocity = carried.turn * *velocity;
+                    *velocity = carried.turn * *velocity + around.gains;
                 }
             }
             Start::Anew => {

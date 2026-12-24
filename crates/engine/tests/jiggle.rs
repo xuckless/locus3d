@@ -178,7 +178,7 @@ fn a_still_one_is_woken_and_one_far_from_the_camera_goes_with_the_animation() {
     let still = stage.tail();
     stage.step(1);
     assert_eq!(stage.tail(), still);
-    let mut put = |stage: &mut Stage, id: Id, to: Value| {
+    let put = |stage: &mut Stage, id: Id, to: Value| {
         stage.engine.call(json!({"do": "set", "id": id, "component": "Transform", "path": "translation", "value": to}));
     };
     put(&mut stage, ball, json!([0.05, 2, -0.55]));
