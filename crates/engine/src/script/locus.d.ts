@@ -83,6 +83,14 @@ declare module "locus" {
   export function emit(entity: Id, signal: string, data?: unknown): void;
 
   /**
+   * A message of the files in `locales/` in the player's language, or in the fallback, or else its key. A `Label` does this
+   * itself by its `key`.
+   */
+  export function translate(key: string, values?: Record<string, string | number>): string;
+  /** The player's language from now on and in every game after, by its file in `locales/`: "de". Without one, the system's. */
+  export function useLanguage(name?: string): void;
+
+  /**
    * Keeps the game under a name, with all that is otherwise than in its scene, after this tick. What a script holds in
    * variables is kept by two functions that it exports: `saving(self: Id)` gives anything that JSON can say, and
    * `loading(self: Id, data)` gets it back when the game is loaded. `about` is for a menu.

@@ -46,6 +46,9 @@ export const setVolume = (bus, volume) => host.set_volume(bus, volume);
 
 export const emit = (entity, signal, data = null) => host.emit(entity, signal, json(data));
 
+export const translate = (key, values = {}) => host.translate(key, json(values));
+export const useLanguage = (name) => host.use_language(name);
+
 export const saveGame = (name, about = null) => host.save_game(name, json(about));
 export const loadGame = (name) => host.load_game(name);
 export const deleteGame = (name) => host.delete_game(name);

@@ -5,17 +5,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use bevy::camera::RenderTarget;
+use bevy::camera::{ImageRenderTarget, RenderTarget};
 use bevy::image::{Image, ImageFormat};
 use bevy::prelude::*;
 use bevy::render::render_resource::{PipelineCache, TextureFormat, TextureUsages};
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::render::{Render, RenderApp, RenderSystems};
+use bevy::window::PrimaryWindow;
 use locus_protocol::{CommandError, Id, Reply, Viewpoint};
 
 use crate::cameras::Shutter;
 use crate::environment::Rays;
 use crate::execute::Answer;
+use crate::interface::Interfaced;
 use crate::look::Sight;
 
 /// How many shaders the renderer still waits for. The renderer runs in a world of its own and tells it through this.
@@ -73,8 +75,14 @@ impl Picture {
         from: Option<Viewpoint>,
         camera: Option<Id>,
     ) -> Result<Self, CommandError> {
+        // What the player sees has the game's interface over it.
+        let is_whole = from.is_none() && camera.is_none();
         let sight = Sight::new(world, from, camera)?;
-        Self::of(world, path, sight)
+        let picture = Self::of(world, path, sight)?;
+        if is_whole {
+            world.entity_mut(picture.camera).insert(Interfaced);
+        }
+        Ok(picture)
     }
 
     pub fn of(world: &mut World, path: PathBuf, sight: Sight) -> Result<Self, CommandError> {
@@ -86,12 +94,19 @@ impl Picture {
         let image = world
             .resource_mut::<Assets<Image>>()
             .add(canvas(sight.size.as_uvec2()));
+        let mut windows = world.query_filtered::<&Window, With<PrimaryWindow>>();
+        // The interface's sizes go by it.
+        let scale_factor = windows.single(world).map_or(1.0, Window::scale_factor);
+        let target = ImageRenderTarget {
+            handle: image,
+            scale_factor,
+        };
         let camera = world.spawn((
             Shutter,
             Camera3d::default(),
             sight.projection,
             sight.pose,
-            RenderTarget::Image(image.into()),
+            RenderTarget::Image(target),
         ));
         Ok(Self {
             path,
