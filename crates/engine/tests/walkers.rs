@@ -2,23 +2,21 @@
 //! they tell; and the same to the tick in every run.
 
 mod common;
-
-use std::fs;
+#[path = "common/ear.rs"]
+mod ear;
 
 use common::Engine;
-use locus_engine::script::Project;
+use ear::Ear;
 use locus_protocol::Id;
 use serde_json::{Value, json};
-use tempfile::TempDir;
 
-const SIGNALS: [&str; 4] = ["arrived", "lost", "blocked", "knocked"];
+static SIGNALS: [&str; 4] = ["arrived", "lost", "blocked", "knocked"];
 /// Of the capsule below, from its middle to its feet.
 const FEET: f32 = 0.9;
 
 struct Stage {
     engine: Engine,
-    _dir: TempDir,
-    ear: Id,
+    ear: Ear,
     /// The floor behind the gap.
     beyond: Id,
 }
@@ -30,37 +28,20 @@ fn slab(size: [f32; 3], at: [f32; 3]) -> Value {
 impl Stage {
     /// Two floors of 20 by 9 metres at height 0, with a gap of 2 m between them, and a navmesh.
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let writes = |name: &str| {
-            format!(
-                "export function {name}(self: Id, _: unknown, from: Id): void {{ set(self, \"Name\", `${{get(self, \"Name\")}} {name}:${{from}}`); }}\n"
-            )
-        };
-        let hears = SIGNALS.map(writes).concat();
-        let hears = format!(
-            "import {{ get, set, type Id }} from \"locus\";\nexport function tick(): void {{}}\n{hears}"
-        );
-        fs::create_dir_all(dir.path().join("scripts")).unwrap();
-        fs::write(dir.path().join("scripts/ear.ts"), hears).unwrap();
         let mut engine = Engine::new();
-        engine.0.insert_resource(Project(dir.path().into()));
-        engine.call(json!({"do": "new_scene"}));
-        let ear = engine.spawn(json!({"Name": "-", "Script": {"file": "scripts/ear.ts"}}));
+        let ear = Ear::new(&mut engine, &SIGNALS);
         engine.spawn(slab([20.0, 1.0, 9.0], [0.0, -0.5, 5.5]));
         let beyond = engine.spawn(slab([20.0, 1.0, 9.0], [0.0, -0.5, -5.5]));
         engine.spawn(json!({"Navmesh": {"size": [24, 12, 24]}}));
-        let _dir = dir;
         Self {
             engine,
-            _dir,
             ear,
             beyond,
         }
     }
 
     fn walker(&mut self, at: [f32; 3], goal: Value) -> Id {
-        let connections =
-            SIGNALS.map(|name| json!({"signal": name, "target": self.ear, "function": name}));
+        let connections = self.ear.connections();
         self.engine.spawn(json!({
             "Navigator": {"goal": goal},
             "Solid": {"Of": {"Capsule": {"radius": 0.3, "length": 1.2}}},
@@ -71,8 +52,7 @@ impl Stage {
 
     /// Something that tells the ear what it emits.
     fn link(&mut self, link: Value, at: [f32; 3]) -> Id {
-        let connections =
-            SIGNALS.map(|name| json!({"signal": name, "target": self.ear, "function": name}));
+        let connections = self.ear.connections();
         self.engine.spawn(
             json!({"NavLink": link, "Transform": {"translation": at}, "Connections": connections}),
         )
@@ -102,10 +82,7 @@ impl Stage {
     }
 
     fn heard(&mut self) -> String {
-        let ear = self.ear;
-        self.engine.get(ear).components["Name"].as_str().unwrap()[1..]
-            .trim()
-            .into()
+        self.ear.heard(&mut self.engine)
     }
 
     /// Steps until it is in a state; so many ticks are enough for all here.
@@ -220,6 +197,47 @@ fn it_crosses_links_by_their_kind() {
 }
 
 #[test]
+fn many_cross_one_link_one_after_the_other() {
+    // From one end or from both, and the ticks for all twelve, with the way to the link and from it.
+    for (by, both, ticks) in [
+        ("Jump", false, 660),
+        ("Jump", true, 900),
+        ("Walk", true, 900),
+    ] {
+        let mut stage = Stage::new();
+        if by == "Walk" {
+            // A plank that is no ground for the navmesh.
+            let mut plank = slab([1.2, 1.0, 2.0], [0.0, -0.5, 0.0]);
+            plank["RigidBody"] = json!("Kinematic");
+            stage.engine.spawn(plank);
+        }
+        stage.link(json!({"to": [0, 0, -2.8], "by": by}), [0.0, 0.0, 1.4]);
+        let all: Vec<(Id, [f32; 3])> = (0..12)
+            .map(|at| {
+                let side = if both && at % 2 == 1 { -1.0 } else { 1.0 };
+                let place = |side: f32| {
+                    [
+                        (at / 2) as f32 * 1.5 - 4.0,
+                        0.0,
+                        side * (4.0 + (at % 2) as f32),
+                    ]
+                };
+                let goal = place(-side);
+                (stage.walker(place(side), json!({"Place": goal})), goal)
+            })
+            .collect();
+        stage.engine.call(json!({"do": "pause"}));
+        stage.step(ticks);
+        let left: Vec<_> = (all.iter())
+            .map(|(id, _)| (stage.feet(*id), stage.state(*id)))
+            .filter(|(_, state)| state != "Arrived")
+            .collect();
+        assert!(left.is_empty(), "{by}, from both ends: {both}: {left:?}");
+        assert!(!stage.heard().contains("blocked"));
+    }
+}
+
+#[test]
 fn it_waits_at_a_door() {
     let mut stage = Stage::new();
     let mut door = slab([1.6, 2.2, 0.4], [0.0, 1.1, 5.0]);
@@ -242,7 +260,7 @@ fn it_waits_at_a_door() {
         stage.engine.get(who).components["Route"]["link"],
         json!(link)
     );
-    assert_eq!(stage.heard(), format!("knocked:{}", link.0));
+    assert_eq!(stage.heard(), format!("knocked:{}", who.0));
     stage.set(door, "Transform", "translation", json!([0, 4, 5]));
     stage.until(who, "Arrived");
     // A locked one leaves no way.

@@ -53,8 +53,14 @@ const TIDY: u64 = 30;
 /// It is held up if it gets less than `LITTLE` metres farther in so many ticks.
 const HELD: u64 = 120;
 const LITTLE: f32 = 0.3;
+/// So near the beginning of a link one stands in line for it. In metres.
+const LINE: f32 = 1.5;
+/// Between two who stand in line, more than they are wide.
+const SPACE: f32 = 0.15;
 /// So near the beginning of a link one begins to cross it. In metres.
 const AT_LINK: f32 = 0.3;
+/// Ticks between two who jump, for the first to land and go on.
+const APART: u64 = 30;
 /// Ticks after which one that has not got over a link tries it another way.
 const TOO_LONG: u64 = 600;
 
@@ -187,6 +193,16 @@ struct Memory {
     /// Where it was when it last got on, and when.
     mark: (Vec3, u64),
     link: Option<OnLink>,
+    waits: Option<Wait>,
+}
+
+/// A place in the line for a link. There is one line for both ends, as two could meet on the way.
+#[derive(Clone, Copy)]
+struct Wait {
+    link: Id,
+    /// It comes from the end that the `NavLink` leads to.
+    back: bool,
+    since: u64,
 }
 
 /// A link that is being crossed.
@@ -194,6 +210,7 @@ struct Memory {
 struct OnLink {
     id: Id,
     by: Crossing,
+    back: bool,
     from: Vec3,
     to: Vec3,
     since: u64,
@@ -213,6 +230,20 @@ struct Body {
     stands: bool,
     /// The goal at which it has arrived.
     rests: Option<Vec3>,
+    waits: Option<Wait>,
+    crosses: Option<OnLink>,
+}
+
+impl Body {
+    /// Whether another who comes from an end of a link, in line for it or not yet, lets this one go first.
+    fn goes_before(&self, link: Id, back: bool, other: Option<(u64, Id)>, now: u64) -> bool {
+        self.crosses.is_some_and(|on| {
+            let leaps = on.by == Crossing::Jump && now < on.since + APART;
+            on.id == link && (on.back != back || leaps)
+        }) || self.waits.is_some_and(|waits| {
+            waits.link == link && other.is_none_or(|other| (waits.since, self.id) < other)
+        })
+    }
 }
 
 /// A navigator in this tick.
@@ -236,6 +267,8 @@ enum Order {
     /// Another may set it.
     Free,
     Go,
+    /// It is the first in a line: straight on, as the others stand.
+    First,
     /// With exactly this velocity.
     Push,
     Leap,
@@ -319,7 +352,12 @@ fn gather(world: &mut World, crowd: &mut Crowd) {
     for (id, entity, character, stance, collider, track, route) in characters.iter(world) {
         let form = collider.aabb(Vec3::ZERO, Quat::IDENTITY, 0.0);
         let memory = track.and_then(|track| track.0.as_ref());
-        let rests = route.is_some_and(|route| route.state == RouteState::Arrived);
+        let state = route.map(|route| route.state);
+        let in_state = |states: &[RouteState]| {
+            memory.filter(|_| state.is_some_and(|state| states.contains(&state)))
+        };
+        let walks = in_state(&[RouteState::Walking, RouteState::AtDoor]);
+        let link = in_state(&[RouteState::Crossing]).and_then(|memory| memory.link);
         bodies.push(Body {
             id: id.0,
             entity,
@@ -333,7 +371,9 @@ fn gather(world: &mut World, crowd: &mut Crowd) {
                 false => character.speed,
             },
             stands: stance.ground.is_some(),
-            rests: memory.filter(|_| rests).map(|memory| memory.goal),
+            rests: in_state(&[RouteState::Arrived]).map(|memory| memory.goal),
+            waits: walks.and_then(|memory| memory.waits),
+            crosses: link,
         });
     }
     bodies.sort_unstable_by_key(|body| body.id);
@@ -472,6 +512,7 @@ fn prepare(job: &mut Job, bodies: &[Body], all: &Navmeshes, now: u64) {
                 wanted: Vec3::ZERO,
                 mark: (body.feet, now),
                 link: None,
+                waits: None,
             })
         });
         job.memory = made.ok().map(Box::new);
@@ -599,7 +640,7 @@ impl<'a> Mind<'a> {
             Vec3::ZERO
         });
         memory.wanted = wanted;
-        if job.route.state == RouteState::Walking && body.stands {
+        if job.route.state == RouteState::Walking && body.stands && job.steer == Order::Go {
             job.velocity = self.avoid(&memory, &body, bodies, wanted).unwrap_or(wanted);
         } else {
             job.velocity = wanted;
@@ -652,8 +693,9 @@ impl<'a> Mind<'a> {
             .corridor
             .move_position(body.feet.into(), &mut query, &allowed)?;
         let at = Vec3::from(memory.corridor.position());
-        // Something has moved it away, as a fall does.
-        if at.xz().distance(body.feet.xz()) > body.radius + 0.2 {
+        // Something has moved it away, as a fall does. Beside the ground, on an edge, it only has to go back.
+        let away = at - body.feet;
+        if away.xz().length() > made.plan.navmesh.radius * 2.0 + 1.0 || away.y.abs() > body.height {
             return Err(Error::InvalidRef);
         }
         if memory.leads && memory.goal != goal && memory.goal.distance(goal) <= SAME * 4.0 {
@@ -726,13 +768,60 @@ impl<'a> Mind<'a> {
         }
 
         let speed = body.speed * job.navigator.speed;
+        let slow = body.radius * 2.0;
+        let mut part = match ends {
+            true => (metres / slow).min(1.0),
+            false => 1.0,
+        };
+        let mut waits = None;
         if let [corner] = self.corners[..]
             && corner.flags & STRAIGHTPATH_OFFMESH_CONNECTION != 0
         {
-            let start = Vec3::from(corner.pos);
-            if start.xz().distance(body.feet.xz()) < AT_LINK && body.stands {
-                return self.enter(job, memory, &query, corner.r#ref, now);
+            let far = Vec3::from(corner.pos).xz().distance(body.feet.xz());
+            let (tile, _) = made.nav.tile_and_poly_by_ref(corner.r#ref)?;
+            let link = allowed.link(corner.r#ref, tile);
+            let ends = made.nav.off_mesh_connection_by_ref(corner.r#ref);
+            let ends = ends.ok_or(Error::InvalidRef)?.pos;
+            let [a, b] = [0, 3].map(|end| Vec3::from_slice(&ends[end..]));
+            let back = b.distance(corner.pos.into()) < a.distance(corner.pos.into());
+            let beyond = if back { a } else { b };
+            waits = (memory.waits)
+                .filter(|waits| (waits.link, waits.back) == (link.id, back))
+                .or((far < LINE).then_some(Wait {
+                    link: link.id,
+                    back,
+                    since: now,
+                }));
+            let own = waits.map(|waits| (waits.since, body.id));
+            let before =
+                |other: &&Body| other.id != body.id && other.goes_before(link.id, back, own, now);
+            let before = bodies.iter().filter(before).count();
+            if before > 0 {
+                let room = before as f32 * (body.radius * 2.0 + SPACE);
+                part = ((far - room) / slow).clamp(0.0, 1.0);
+                memory.mark = (body.feet, now);
+            } else if far < AT_LINK && body.stands {
+                // Nobody jumps onto another.
+                let lands_on = |other: &Body| {
+                    let far = other.feet.xz().distance(beyond.xz());
+                    other.id != body.id && other.stands && far < other.radius + body.radius
+                };
+                if link.by == Crossing::Jump && bodies.iter().any(lands_on) {
+                    memory.waits = waits;
+                    return Ok(Vec3::ZERO);
+                }
+                memory.waits = waits;
+                return self.enter(job, memory, &query, corner.r#ref, back, now);
+            } else if waits.is_some() {
+                memory.waits = waits;
+                job.steer = Order::First;
+                let ahead = Vec3::from(corner.pos) - body.feet;
+                return Ok(ahead.with_y(0.0).normalize_or_zero() * speed);
             }
+        }
+        memory.waits = waits;
+        if part == 0.0 {
+            return Ok(Vec3::ZERO);
         }
         let Some(first) = self.corners.first() else {
             return Ok(Vec3::ZERO);
@@ -743,11 +832,6 @@ impl<'a> Mind<'a> {
         if let (Some(second), false) = (self.corners.get(1), self.near.is_empty()) {
             ahead -= to(second).normalize_or_zero() * ahead.length() * 0.5;
         }
-        let slow = body.radius * 2.0;
-        let part = match ends {
-            true => (metres / slow).min(1.0),
-            false => 1.0,
-        };
         let mut wanted = ahead.normalize_or_zero() * speed * part;
         if !self.near.is_empty() {
             wanted = self.keep_apart(body, bodies, wanted, speed);
@@ -770,6 +854,7 @@ impl<'a> Mind<'a> {
         memory: &mut Memory,
         query: &NavMeshQuery,
         polygon: PolyRef,
+        back: bool,
         now: u64,
     ) -> Result<Vec3, Error> {
         let allowed = Allowed(&self.all.rules, query.nav());
@@ -779,6 +864,7 @@ impl<'a> Mind<'a> {
         memory.link = Some(OnLink {
             id: link.id,
             by: link.by,
+            back,
             from: from.into(),
             to: to.into(),
             since: now,
