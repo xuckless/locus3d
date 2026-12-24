@@ -41,7 +41,7 @@ Steps, the hold to the ground, the ride on platforms and the pushing in `crates/
 | What | Version | Licence |
 | --- | --- | --- |
 | V8, https://v8.dev | 15.8, prebuilt by the `v8` crate | BSD-3-Clause, below |
-| Libraries built into V8: ICU (Unicode-3.0), Abseil, Highway and libc++ (Apache-2.0, libc++ with LLVM exception), simdutf, fp16, fast_float, dragonbox | as in `third_party/` of the `v8` crate | their own |
+| What is built into V8, from ICU to the sorting of Python | as in the `v8` crate | their own, each named in `crates/notices/src/built_in.rs` |
 | `v8` crate, https://github.com/denoland/rusty_v8 | 158.1.0 | MIT |
 | Wasmtime, and in the engine its compiler Cranelift, https://github.com/bytecodealliance/wasmtime | 52.0.1 | Apache-2.0 WITH LLVM-exception |
 

@@ -19,7 +19,7 @@ esac
 # More of the engine's features, such as `dlss`: `locus package` goes by what is written of them.
 features="player ${FEATURES:-}"
 what=(-p locus-engine --no-default-features --features "$features")
-built=${CARGO_TARGET_DIR:-target}/$target/player/$file
+built=${CARGO_TARGET_DIR:-target}/$target/player
 
 case $target in
   *-android)
@@ -40,9 +40,9 @@ esac
 
 out=$players/$target
 mkdir -p "$out/notices"
-cp "$built" "$out/"
+cp "$built/$file" "$out/"
 echo "$features" > "$out/features.txt"
-cargo run -p locus-notices -- "$target" "${what[@]}" > "$out/notices/crates.txt"
+cargo run -p locus-notices -- "$target" "$built" "${what[@]}" > "$out/notices/crates.txt"
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$out/notices/rust.html"
 cat LICENSE NOTICE THIRD_PARTY_NOTICES.md crates/engine/fonts/LICENSE > "$out/notices/engine.md"
 echo "$out"
