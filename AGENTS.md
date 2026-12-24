@@ -29,6 +29,7 @@ The earlier Odin Three.js replacement is on branch `archive/threejs-odin`, tag `
 - **Caveman code.** Behaviour is data (tables, enums, config). State is one explicit value with named transitions. Then the simplest thing that works. No duplicate helpers, no single-use helpers, no hidden state.
 - Each file opens with one or two lines on what it is for. Comment the why, not the what.
 - **Tests check correctness only,** never the machine's speed: fixed work, no elapsed-time or frame-rate assertions. Measurements are run by hand.
+- **Compile rarely.** Check edits with `skink code` where it is installed (`edit`, `rename` and `diagnostics` answer with new problems), else rust-analyzer. Build to run something, and then one crate and the tests you touched; clippy and all tests once, at the end. Those decide: rust-analyzer reports some errors here that are none.
 - Nothing is pushed or published without the owner.
 
 ## Layout
