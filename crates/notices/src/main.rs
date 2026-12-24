@@ -1,7 +1,10 @@
 //! Writes the notices that have to go with a program: which crates are in it, and the licences of all of them, from the files
-//! in the crates. It fails when one has a licence that we do not take.
+//! in the crates. It fails when one has a licence that we do not take, or V8 something in it that we do not know.
 //!
-//! `locus-notices <target> <arguments of cargo that say what is built>`, such as `-p locus-engine --features player`
+//! `locus-notices <target> <where cargo built it> <arguments of cargo that say what is built>`, such as
+//! `target/x86_64-unknown-linux-gnu/player -p locus-engine --features player`
+
+mod built_in;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -10,6 +13,8 @@ use std::{env, fs, path::Path};
 
 use serde_json::Value;
 use spdx::{Expression, Licensee, ParseMode};
+
+use crate::built_in::{BUILT_IN, TEXTS, strangers};
 
 /// The licences that we take, the one that we would rather have first.
 const TAKEN: [&str; 14] = [
@@ -27,81 +32,6 @@ const TAKEN: [&str; 14] = [
     "CC0-1.0",
     "BSL-1.0",
     "bzip2-1.0.6",
-];
-const LLVM: (&str, &str) = (
-    "Copyright (c) the LLVM Project",
-    "Apache-2.0 WITH LLVM-exception",
-);
-/// What is in a program besides its crates, or in a crate whose files do not say so: the crate or system that brings it, its
-/// name, whose it is, and its licence.
-const BUILT_IN: [(&str, &str, (&str, &str)); 14] = [
-    (
-        "v8",
-        "V8",
-        ("Copyright 2014, the V8 project authors", "BSD-3-Clause"),
-    ),
-    (
-        "v8",
-        "ICU",
-        (
-            "Copyright © 2016-2025 Unicode, Inc., 1996-2016 International Business Machines Corporation and others",
-            "Unicode-3.0",
-        ),
-    ),
-    (
-        "v8",
-        "Abseil",
-        ("Copyright 2017 The Abseil Authors", "Apache-2.0"),
-    ),
-    ("v8", "Highway", ("Copyright 2020 Google LLC", "Apache-2.0")),
-    (
-        "v8",
-        "PartitionAlloc",
-        ("Copyright 2013 The Chromium Authors", "BSD-3-Clause"),
-    ),
-    (
-        "v8",
-        "simdutf",
-        ("Copyright 2021 The simdutf authors", "Apache-2.0"),
-    ),
-    (
-        "v8",
-        "fast_float",
-        ("Copyright 2021 The fast_float authors", "Apache-2.0"),
-    ),
-    (
-        "v8",
-        "FP16",
-        (
-            "Copyright (c) 2017 Facebook Inc., 2017 Georgia Institute of Technology, 2019 Google LLC",
-            "MIT",
-        ),
-    ),
-    (
-        "v8",
-        "rapidhash",
-        ("Copyright (C) 2024 Nicolas De Carli", "BSD-2-Clause"),
-    ),
-    (
-        "v8",
-        "the UTF-8 decoder",
-        ("Copyright (c) 2008-2009 Bjoern Hoehrmann", "MIT"),
-    ),
-    (
-        "v8",
-        "Dragonbox",
-        (
-            "Copyright 2020-2025 Junekey Jeon",
-            "Apache-2.0 WITH LLVM-exception",
-        ),
-    ),
-    ("v8", "V8's libc++, libc++abi and libunwind", LLVM),
-    (
-        "android",
-        "libc++, libc++abi, libunwind and compiler-rt",
-        LLVM,
-    ),
-    ("windows", "compiler-rt", LLVM),
 ];
 /// How the names of files with a licence or a notice begin.
 const FILES: [&str; 6] = [
@@ -136,6 +66,9 @@ fn chosen(license: &str) -> Result<Vec<String>, String> {
 
 /// The licence as everybody has it, for a crate without a file of it.
 fn general(license: &str) -> Result<String, String> {
+    if let Some((_, text)) = TEXTS.iter().find(|(name, _)| *name == license) {
+        return Ok((*text).into());
+    }
     let missing = || format!("there is no text for {license}");
     let mut parts = license.split(" WITH ");
     let id = parts
@@ -166,7 +99,7 @@ fn told(directory: &Path) -> Result<Vec<String>, Box<dyn Error>> {
     Ok(found.into_values().collect())
 }
 
-fn write(target: &str, what: &[&str]) -> Result<String, Box<dyn Error>> {
+fn write(target: &str, built: &Path, what: &[&str]) -> Result<String, Box<dyn Error>> {
     let tree = [
         "tree", "--locked", "--target", target, "--edges", "normal", "--prefix", "none",
     ];
@@ -205,6 +138,18 @@ fn write(target: &str, what: &[&str]) -> Result<String, Box<dyn Error>> {
         let directory = Path::new(word("manifest_path"))
             .parent()
             .ok_or("no directory")?;
+        if name == "v8" {
+            let library = built.join("build/gn_out/obj/librusty_v8.a");
+            let strangers = strangers(
+                directory,
+                (!target.contains("windows")).then_some(&*library),
+            )?;
+            if !strangers.is_empty() {
+                wrong.push(format!(
+                    "V8 has parts that crates/notices/src/built_in.rs does not know: {strangers:?}. Find out whose they are"
+                ));
+            }
+        }
         let mut found = told(directory)?;
         if found.is_empty() {
             let authors = package["authors"].as_array().into_iter().flatten();
@@ -233,10 +178,10 @@ fn write(target: &str, what: &[&str]) -> Result<String, Box<dyn Error>> {
     if !wrong.is_empty() {
         return Err(wrong.join("\n").into());
     }
-    for (by, name, (whose, license)) in BUILT_IN {
-        if target.contains(by) || used.iter().any(|(name, _)| *name == by) {
-            let text = format!("{whose}\n\n{}", general(license)?);
-            texts.entry(text).or_default().insert(name.into());
+    for part in BUILT_IN {
+        if target.contains(part.by) || used.iter().any(|(name, _)| *name == part.by) {
+            let text = format!("{}\n\n{}", part.whose, general(part.license)?);
+            texts.entry(text).or_default().insert(part.name.into());
         }
     }
     let mut out = format!("This program has in it:\n\n{crates}");
@@ -250,10 +195,10 @@ fn write(target: &str, what: &[&str]) -> Result<String, Box<dyn Error>> {
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    let [target, what @ ..] = &arguments[..] else {
-        return Err("which target, and what of it?".into());
+    let [target, built, what @ ..] = &arguments[..] else {
+        return Err("which target, built where, and what of it?".into());
     };
-    print!("{}", write(target, what)?);
+    print!("{}", write(target, Path::new(built), what)?);
     Ok(())
 }
 
@@ -272,8 +217,7 @@ mod tests {
         for other in ["MPL-2.0", "MIT AND LGPL-2.1", "GPL-3.0-only", ""] {
             assert!(chosen(other).is_err(), "{other}");
         }
-        let built_in = BUILT_IN.map(|(.., (_, license))| license);
-        for license in TAKEN.iter().chain(&built_in) {
+        for license in (TAKEN.iter()).chain(BUILT_IN.iter().map(|part| &part.license)) {
             assert!(!general(license).unwrap().is_empty());
         }
     }

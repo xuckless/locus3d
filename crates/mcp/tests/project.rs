@@ -314,7 +314,8 @@ fn a_game_with_dlss_is_packed_only_with_what_that_asks_for() {
     assert!(!is_there("data/nvngx_dlss.dll") && !is_there(&format!("data/assets/{LIBRARY}")));
 
     fs::remove_dir_all(&made).unwrap();
-    fs::write(player.join("features.txt"), "player dlss").unwrap();
+    let program = format!("a program\0{}\0", locus_project::WITH_DLSS);
+    fs::write(player.join("locus-player"), program).unwrap();
     let refused = |missing: &[&str]| {
         let (done, said) = package();
         assert!(!done && !made.exists());
@@ -329,7 +330,7 @@ fn a_game_with_dlss_is_packed_only_with_what_that_asks_for() {
     refused(&["libraries", "dlss-notice.txt", "dlss.json"]);
     fs::write(player.join(LIBRARY), "").unwrap();
     // The library alone tells too.
-    fs::remove_file(player.join("features.txt")).unwrap();
+    fs::write(player.join("locus-player"), "a program").unwrap();
     refused(&["dlss-notice.txt", "dlss.json"]);
     let notice = game.join("dlss-notice.txt");
     let known_by = |id: &str| {

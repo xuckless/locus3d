@@ -103,7 +103,7 @@ Begun: terrain and sky (branch `world`).
 - [ ] Rays, further: figures get bounced light and throw none, and are not in mirrors; leaves count as whole cards; what is farther than 120 m is met by no ray; a mirror in motion blurs; the sun's shadows still come from its map
 - [x] `upscaling` in an `Environment`: the scene drawn smaller and made large again, in the plain way on every GPU
 - [x] DLSS (`crates/engine/DLSS.md`), behind the feature `dlss`: its upscaling and DLAA, and its ray reconstruction in place of our own evening out of `rays`. Off by default in all, and it calls nobody unasked. Tried on Linux with an RTX 5060
-- [ ] DLSS on Windows and in motion with mirrors; a package that refuses NVIDIA's libraries without their notice
+- [ ] DLSS on Windows and in motion with mirrors
 - [ ] DLSS 5, neural rendering, when it is public: it will ask for the colour, motion vectors, a mask of where it may paint and how strongly
 - [x] Android, plain raster (`locus package --target android`): an APK of a project without Gradle, its files unpacked on the first start; textures in ASTC; a lighter `Environment`; a stick and turning by touch; Rust scripts compiled when it is packed. Terrain in tiles with its ground cooked, a `Navigator`, an animated model and a ragdoll run there too. The library is 106 MB, and 38 MB when it is sent. Seen in an emulator on a desktop's GPU (`tools/android-check.sh`), never on a phone
 - [ ] Android on a real phone: the drivers of Adreno and Mali, how fast and how warm, whether multisampled edges cost as little as they should, notches, sound. No gamepads: gilrs has none there. When Android ends the activity, as for a new theme, the game ends too and has to be started again

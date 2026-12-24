@@ -235,6 +235,8 @@ impl Setup {
     /// Before the renderer starts, and so before there is a log.
     pub fn read(project: &std::path::Path) -> Self {
         const FILE: &str = "dlss.json";
+        // `locus package` looks for it in the program.
+        eprintln!("{}", locus_project::WITH_DLSS);
         let Ok(text) = std::fs::read_to_string(project.join(FILE)) else {
             return Self::default();
         };

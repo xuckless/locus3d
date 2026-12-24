@@ -41,12 +41,14 @@ NVIDIA may turn DLSS off in a game where it is badly built in and stays so.
 
 ## Packing a game
 
-Whatever packs a game leaves out NVIDIA's libraries, and refuses a game with an engine that was built with `dlss`, unless all of this holds. It says which does not:
+`locus package` leaves out NVIDIA's libraries that lie in a project, and refuses a game with an engine that was built with `dlss`, unless all of this holds. It says which does not:
 
 - `dlss-notice.txt` lies beside the project's `assets/` and is not empty: the notices and licences named above. It goes into the package, beside the libraries. We can't write it for anybody, as its text is NVIDIA's.
 - `project` in `dlss.json` is not the engine's own.
 
-The libraries are those files whose name begins with `libnvidia-ngx-` or `nvngx_`. No packing does this yet.
+The libraries are those files whose name begins with `libnvidia-ngx-` or `nvngx_`. They are taken from beside the player that `FEATURES=dlss tools/player.sh linux` made: put them there.
+
+It knows such an engine by those libraries, or by a line in the program itself, which every engine built with `dlss` prints when it starts. So one that was built by hand, without `tools/player.sh`, is known too.
 
 ## What it costs and brings
 
