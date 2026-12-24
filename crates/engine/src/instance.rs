@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::animation::Clip;
 use crate::author::Authored;
+use crate::cells;
 use crate::edit::{self, History, Record, Records, Saved};
 use crate::ids::{Ids, SceneId};
 use crate::mode::{self, Game};
@@ -171,7 +172,7 @@ struct Template {
 /// The files that are or were used in the scene since it was opened.
 #[derive(Resource, Clone, Default)]
 pub struct Templates {
-    read: BTreeMap<String, Template>,
+    read: BTreeMap<String, Arc<Template>>,
     stamps: BTreeMap<String, Stamp>,
 }
 
@@ -185,6 +186,19 @@ pub struct Source<'a> {
 }
 
 impl Templates {
+    /// Takes what was read in a copy of these and is not in them. Whether now both have the same.
+    pub fn add_missing(&mut self, copy: Self) -> bool {
+        let mut is_same = true;
+        for (file, template) in copy.read {
+            let own = (self.read.entry(file)).or_insert_with(|| template.clone());
+            is_same &= Arc::ptr_eq(own, &template);
+        }
+        for (file, stamp) in copy.stamps {
+            self.stamps.entry(file).or_insert(stamp);
+        }
+        is_same
+    }
+
     /// The animations of a file, if it is in use.
     pub fn clips(&self, file: &str) -> Option<&[Arc<Clip>]> {
         Some(&self.read.get(file)?.clips)
@@ -309,6 +323,12 @@ impl Templates {
                     .map_err(within)?;
                 (records, Vec::new(), Vec::new(), None)
             };
+            let has_cells = |saved: &Option<Saved>| matches!(saved, Some(Saved::Own(record)) if record.components.contains_key("Cells"));
+            if records.values().any(has_cells) {
+                return Err(within(
+                    "it has Cells, and such a world can't stand in another scene".into(),
+                ));
+            }
             for saved in records.values() {
                 if let Some(Saved::Own(record)) = saved
                     && let Some(part) = file_of(&record.components)
@@ -337,7 +357,7 @@ impl Templates {
                 moved: BTreeMap::new(),
                 trouble: None,
             };
-            self.read.insert(file.into(), template);
+            self.read.insert(file.into(), Arc::new(template));
         }
         above.pop();
         Ok(())
@@ -495,24 +515,24 @@ pub fn refresh(world: &mut World) {
         match templates.read(&file, source, &mut Vec::new()) {
             Ok(()) => renewed.push(file),
             Err(trouble) => {
-                let last = old.read[&file].clone();
+                let last = Template::clone(&old.read[&file]);
                 if last.trouble.as_ref() != Some(&trouble) {
                     error!("{file} stays as it was: {trouble}");
                 }
                 let trouble = Some(trouble);
-                templates.read.insert(file, Template { trouble, ..last });
+                (templates.read).insert(file, Arc::new(Template { trouble, ..last }));
             }
         }
     }
     drop(registry);
     // How the entities differ from the old version is asked before the new one is there.
-    let records = editing.then(|| edit::read_all(world));
+    let records = editing.then(|| (edit::read_all(world), cells::store(world)));
     let old = std::mem::replace(&mut *world.resource_mut::<Templates>(), templates);
     if renewed.is_empty() {
         return;
     }
     match records {
-        Some(records) => edit::replace_all(world, &records),
+        Some((records, cells)) => cells::show(world, &records, cells),
         None => renew(world, &old, &renewed),
     }
     for file in renewed.iter().filter(|file| model::is_model(file)) {
@@ -633,6 +653,7 @@ impl Templates {
             if name.split('#').next() != Some(file) {
                 continue;
             }
+            let template = Arc::make_mut(template);
             let in_file = std::mem::take(&mut template.moved);
             let mut goals = in_file.clone();
             goals.extend(wanted.clone());
@@ -658,7 +679,7 @@ impl Templates {
         // Those that stand in scenes which stand in this one.
         for template in (self.read.iter_mut())
             .filter(|(name, _)| !model::is_model(name))
-            .map(|(_, template)| template)
+            .map(|(_, template)| Arc::make_mut(template))
         {
             let models: BTreeMap<Id, String> = (template.records.iter())
                 .filter_map(|(id, (record, _))| Some((*id, file_of(&record.components)?)))

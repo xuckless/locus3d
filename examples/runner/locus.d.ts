@@ -97,6 +97,8 @@ declare module "locus" {
     "AnimationGraph": AnimationGraph;
     "AnimationState": AnimationState;
     "Camera3d": Camera3d;
+    "Cell": Cell;
+    "Cells": Cells;
     "Character": Character;
     "Connections": Connections;
     "DirectionalLight": DirectionalLight;
@@ -136,6 +138,8 @@ declare module "locus" {
   export type Blow = { bone: string; impulse: Vec3; at: null | Vec3 };
   export type Camera3d = { depth_load_op: Camera3dDepthLoadOp; depth_texture_usages: number };
   export type Camera3dDepthLoadOp = { Clear: number } | "Load";
+  export type Cell = { x: number; z: number };
+  export type Cells = { size: number; reach: number };
   export type Character = { speed: number; crouch_speed: number; air_speed: number; acceleration: number; air_acceleration: number; jump_height: number; steepest_slope: number; step_height: number; ground_hold: number; crouch_height: number; push_force: number; turn_speed: number; coyote_time: number; jump_buffer: number };
   export type Color = { Srgba: Srgba } | { LinearRgba: LinearRgba } | { Hsla: Hsla } | { Hsva: Hsva } | { Hwba: Hwba } | { Laba: Laba } | { Lcha: Lcha } | { Oklaba: Oklaba } | { Oklcha: Oklcha } | { Xyza: Xyza } | { Okhsla: Okhsla } | { Okhsva: Okhsva } | { Okhwba: Okhwba };
   export type Connection = { signal: string; target: number; function: string };

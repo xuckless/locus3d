@@ -83,7 +83,8 @@ Begun: terrain and sky (branch `world`).
 - [x] Brushes in the editor's view for sculpting and painting, with a ring on the ground
 - [x] `Scatter`: copies of a `Model` by density, slope, height and seed, which follow the ground
 - [ ] Terrain, further: scatter from Geometry Nodes; cooked pictures for its surfaces, which take the GPU four times the memory; brushes/CSG ported from Jackdaw
-- [ ] Streaming: a world cut into cells by a grid, in files of their own; loaded and let go around whoever looks or plays, off the main thread, without a stutter; ids, references, signals and saves hold across cells; terrain in tiles
+- [x] Streaming: a world cut into cells by a grid (`Cells`), in files of their own; loaded and let go around whoever looks or plays, read on other threads, made a few milliseconds a frame; ids, references, signals, undo and saves hold across cells
+- [ ] Streaming, further: terrain in tiles, with its pictures compressed by the cooker; putting a full cell of a running game away takes up to 6 ms at once; `Cells` in an `Instance`; the cells drawn in the editor
 - [ ] Far things: levels of detail for every model, made by the cooker; whole cells as one far mesh (HLOD); far trees as pictures
 - [ ] Large coordinates: no shaking 100 km from the middle, in physics and picture
 - [ ] Virtual textures: only the parts of a picture that are seen are in memory, within a budget

@@ -83,6 +83,10 @@ pub enum Command {
     /// List the animation graphs that entities use, by file, with what is wrong with each, and where. One that is wrong
     /// goes on as it was before, or does nothing.
     Graphs {},
+    /// List the cells of a large world: of a `Cells` only those near to the camera are there, and `query` finds nothing in the
+    /// others. Look from a place while editing (`look`, `cast`, `screenshot` with `from`), and those around it are.
+    /// `get`, `set` and the other edits reach every entity by its id, there or not.
+    Cells {},
     /// List the project's material files, with who uses each and what is wrong with it. With them comes the JSON schema of
     /// such a file, and its default: write one, and name it in the `Material` of a Shape, a Model or a part of a Model.
     Materials {
@@ -593,6 +597,23 @@ pub struct Graph {
     pub error: Option<ScriptError>,
 }
 
+/// A part of a large world, in the answer to `cells`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Cell {
+    /// The entity with the `Cells`.
+    pub cells: Id,
+    /// Its middle is the size of a cell times these from there.
+    pub x: i32,
+    pub z: i32,
+    /// Its own entity, with what is in it below.
+    pub id: Id,
+    /// How many are in it. Of what a scene or a model brings only what was changed counts.
+    pub entities: u32,
+    pub here: bool,
+    /// Whether it is otherwise than in its file. While the game runs none is.
+    pub unsaved: bool,
+}
+
 /// The answer to `materials`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Materials {
@@ -658,6 +679,7 @@ pub enum Reply {
     Animations(Vec<Animation>),
     Graphs(Vec<Graph>),
     Materials(Materials),
+    Cells(Vec<Cell>),
     Entities(Vec<Entity>),
     Entity(Entity),
     Spawned(Id),

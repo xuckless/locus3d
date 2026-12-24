@@ -61,6 +61,8 @@ pub struct Signals {
     waiting: VecDeque<Call>,
     /// To be tried in the next tick.
     later: Vec<Call>,
+    /// To entities whose cells are not there, until they are.
+    away: Vec<Call>,
     /// The calls of this tick. The last one is running.
     made: Vec<Call>,
     /// How many of them have a cause.
@@ -175,6 +177,14 @@ fn touch(world: &mut World) {
 pub fn next(world: &mut World) -> Option<Call> {
     let mut signals = world.resource_mut::<Signals>();
     let Some(call) = signals.waiting.pop_front() else {
+        let away = std::mem::take(&mut signals.away);
+        let ids = world.resource::<Ids>();
+        let (come, away) = away
+            .into_iter()
+            .partition(|call| ids.get(call.target).is_some());
+        let mut signals = world.resource_mut::<Signals>();
+        signals.away = away;
+        signals.later.extend::<Vec<Call>>(come);
         let Signals { waiting, later, .. } = &mut *signals;
         waiting.extend(later.drain(..).map(|call| Call {
             cause: None,
@@ -201,6 +211,11 @@ pub fn next(world: &mut World) -> Option<Call> {
 /// For a call whose script is not built yet.
 pub fn postpone(world: &mut World, call: Call) {
     world.resource_mut::<Signals>().later.push(call);
+}
+
+/// For a call of an entity whose cell is not there.
+pub fn keep(world: &mut World, call: Call) {
+    world.resource_mut::<Signals>().away.push(call);
 }
 
 /// Reports what is wrong with the signals of this game, once.

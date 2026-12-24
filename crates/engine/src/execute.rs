@@ -18,8 +18,8 @@ use crate::scene::{self, SceneFile};
 use crate::schema::schema;
 use crate::terrain::Along;
 use crate::{
-    TICK_HZ, action, brush, environment, gizmo, graph, input, instance, material, model, pointer,
-    preview, script, signal, terrain,
+    TICK_HZ, action, brush, cells, environment, gizmo, graph, input, instance, material, model,
+    pointer, preview, script, signal, terrain,
 };
 
 pub type Answer = Result<Reply, CommandError>;
@@ -174,6 +174,8 @@ fn waits(world: &mut World, command: &Command) -> bool {
         }
         Command::Scripts {} | Command::Connections {} => !script::checked(world),
         Command::Preview { file } => !preview::ready(world, file),
+        // Else the same question would have another answer a moment later.
+        Command::Query { .. } => cells::are_coming(world),
         Command::Sculpt { id, .. } => brush::waits(world) || terrain::waits(world, *id),
         // What was done by hand before it comes first.
         _ => !only_looks(command) && brush::waits(world),
@@ -228,7 +230,8 @@ fn step(world: &mut World, ticks: u32) -> Progress {
 /// Answers a command that depends on where things are seen, once that is settled.
 fn observe(world: &mut World, command: Command) -> Progress {
     let settled = world.resource::<Desk>().settled == Some(moment(world));
-    let is_there = model::settle(world)
+    let is_there = cells::settle(world, &command)
+        && model::settle(world)
         && material::settle(world)
         && terrain::settle(world)
         && !brush::waits(world)
@@ -275,6 +278,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         } => done(pose::show(world, id, animation, seconds)),
         Command::Live { model, nodes } => done(instance::show_live(world, &model, &nodes)),
         Command::Graphs {} => Ok(Reply::Graphs(graph::list(world))),
+        Command::Cells {} => Ok(Reply::Cells(cells::list(world))),
         Command::Materials { id, file } => {
             material::list(world, id, file.as_deref()).map(Reply::Materials)
         }
@@ -290,7 +294,8 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             fetch,
         } => query(world, &with, &without, &fetch),
         Command::Get { id } => {
-            let found = edit::read(world, id).ok_or(CommandError::NoEntity(id));
+            let found = edit::read(world, id).or_else(|| cells::look_up(world, id));
+            let found = found.ok_or(CommandError::NoEntity(id));
             found.map(|record| Reply::Entity(edit::show(world, id, record, |_| true)))
         }
         Command::Spawn { .. }
@@ -384,6 +389,7 @@ fn only_looks(command: &Command) -> bool {
             | Command::Pose { .. }
             | Command::Live { .. }
             | Command::Graphs {}
+            | Command::Cells {}
             | Command::Materials { .. }
             | Command::Preview { .. }
             | Command::Emit { .. }
