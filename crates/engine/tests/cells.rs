@@ -489,8 +489,7 @@ fn land_goes_on_where_its_cells_are_away() {
             .insert_resource(Screen::Editor);
     });
     engine.call(json!({"do": "new_scene"}));
-    engine.call(json!({"do": "look", "from": {"eye": [-700, 5, 0], "at": [0, 0, 0]}}));
-    let land = json!({"Name": "Land", "Terrain": {"size": [512, 512], "height": 40, "depth": 10}});
+    let land = json!({"Name": "Land", "Transform": {"translation": [1000, 0, 0]}, "Terrain": {"size": [512, 512], "height": 40, "depth": 10}});
     let land = engine.spawn(land);
     engine.call(json!({"do": "split_terrain", "id": land, "across": 2}));
     let bounds = |engine: &mut Engine| {
@@ -502,11 +501,12 @@ fn land_goes_on_where_its_cells_are_away() {
     };
     for _ in 0..5000 {
         engine.0.update();
-        if bounds(&mut engine).len() == 2 {
+        if bounds(&mut engine).len() == 4 {
             break;
         }
         std::thread::sleep(Duration::from_millis(1));
     }
-    // The reach is 512 m: the nearer half is there.
-    assert_eq!(bounds(&mut engine), [(0.0, 256.0, 0.0); 2]);
+    // The reach is 512 m, and the eye is in the middle of the world.
+    let [left, right] = [(744.0, 1000.0, 0.0), (1000.0, 1256.0, 0.0)];
+    assert_eq!(bounds(&mut engine), [left, left, right, right]);
 }
