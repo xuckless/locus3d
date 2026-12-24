@@ -14,7 +14,7 @@ from pathlib import Path
 import bpy
 
 from . import project as projects
-from . import schema
+from . import schema, skeleton
 from .project import Trouble
 
 # The engine's components on an object: a custom property that holds JSON, {"RigidBody": "Dynamic"}. In the file it is an
@@ -23,8 +23,8 @@ COMPONENTS = "locus"
 # Properties of the add-on itself, which the exporter takes for custom ones.
 OURS = ("locus_export", "locus_form")
 
-# Of Blender's own exporter, where it is not its default. Later steps of the bridge (baked materials, physics) go before it,
-# into `prepare`: the file is thrown away after the export.
+# Of Blender's own exporter, where it is not its default. What it can't do is done before it, in `prepare`: the file is
+# thrown away after the export.
 OPTIONS = {
     "export_format": "GLB",
     "use_active_scene": True,
@@ -34,7 +34,16 @@ OPTIONS = {
     "export_extras": True,
     # Every action by its name, also those not in use now.
     "export_animation_mode": "ACTIONS",
+    # Each from its own first frame, or a loop would begin with a pause.
+    "export_anim_slide_to_zero": True,
+    # `place_actions` does it, also with several armatures and for shape keys.
+    "export_anim_single_armature": False,
     "export_skins": True,
+    # The controls of a rig stay in Blender: what they do is written frame by frame on the bones that deform. `skeleton`
+    # hangs them below each other, and needs every frame for it.
+    "export_def_bones": True,
+    "export_hierarchy_flatten_bones": True,
+    "export_optimize_animation_size": False,
     "export_morph": True,
     "export_lights": True,
     # The game has cameras of its own.
@@ -135,6 +144,8 @@ def prepare(file):
         if image.source == "FILE" and image.users and not image.packed_file:
             if not os.path.exists(bpy.path.abspath(image.filepath, library=image.library)):
                 yield f"the image {image.filepath or image.name} is missing"
+    yield from leave_out(file)
+    place_actions(file)
     types = projects.read_types(file.project)
     for owner in objects_of(file):
         if owner.type == "MESH" and any(modifier.type != "ARMATURE" for modifier in owner.modifiers):
@@ -153,6 +164,56 @@ def prepare(file):
 
 def objects_of(file):
     return list((file.collection or file.scene.collection).all_objects)
+
+
+def leave_out(file):
+    """Takes away what only helps to work: the shapes of a rig's controls, and armatures that rigs were made from."""
+    rigs = [owner for owner in objects_of(file) if owner.type == "ARMATURE"]
+    shapes = {bone.custom_shape for rig in rigs for bone in rig.pose.bones if bone.custom_shape}
+    used = {modifier.object for owner in objects_of(file) for modifier in owner.modifiers if modifier.type == "ARMATURE"}
+    idle = {rig for rig in rigs if rig not in used and not rig.children and not (rig.animation_data)}
+    # A lone skeleton is what the file is for.
+    idle = idle if len(idle) < len(rigs) else set()
+    for rig in idle:
+        yield f"{rig.name}: left out, as nothing hangs on this armature and it has no action"
+    for owner in shapes | idle:
+        bpy.data.objects.remove(owner)
+
+
+def skeleton_of(rig):
+    """The bones that go out: those that deform, have components or carry an object. By name, with their parents."""
+    carry = {child.parent_bone for child in rig.children if child.parent_type == "BONE"}
+    for bone in rig.data.bones:
+        bone.use_deform |= bone.name in carry or COMPONENTS in bone
+    return skeleton.parents([bone for bone in rig.data.bones if bone.use_deform])
+
+
+def place_actions(file):
+    """Puts every action on a track of what it moves. The exporter sees only those in use, and one can be in use at a time."""
+    owners = [owner for owner in objects_of(file) if not owner.library]
+    keys = {owner.data.shape_keys for owner in owners if owner.type == "MESH" and owner.data.shape_keys}
+    for action in bpy.data.actions:
+        for slot in action.slots:
+            kind = [owner for owner in (*owners, *keys) if owner.id_type == slot.target_id_type]
+            named = [owner for owner in kind if owner.name == slot.name_display]
+            for owner in named or [owner for owner in kind if fits(action, slot, owner)]:
+                moved = owner.animation_data or owner.animation_data_create()
+                there = [moved.action, *(strip.action for track in moved.nla_tracks for strip in track.strips)]
+                if action not in there:
+                    track = moved.nla_tracks.new()
+                    track.name = action.name
+                    strip = track.strips.new(action.name, int(action.frame_range[0]), action)
+                    strip.action_slot = slot
+
+
+def fits(action, slot, owner):
+    """Whether something of another name has all the bones or shape keys that an action moves."""
+    curves = [curve for layer in action.layers for strip in layer.strips for curve in strip.channelbag(slot).fcurves]
+    paths = {curve.data_path.rpartition("]")[0] + "]" for curve in curves if "]" in curve.data_path}
+    try:
+        return bool(paths) and all(owner.path_resolve(path) for path in paths)
+    except ValueError:
+        return False
 
 
 def reveal(layer, collection):
@@ -191,10 +252,8 @@ def read_components(owner):
     return components
 
 
-def tidy(data):
-    """The .glb with the engine's components as JSON and without the add-on's own properties."""
-    size, _ = struct.unpack_from("<II", data, 12)
-    gltf = json.loads(data[20 : 20 + size])
+def tidy(gltf):
+    """The engine's components as JSON, and nothing of the add-on's own properties."""
     for things in gltf.values():
         for thing in things if isinstance(things, list) else []:
             extras = thing.get("extras") if isinstance(thing, dict) else None
@@ -206,11 +265,20 @@ def tidy(data):
                 extras[COMPONENTS] = json.loads(extras[COMPONENTS])
             if not extras:
                 del thing["extras"]
+
+
+def finish(data, rigs):
+    """The .glb as the engine wants it, from the one of Blender's exporter."""
+    size, _ = struct.unpack_from("<II", data, 12)
+    gltf = json.loads(data[20 : 20 + size])
+    tidy(gltf)
+    blob = skeleton.hang(gltf, data[28 + size :], rigs)
     text = json.dumps(gltf, ensure_ascii=False, separators=(",", ":")).encode()
     text += b" " * (-len(text) % 4)
-    rest = data[20 + size :]
-    head = struct.pack("<4sII", b"glTF", 2, 20 + len(text) + len(rest))
-    return head + struct.pack("<I4s", len(text), b"JSON") + text + rest
+    chunks = struct.pack("<I4s", len(text), b"JSON") + text
+    if blob:
+        chunks += struct.pack("<I4s", len(blob), b"BIN\0") + blob
+    return struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks
 
 
 def write(file):
@@ -221,11 +289,12 @@ def write(file):
             raise Trouble("there is nothing in it")
         with bpy.context.temp_override(scene=file.scene, view_layer=file.scene.view_layers[0]):
             row["warnings"].extend(prepare(file))
+            rigs = {owner.name: skeleton_of(owner) for owner in objects_of(file) if owner.type == "ARMATURE"}
             with tempfile.TemporaryDirectory() as directory:
                 made = Path(directory, "made.glb")
                 chosen = {"collection": file.collection.name} if file.collection else {}
                 bpy.ops.export_scene.gltf(filepath=str(made), **chosen, **OPTIONS)
-                data = tidy(made.read_bytes())
+                data = finish(made.read_bytes(), rigs)
         is_new = projects.replace(file.project / "assets" / file.path, data, file.project)
         row["state"] = "written" if is_new else "unchanged"
     except (Trouble, OSError, RuntimeError, ValueError) as error:

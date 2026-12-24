@@ -1,0 +1,172 @@
+"""The skeleton a game gets of a control rig: only the bones that deform or carry something, in one piece.
+
+Blender's exporter keeps the parents that bones have in the rig. A bone's place below another is written as a move, a turn
+and a scale, and that can't say where the end of a limb is that its controls stretch: every joint below it would be off. So
+the exporter writes all bones side by side, each where it is, and here they are hung below each other such that each joint
+stays there.
+"""
+
+import numpy as np
+from mathutils import Matrix, Quaternion, Vector
+
+PARTS = {"translation": (0, 0, 0), "rotation": (0, 0, 0, 1), "scale": (1, 1, 1)}
+
+
+def parents(bones):
+    """The parent of each bone among these alone, or None; parents come first. In a control rig a thigh often hangs on a
+    bone that controls the hip, and not on the one that deforms it, though both lie in the same place."""
+
+    def place(bone):
+        return tuple(round(part, 4) for part in (*bone.head_local, *bone.tail_local))
+
+    bones = dict.fromkeys(bones)
+    lying = {place(bone): bone for bone in bones}
+    found = {}
+    for bone in bones:
+        found[bone] = None
+        for above in bone.parent_recursive:
+            parent = above if above in bones else lying.get(place(above))
+            line = parent
+            while line and line != bone:
+                line = found.get(line)
+            if parent and not line:
+                found[bone] = parent
+                break
+    names = {bone.name: parent and parent.name for bone, parent in found.items()}
+    return {name: names[name] for name in sorted(names, key=lambda name: depth(names, name))}
+
+
+def depth(names, name):
+    return 0 if name is None else 1 + depth(names, names[name])
+
+
+def hang(gltf, blob, rigs):
+    """Hangs the bones of each rig below each other. `rigs` has the parents of its bones by the rig's name. Gives the new
+    binary part."""
+    numbers = Numbers(gltf, blob)
+    nodes = gltf["nodes"]
+    for rig in [node for node in nodes if node.get("name") in rigs and "children" in node]:
+        above = rigs[rig["name"]]
+        bones = {nodes[child]["name"]: child for child in rig["children"] if nodes[child].get("name") in above}
+        above = {name: parent for name, parent in above.items() if name in bones}
+        rest = {name: [np.array([nodes[index].get(part, none)]) for part, none in PARTS.items()] for name, index in bones.items()}
+        for name, values in below(above, rest).items():
+            nodes[bones[name]].update({part: value[0].tolist() for part, value in zip(PARTS, values)})
+            if parent := above[name]:
+                rig["children"].remove(bones[name])
+                nodes[bones[parent]].setdefault("children", []).append(bones[name])
+        for animation in gltf.get("animations", []):
+            repose(numbers, animation, bones, above, rest)
+    return numbers.gather()
+
+
+def below(above, places):
+    """Places side by side as places below their parents: of each bone its moves, turns and scales, one a frame."""
+    made = {name: [np.empty_like(value, dtype=np.float32) for value in values] for name, values in places.items()}
+    for frame in range(max(len(values[0]) for values in places.values())):
+        whole = {None: Matrix()}
+        for name, parent in above.items():
+            move, (x, y, z, w), scale = (value[min(frame, len(value) - 1)] for value in places[name])
+            place = whole[parent].inverted_safe() @ Matrix.LocRotScale(Vector(move), Quaternion((w, x, y, z)), Vector(scale))
+            move, turn, scale = place.decompose()
+            # Not where the bone is in Blender, but where the engine will have it, which is what those below it go by.
+            whole[name] = whole[parent] @ Matrix.LocRotScale(move, turn, scale)
+            if frame < len(made[name][0]):
+                if frame and turn.dot(Quaternion(made[name][1][frame - 1][[3, 0, 1, 2]])) < 0:
+                    turn.negate()
+                for value, new in zip(made[name], (move, (turn.x, turn.y, turn.z, turn.w), scale)):
+                    value[frame] = new
+    return made
+
+
+def repose(numbers, animation, bones, above, rest):
+    """The same for an animation, which has a key in every frame for each bone."""
+    samplers = animation["samplers"]
+    channels = {(channel["target"].get("node"), channel["target"]["path"]): channel for channel in animation["channels"]}
+    places = {}
+    for name, index in bones.items():
+        moving = [channels.get((index, part)) for part in PARTS]
+        values = [
+            numbers.read(samplers[channel["sampler"]]["output"]) if channel else still
+            for channel, still in zip(moving, rest[name])
+        ]
+        count = max(map(len, values))
+        places[name] = [value if len(value) == count else np.repeat(value[:1], count, 0) for value in values]
+    for name, values in below(above, places).items():
+        for part, value in zip(PARTS, values):
+            if channel := channels.get((bones[name], part)):
+                old = samplers[channel["sampler"]]
+                times = numbers.read(old["input"])
+                if np.ptp(value, axis=0).max() < 1e-6 and len(value) > 2:
+                    times, value = times[[0, -1]], value[[0, -1]]
+                channel["sampler"] = len(samplers)
+                samplers.append({**old, "input": numbers.add(times), "output": numbers.add(value)})
+    animation["samplers"] = used(samplers, [(channel, "sampler") for channel in animation["channels"]])
+
+
+def used(things, places):
+    """Those of the things that are named somewhere, and the new numbers written there."""
+    kept = sorted({holder[key] for holder, key in places})
+    for holder, key in places:
+        holder[key] = kept.index(holder[key])
+    return [things[index] for index in kept]
+
+
+class Numbers:
+    """The binary part of a .glb, as the accessors in its JSON name what is in it."""
+
+    SIZES = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}
+
+    def __init__(self, gltf, blob):
+        self.gltf = gltf
+        self.views = gltf.setdefault("bufferViews", [])
+        self.accessors = gltf.setdefault("accessors", [])
+        starts = [view.get("byteOffset", 0) for view in self.views]
+        self.parts = [blob[start : start + view["byteLength"]] for start, view in zip(starts, self.views)]
+        # What was added, to the number of its accessor.
+        self.added = {}
+
+    def read(self, index):
+        accessor = self.accessors[index]
+        size, start = self.SIZES[accessor["type"]], accessor.get("byteOffset", 0)
+        return np.frombuffer(self.parts[accessor["bufferView"]], "<f4", accessor["count"] * size, start).reshape(-1, size)
+
+    def add(self, values):
+        """The accessor of some numbers, the same one for the same numbers."""
+        kind = next(kind for kind, size in self.SIZES.items() if size == values.shape[1])
+        part = values.astype("<f4").tobytes()
+        if (kind, part) not in self.added:
+            made = {"bufferView": len(self.views), "componentType": 5126, "count": len(values), "type": kind}
+            # Of times, glTF demands them.
+            bounds = {"min": values.min(0).tolist(), "max": values.max(0).tolist()} if kind == "SCALAR" else {}
+            self.added[kind, part] = len(self.accessors)
+            self.accessors.append(made | bounds)
+            self.views.append({"buffer": 0})
+            self.parts.append(part)
+        return self.added[kind, part]
+
+    def gather(self):
+        """The binary part anew, without what nothing uses any more."""
+        gltf = self.gltf
+        shapes = [shape for mesh in gltf.get("meshes", []) for shape in mesh["primitives"]]
+        lists = [of for shape in shapes for of in (shape["attributes"], *shape.get("targets", []))]
+        places = [(of, name) for of in lists for name in of]
+        places += [(shape, "indices") for shape in shapes if "indices" in shape]
+        places += [(skin, "inverseBindMatrices") for skin in gltf.get("skins", [])]
+        samplers = [sampler for animation in gltf.get("animations", []) for sampler in animation["samplers"]]
+        places += [(sampler, end) for sampler in samplers for end in ("input", "output")]
+        accessors = used(self.accessors, places)
+        in_views = [*accessors, *gltf.get("images", [])]
+        in_views += [accessor["sparse"][part] for accessor in accessors if "sparse" in accessor for part in ("indices", "values")]
+        kept = used(list(zip(self.views, self.parts)), [(of, "bufferView") for of in in_views if "bufferView" in of])
+        blob = bytearray()
+        for view, part in kept:
+            view["byteOffset"], view["byteLength"] = len(blob), len(part)
+            blob += part + bytes(-len(part) % 4)
+        for name, things in (("accessors", accessors), ("bufferViews", [view for view, _ in kept])):
+            gltf[name] = things
+            if not things:
+                del gltf[name]
+        if blob:
+            gltf["buffers"][0]["byteLength"] = len(blob)
+        return bytes(blob)

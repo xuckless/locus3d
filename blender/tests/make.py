@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import sys
 
 import bpy
@@ -86,6 +87,12 @@ def yard():
     context.scene.frame_set(1)
 
 
+def character():
+    from character import make
+
+    make()
+
+
 def assets():
     """Two marked collections, one of them left out of the view, and what goes nowhere."""
     mesh("Loose")
@@ -145,7 +152,7 @@ def odd():
 
 def main():
     case, path, package = sys.argv[sys.argv.index("--") + 1 :]
-    sys.path.append(package)
+    sys.path += [package, os.path.dirname(__file__)]
     from locus_blender import export
 
     export.register()

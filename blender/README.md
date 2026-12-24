@@ -18,7 +18,27 @@ The project is the nearest directory above the .blend with `scenes/` or `assets/
 
 A second Blender exports the saved file in the background, so the open one neither waits nor changes, and a failure never stops a save. A file with the same content is not written again. After a rename the old file stays: delete it yourself.
 
-One Blender unit is a metre. Z up becomes Y up, and the front (-Y, what the Front view shows) becomes the engine's forward, -Z: move the entity with the `Model` forward, and a character walks the way it looks. The turn is on the entity above all nodes, `Scene`; the nodes below keep glTF's axes, front to +Z, so a script on a node itself goes forward along +Z. Modifiers are applied, except on meshes with shape keys. All actions go out by name; cameras do not.
+One Blender unit is a metre. Z up becomes Y up, and the front (-Y, what the Front view shows) becomes the engine's forward, -Z: move the entity with the `Model` forward, and a character walks the way it looks. The turn is on the entity above all nodes, `Scene`; the nodes below keep glTF's axes, front to +Z, so a script on a node itself goes forward along +Z. Modifiers are applied, except on meshes with shape keys.
+
+## What comes over
+
+| In Blender | In the engine |
+|---|---|
+| Objects, their parents, places and custom properties | entities by name; numbers and texts of custom properties stay in the file |
+| Meshes, normals, UVs, vertex colours, modifiers | yes; a mesh with shape keys keeps its shape without its modifiers |
+| Lights | sun, point and spot |
+| Cameras | no: the game has its own |
+| Armatures | the bones with Deform ticked, and those that carry an object or components. Bones that only control stay behind |
+| IK, constraints, drivers | what they do, written into every frame of every action |
+| A control rig, such as Rigify's | one skeleton in one piece, each bone below the one that deforms its parent. The bone template, which nothing uses, is left out with a note |
+| Actions | all by name, whether in use or not, each from its own first frame. One that moves a rig and shape keys (two slots) is one animation |
+| Shape keys | all, with their values and their animation, by actions or by drivers |
+| Stretched bones | the joints are where they are in Blender. A skin next to a joint may be some millimetres off, as a bone below another can't be skewed |
+| Bendy bones | as straight ones: a curved limb is a little less round at the elbow |
+| More than four bones on one vertex | the strongest four |
+| Animated materials, lights and visibility, NLA mixes | no: only single actions |
+
+An action finds what it moves by the name in its slot or, failing that, by the bones and shape keys it names.
 
 ## Without a window
 
@@ -51,9 +71,9 @@ Put the file on an entity: `{"Model": "models/tree.glb"}`. Its objects and bones
 
 ## Later steps
 
-- Baked materials and physics go into `prepare` in `export.py`: it works on a copy that is thrown away.
+- What Blender's exporter can't express goes into `prepare` in `export.py`: it works on a copy that is thrown away.
 - Dragging live: `ask` in `project.py` speaks the engine's protocol; a drag would send `set` over a connection that is kept.
 
 ## Tests
 
-`python3 -m unittest discover blender/tests` runs Blender in the background, with settings of its own. `tests/types.json` is what a real engine answered to `types`. The test with a running engine takes `target/debug/locus-engine`, or the one that `LOCUS_ENGINE` names.
+`python3 -m unittest discover blender/tests` runs Blender in the background, with settings of its own. `tests/character.py` makes a character on a Rigify rig. `tests/types.json` is what a real engine answered to `types`. The test with a running engine takes `target/debug/locus-engine`, or the one that `LOCUS_ENGINE` names.

@@ -107,6 +107,40 @@ class Bridge(unittest.TestCase):
             with self.subTest(what):
                 self.assertEqual(found, expected)
 
+    def test_a_control_rig_comes_as_its_deform_bones(self):
+        code, report = self.job(self.make("character"))
+        self.assertEqual(code, 0, report)
+        self.assertEqual([line.split(":")[0] for line in report["files"][0]["warnings"]], ["metarig"])
+        gltf, blob = read(self.project / "assets/models/character.glb")
+        nodes = gltf["nodes"]
+        names = [node["name"] for node in nodes]
+        above = {names[child]: node["name"] for node in nodes for child in node.get("children", [])}
+        joints = {names[joint] for skin in gltf["skins"] for joint in skin["joints"]}
+        animations = {animation["name"]: animation for animation in gltf["animations"]}
+
+        def times(name):
+            inputs = [gltf["accessors"][sampler["input"]] for sampler in animations[name]["samplers"]]
+            return min(input["min"][0] for input in inputs), max(input["max"][0] for input in inputs)
+
+        def moved(name, path):
+            return {names[of["node"]] for of in (channel["target"] for channel in animations[name]["channels"]) if of["path"] == path}
+
+        rows = [
+            ("only bones that deform", {name[:4] for name in joints}, {"DEF-"}),
+            ("all of them", len(joints), 35),
+            ("nothing else", set(names) - joints, {"rig", "Body"}),
+            ("in one piece", [name for name in joints if above[name] == "rig"], ["DEF-spine"]),
+            ("by what lies there", (above["DEF-thigh.L"], above["DEF-upper_arm.R"]), ("DEF-spine", "DEF-shoulder.R")),
+            ("each from its first frame", (times("Walk"), times("Wave")), ((0, 1), (0, 1.25))),
+            ("motion of the controls", (moved("Walk", "rotation"), moved("Wave", "rotation")), (joints, joints)),
+            ("shape keys of an action not in use", moved("Walk", "weights"), {"Body"}),
+            ("none where none are keyed", moved("Wave", "weights"), set()),
+            ("nothing left over", gltf["buffers"][0]["byteLength"], len(blob)),
+        ]
+        for what, found, expected in rows:
+            with self.subTest(what):
+                self.assertEqual(found, expected)
+
     def test_which_files_come_of_a_blend(self):
         rows = [
             ("plain", {"plain": {"Thing"}}),
