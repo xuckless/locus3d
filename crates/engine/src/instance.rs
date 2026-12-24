@@ -161,6 +161,11 @@ impl Templates {
         &self.read[file].animations
     }
 
+    /// The files that one of them is made of, itself among them.
+    pub fn files(&self, file: &str) -> impl Iterator<Item = &String> {
+        self.read[file].files.iter()
+    }
+
     /// Has a file ready to be placed in the scene that is called `scene` in the project.
     pub fn need(&mut self, file: &str, scene: Option<&str>, source: Source) -> Result<(), String> {
         self.read(file, source, &mut Vec::new())?;

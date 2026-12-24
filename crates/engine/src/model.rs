@@ -2,6 +2,7 @@
 //! `Instance` do (`instance`). What the nodes are is read here, at once and from the file alone, so it never depends on
 //! what is loaded when. Bevy's loader then brings what they look like, and that hangs on them as parts without an id.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
@@ -21,9 +22,9 @@ use serde_json::{Value, json};
 
 use crate::edit::{Record, Records, Saved, complete};
 use crate::ids::{Ids, SceneId};
-use crate::instance::{self, Inner, Source};
+use crate::instance::{self, Inner, Source, Templates};
 use crate::script::{Project, inside};
-use crate::{execute, shape};
+use crate::{cooked, execute, shape};
 
 /// A glTF file shown below this entity, by its path in the project's `assets` directory, such as "models/tree.glb". Its
 /// first scene, unless the path names another: "models/tree.glb#Scene1".
@@ -51,10 +52,19 @@ struct Look(Handle<Gltf>);
 #[derive(Component)]
 pub struct Part;
 
+/// What a file is loaded again for.
+#[derive(PartialEq)]
+enum Coming {
+    /// A newer version of it. What depends on how it looks waits for that.
+    Version,
+    /// The same as the cooker leaves it. Its meshes and textures take the place of those that are shown, and nothing else
+    /// changes: neither an entity nor a body can tell.
+    Cooked,
+}
+
 #[derive(Resource, Default)]
 pub struct Looks {
-    /// The files of which a newer version is on its way.
-    reloading: HashSet<AssetId<Gltf>>,
+    coming: HashMap<AssetId<Gltf>, Coming>,
     /// Grows whenever a model gets its look: Bevy has yet to work out where its parts are.
     pub given: u64,
 }
@@ -102,27 +112,12 @@ pub fn read(name: &str, source: Source) -> Result<Read, String> {
     let path = source.project.join(file);
     let bytes = fs::read(&path).map_err(|error| error.to_string())?;
     let gltf = gltf::Gltf::from_slice(&bytes).map_err(|error| error.to_string())?;
-    let mut beside = Vec::new();
-    for buffer in gltf.buffers() {
-        match buffer.source() {
-            gltf::buffer::Source::Bin => {
-                let there = gltf.blob.as_ref().map_or(0, Vec::len);
-                if there < buffer.length() {
-                    return Err("the file ends too early".into());
-                }
-            }
-            gltf::buffer::Source::Uri(uri) => beside.push(uri),
-        }
+    let there = gltf.blob.as_ref().map_or(0, Vec::len);
+    let mut own =
+        (gltf.buffers()).filter(|buffer| matches!(buffer.source(), gltf::buffer::Source::Bin));
+    if own.any(|buffer| there < buffer.length()) {
+        return Err("the file ends too early".into());
     }
-    beside.extend(gltf.images().filter_map(|image| match image.source() {
-        gltf::image::Source::Uri { uri, .. } => Some(uri),
-        gltf::image::Source::View { .. } => None,
-    }));
-    let directory = file.rsplit_once('/').map_or("", |(directory, _)| directory);
-    let beside = (beside.into_iter())
-        .filter(|uri| !uri.starts_with("data:"))
-        .map(|uri| format!("{directory}/{uri}"))
-        .collect();
     let count = gltf.scenes().count();
     let scene = (gltf.scenes().nth(scene))
         .ok_or_else(|| format!("it has no Scene{scene}; the number of its scenes is {count}"))?;
@@ -180,7 +175,7 @@ pub fn read(name: &str, source: Source) -> Result<Read, String> {
     Ok(Read {
         records,
         animations: animations.collect(),
-        beside,
+        beside: locus_cook::beside(file, &bytes)?,
         look: load(source.assets, source.project, file),
     })
 }
@@ -276,9 +271,14 @@ pub fn plugin(app: &mut App) {
         })
         .add_systems(
             PreUpdate,
-            (hear, instance::refresh, |world: &mut World| {
-                settle(world);
-            })
+            (
+                cooked::serve.run_if(resource_exists::<cooked::Done>),
+                hear,
+                instance::refresh,
+                |world: &mut World| {
+                    settle(world);
+                },
+            )
                 .chain()
                 .after(AssetTrackingSystems)
                 .before(execute::work),
@@ -286,10 +286,10 @@ pub fn plugin(app: &mut App) {
 }
 
 fn load(assets: &AssetServer, project: &Path, file: &str) -> Handle<Gltf> {
-    // The project may be another directory than the one Bevy takes assets from.
-    let load = assets.load_builder().override_unapproved();
     // The game has cameras of its own.
-    load.with_settings(|settings: &mut GltfLoaderSettings| settings.load_cameras = false)
+    (assets.load_builder())
+        .with_settings(|settings: &mut GltfLoaderSettings| settings.load_cameras = false)
+        // The project may be another directory than the one Bevy takes assets from.
         .load(AssetPath::from_path_buf(project.join(file)))
 }
 
@@ -317,11 +317,15 @@ pub fn reload(world: &mut World, name: &str) {
     let (file, _) = split(name).expect("it has been read");
     let assets = world.resource::<AssetServer>().clone();
     let project = &world.resource::<Project>().0;
-    let (look, path) = (
-        load(&assets, project, file),
-        AssetPath::from_path_buf(project.join(file)),
-    );
-    world.resource_mut::<Looks>().reloading.insert(look.id());
+    let look = load(&assets, project, file);
+    // Pictures beside it, if any is shown, are read again only when asked for by themselves.
+    let files = world.resource::<Templates>().files(name);
+    let paths: Vec<AssetPath> = files
+        .map(|file| split(file).map_or(file.as_str(), |(file, _)| file))
+        .map(|file| AssetPath::from_path_buf(project.join(file)))
+        .collect();
+    let coming = &mut world.resource_mut::<Looks>().coming;
+    coming.insert(look.id(), Coming::Version);
     let mut models = world.query::<(&SceneId, Entity, &Look)>();
     let using: Vec<(Id, Entity)> = (models.iter(world))
         .filter(|(.., Look(used))| *used == look)
@@ -331,7 +335,26 @@ pub fn reload(world: &mut World, name: &str) {
         world.entity_mut(entity).insert(Loading);
         dress(world, id, entity, &look);
     }
+    for path in paths {
+        assets.reload(path);
+    }
+}
+
+/// Shows a file as it is now cooked. `false` if that has to wait until the file itself is there.
+pub fn swap(world: &mut World, file: &str) -> bool {
+    let path = AssetPath::from_path_buf(world.resource::<Project>().0.join(file));
+    let assets = world.resource::<AssetServer>().clone();
+    let Some(look) = assets.get_handle::<Gltf>(&path) else {
+        // No longer in use.
+        return true;
+    };
+    if !assets.is_loaded_with_dependencies(&look) {
+        return assets.load_state(&look).is_failed();
+    }
+    let coming = &mut world.resource_mut::<Looks>().coming;
+    coming.insert(look.id(), Coming::Cooked);
     assets.reload(path);
+    true
 }
 
 fn hear(
@@ -342,13 +365,15 @@ fn hear(
     mut commands: Commands,
 ) {
     for event in failed.read() {
-        looks.reloading.remove(&event.id);
+        looks.coming.remove(&event.id);
     }
     for event in loaded.read() {
         let AssetEvent::LoadedWithDependencies { id } = event else {
             continue;
         };
-        looks.reloading.remove(id);
+        if looks.coming.remove(id) == Some(Coming::Cooked) {
+            continue;
+        }
         for (entity, _) in models.iter().filter(|(_, Look(look))| look.id() == *id) {
             commands.entity(entity).insert(Loading);
         }
@@ -368,7 +393,7 @@ pub fn settle(world: &mut World) -> bool {
         let done = assets.is_loaded_with_dependencies(look)
             || assets.load_state(look).is_failed()
             || assets.recursive_dependency_load_state(look).is_failed();
-        done && !looks.reloading.contains(&look.id())
+        done && looks.coming.get(&look.id()) != Some(&Coming::Version)
     };
     if !loading.iter().all(|(.., look)| is_there(look)) {
         return false;
@@ -522,7 +547,8 @@ impl GltfExtensionHandler for Keys {
 }
 
 /// The triangles that an entity's meshes show, as seen from it: a node's own or, for one with a `Model`, those of all its
-/// nodes but the ones that are solid themselves.
+/// nodes but the ones that are solid themselves. In an order that follows from where they are: the cooker changes that of
+/// the file, and what a body does must not depend on it.
 pub fn triangles(world: &World, entity: Entity) -> Vec<[Vec3; 3]> {
     let meshes = world.resource::<Assets<Mesh>>();
     let mut found = Vec::new();
@@ -549,6 +575,20 @@ pub fn triangles(world: &World, entity: Entity) -> Vec<[Vec3; 3]> {
             found.extend(corners.into_iter().flatten().map(placed));
         }
     }
+    let place = |a: &Vec3, b: &Vec3| {
+        let axes = a.to_array().into_iter().zip(b.to_array());
+        axes.fold(Ordering::Equal, |order, (a, b)| order.then(a.total_cmp(&b)))
+    };
+    for triangle in &mut found {
+        let first = (0..3).min_by(|a, b| place(&triangle[*a], &triangle[*b]));
+        triangle.rotate_left(first.expect("one of three"));
+    }
+    found.sort_unstable_by(|a, b| {
+        let corners = a.iter().zip(b);
+        corners.fold(Ordering::Equal, |order, (a, b)| {
+            order.then_with(|| place(a, b))
+        })
+    });
     found
 }
 

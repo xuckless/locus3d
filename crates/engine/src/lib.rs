@@ -3,6 +3,7 @@
 pub mod action;
 pub mod author;
 mod cameras;
+mod cooked;
 pub mod edit;
 pub mod execute;
 mod gizmo;
@@ -29,6 +30,7 @@ use bevy::app::PluginsState;
 use bevy::asset::UnapprovedPathMode;
 use bevy::camera::RenderTarget;
 use bevy::gilrs::GilrsPlugin;
+use bevy::gltf::GltfPlugin;
 use bevy::log::LogPlugin;
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
@@ -90,14 +92,16 @@ impl Plugin for EnginePlugin {
             })
             .set(AssetPlugin {
                 file_path: project.join("assets").to_string_lossy().into_owned(),
-                // Models are named by their whole path, and only `model` asks for that.
-                unapproved_path_mode: UnapprovedPathMode::Deny,
+                // Models are named by their whole path, and name the pictures beside them by theirs.
+                unapproved_path_mode: UnapprovedPathMode::Allow,
                 ..default()
             })
             .set(LogPlugin {
                 custom_layer: server::log_layer,
                 ..default()
-            });
+            })
+            .disable::<GltfPlugin>()
+            .add_after::<GltfPlugin>(cooked::CookedPlugin);
         let plugins = match self.screen {
             Screen::Window => plugins,
             // A window in name only: it holds the size and the pointer, so the game finds them where it always does.
