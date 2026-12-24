@@ -3,12 +3,12 @@
 use std::collections::{HashMap, HashSet};
 
 use locus_protocol::{
-    Animation, Entity, Graph, Id, Materials, Mode, Script, ScriptError, ScriptState, Status,
-    Stroke, Type,
+    Animation, Components, DataFile, Entity, Id, Materials, Mode, Script, ScriptError, ScriptState,
+    Status, Stroke, Type,
 };
 use serde_json::Value;
 
-use crate::{look::Tone, project::ASSETS};
+use crate::{look::Tone, project::ASSETS, schema::Place};
 
 /// What the fields of a material file are under, where those of an entity have their component's name.
 pub const MATERIAL: &str = "MaterialFile";
@@ -35,7 +35,8 @@ pub struct Known {
     pub animations: Vec<Animation>,
     /// Those that entities use.
     pub scripts: Vec<Script>,
-    pub graphs: Vec<Graph>,
+    pub graphs: Vec<DataFile>,
+    pub behaviours: Vec<DataFile>,
     /// Those of the project, with what the engine has of `material`.
     pub materials: Option<Materials>,
     pub material: Option<Material>,
@@ -70,7 +71,7 @@ pub const ICONS: [(&str, &str, Tone); 17] = [
 ];
 
 /// The other types that people meet often, for their sections in the inspector.
-const ASPECTS: [(&str, &str, Tone); 25] = [
+const ASPECTS: [(&str, &str, Tone); 27] = [
     ("Name", "tag", Tone::Quiet),
     ("Transform", "move-3d", Tone::Quiet),
     ("Visibility", "eye", Tone::Quiet),
@@ -90,6 +91,8 @@ const ASPECTS: [(&str, &str, Tone); 25] = [
     ("Senses", "scan-eye", Tone::Body),
     ("Presence", "user", Tone::Body),
     ("Noticed", "bell", Tone::Body),
+    ("Behaviour", "list-tree", Tone::Script),
+    ("Thoughts", "brain", Tone::Script),
     ("Animation", "film", Tone::Model),
     ("AnimationGraph", "workflow", Tone::Model),
     ("AnimationState", "activity", Tone::Model),
@@ -189,6 +192,19 @@ impl Known {
             .filter(|file| !file.is_empty())
     }
 
+    /// What a field of the shown entity has names for in the file that its component names, with what each is without it.
+    pub fn names(&self, place: &Place) -> Option<&Components> {
+        let files = match place.component.as_str() {
+            "AnimationGraph" => &self.graphs,
+            "Behaviour" => &self.behaviours,
+            _ => return None,
+        };
+        let id = self.shown.as_ref()?.id;
+        let file = files.iter().find(|file| file.entities.contains(&id))?;
+        let mut fields = file.names.iter();
+        Some(fields.find(|(field, _)| place.ends(field))?.1)
+    }
+
     /// The files that the engine found something wrong with, by the component that names them.
     pub fn wrong(&self) -> impl Iterator<Item = Wrong<'_>> {
         let scripts = self.scripts.iter().filter_map(|script| {
@@ -200,13 +216,19 @@ impl Known {
                 runs: script.state == ScriptState::Running,
             })
         });
-        let graphs = self.graphs.iter().filter_map(|graph| {
-            Some(Wrong {
-                component: "AnimationGraph",
-                file: graph.file.clone(),
-                entities: &graph.entities,
-                error: graph.error.as_ref()?,
-                runs: false,
+        let data = [
+            ("AnimationGraph", &self.graphs),
+            ("Behaviour", &self.behaviours),
+        ];
+        let data = data.into_iter().flat_map(|(component, files)| {
+            files.iter().filter_map(move |data| {
+                Some(Wrong {
+                    component,
+                    file: data.file.clone(),
+                    entities: &data.entities,
+                    error: data.error.as_ref()?,
+                    runs: false,
+                })
             })
         });
         let files = self.materials.iter().flat_map(|all| &all.files);
@@ -219,7 +241,7 @@ impl Known {
                 runs: false,
             })
         });
-        scripts.chain(graphs).chain(materials)
+        scripts.chain(data).chain(materials)
     }
 
     /// The value of a component of the shown entity, or of the shown material.

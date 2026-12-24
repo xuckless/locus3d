@@ -83,6 +83,9 @@ pub enum Command {
     /// List the animation graphs that entities use, by file, with what is wrong with each, and where. One that is wrong
     /// goes on as it was before, or does nothing.
     Graphs {},
+    /// List the behaviours that entities use, by file, with what is wrong with each, and where. What one of them thinks just
+    /// now is in the component Thoughts of its entity.
+    Behaviours {},
     /// List the cells of a large world: of a `Cells` only those near to the camera are there, and `query` finds nothing in the
     /// others. Look from a place while editing (`look`, `cast`, `screenshot` with `from`), and those around it are.
     /// `get`, `set` and the other edits reach every entity by its id, there or not.
@@ -636,14 +639,17 @@ pub enum ScriptState {
     Failed,
 }
 
-/// An animation graph's file that entities use.
+/// An animation graph's or a behaviour's file that entities use.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Graph {
+pub struct DataFile {
     /// By its path in the project.
     pub file: String,
-    /// Those whose AnimationGraph component names it.
+    /// Those whose component names it.
     pub entities: Vec<Id>,
-    /// What is wrong with it as it is on the disk, or what the model of one of the entities does not have.
+    /// The names in it that a component may give something of its own for, by the component's field, each with what it is
+    /// without: {"values": {"health": 100}}.
+    pub names: BTreeMap<String, Components>,
+    /// What is wrong with it as it is on the disk, or what one of the entities does not have.
     pub error: Option<ScriptError>,
 }
 
@@ -727,7 +733,8 @@ pub enum Reply {
     Scripts(Vec<Script>),
     Connections(Vec<Connection>),
     Animations(Vec<Animation>),
-    Graphs(Vec<Graph>),
+    Graphs(Vec<DataFile>),
+    Behaviours(Vec<DataFile>),
     Materials(Materials),
     Cells(Vec<Cell>),
     Entities(Vec<Entity>),

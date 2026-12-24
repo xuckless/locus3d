@@ -35,7 +35,7 @@ use locus_protocol::{Command, CommandError, Mode};
 
 use crate::cells::{self, Store};
 use crate::edit::{self, Records};
-use crate::{TICK_HZ, action, input, nav, script};
+use crate::{TICK_HZ, action, behaviour, input, nav, script};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
@@ -222,6 +222,7 @@ fn begin(world: &mut World) -> Run {
     }));
     cells::show(world, &before, cells.clone());
     nav::begin(world);
+    behaviour::begin(world);
     Run {
         tick: 0,
         before,

@@ -3,12 +3,14 @@
 pub mod action;
 pub mod animation;
 pub mod author;
+pub mod behaviour;
 mod brush;
 mod cameras;
 mod catch;
 pub mod cells;
 pub mod character;
 mod cooked;
+pub mod data_file;
 pub mod edit;
 pub mod environment;
 pub mod execute;
@@ -57,6 +59,7 @@ use bevy::winit::WinitPlugin;
 
 use animation::{Animation, AnimationState};
 use author::{Author, Authored};
+use behaviour::{Behaviour, Thoughts};
 use cells::{Cell, Cells};
 use character::{Character, Stance, Steer};
 use environment::Environment;
@@ -195,7 +198,12 @@ impl Plugin for EnginePlugin {
                 (cameras::plugin, environment::plugin, terrain::plugin),
                 picture::plugin,
                 (gizmo::plugin, brush::plugin),
-                (pointer::plugin, nav::plugin, senses::plugin),
+                (
+                    pointer::plugin,
+                    nav::plugin,
+                    senses::plugin,
+                    behaviour::plugin,
+                ),
                 execute::plugin,
                 script::plugin,
                 signal::plugin,
@@ -248,6 +256,8 @@ impl Plugin for EnginePlugin {
             .author_checked::<Senses>(senses::check_senses)
             .author_checked::<Presence>(senses::check_presence)
             .author::<Noticed>()
+            .author_checked::<Behaviour>(behaviour::check_component)
+            .author::<Thoughts>()
             .author_checked::<Follow>(follow::check_follow)
             .author::<Orbit>()
             .author_checked::<Script>(script::check_script)

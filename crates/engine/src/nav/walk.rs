@@ -51,7 +51,7 @@ const SAME: f32 = 0.5;
 /// One that is pushed so far from where it arrived goes back. In metres.
 const AWAY: f32 = 1.0;
 /// Ticks between two searches for one goal that moves.
-const PATIENCE: u64 = 15;
+pub const PATIENCE: u64 = 15;
 /// Ticks between two looks for a shorter way nearby.
 const TIDY: u64 = 30;
 /// It is held up if it gets less than `LITTLE` metres farther in so many ticks.

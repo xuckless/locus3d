@@ -69,6 +69,7 @@ fn every_command_in_every_mode() {
             ALWAYS,
         ),
         (json!({"do": "graphs"}), ALWAYS),
+        (json!({"do": "behaviours"}), ALWAYS),
         (json!({"do": "cells"}), ALWAYS),
         (json!({"do": "materials"}), ALWAYS),
         (
@@ -782,6 +783,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Animation",
         "AnimationGraph",
         "AnimationState",
+        "Behaviour",
         "Camera3d",
         "Cell",
         "Cells",
@@ -820,6 +822,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Steer",
         "Surface",
         "Terrain",
+        "Thoughts",
         "Transform",
         "Trigger",
         "Visibility",

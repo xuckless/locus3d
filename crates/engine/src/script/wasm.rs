@@ -12,6 +12,7 @@ use super::Program;
 use super::host::{Host, Script};
 use super::watchdog::{BUDGET, Watchdog};
 use crate::signal::Call;
+use serde_json::Value;
 
 /// Wasmtime, and the watchdog all components share.
 pub struct Wasm {
@@ -86,11 +87,11 @@ impl WasmProgram {
 }
 
 impl WasmProgram {
-    fn run(
+    fn run<T>(
         &mut self,
         world: &mut World,
-        call: impl FnOnce(&Script, &mut Store<Host>) -> wasmtime::Result<()>,
-    ) -> Result<(), ScriptError> {
+        call: impl FnOnce(&Script, &mut Store<Host>) -> wasmtime::Result<T>,
+    ) -> Result<T, ScriptError> {
         self.store.data_mut().enter(world);
         let result = watched(&self.watchdog, &mut self.store, |store| {
             call(&self.script, store)
@@ -117,11 +118,12 @@ impl Program for WasmProgram {
         &self.functions
     }
 
-    fn receive(&mut self, world: &mut World, call: &Call) -> Result<(), ScriptError> {
-        self.run(world, |script, store| {
+    fn receive(&mut self, world: &mut World, call: &Call) -> Result<Value, ScriptError> {
+        let answer = self.run(world, |script, store| {
             let (target, from) = (call.target.0, call.from.0);
             script.call_receive(store, &call.function, target, &call.data, from)
-        })
+        })?;
+        Ok(serde_json::from_str(&answer).unwrap_or_default())
     }
 
     fn said(&mut self) -> Vec<(Level, String)> {
