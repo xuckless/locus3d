@@ -120,6 +120,7 @@ declare module "locus" {
     "Stance": Stance;
     "Steer": Steer;
     "Surface": Surface;
+    "Terrain": Terrain;
     "Transform": Transform;
     "Trigger": Trigger;
     "Visibility": Visibility;
@@ -148,6 +149,7 @@ declare module "locus" {
   export type Hwba = { hue: number; whiteness: number; blackness: number; alpha: number };
   export type Joint = { min: Vec3; max: Vec3 };
   export type Laba = { lightness: number; a: number; b: number; alpha: number };
+  export type Layer = { color: string; normal: string; roughness: string; tint: Color; rough: number; tile: number };
   export type LayerState = { name: string; playing: Array<Playing> };
   export type Lcha = { lightness: number; chroma: number; hue: number; alpha: number };
   export type Leg = { thigh: string; shin: string; foot: string };
@@ -173,6 +175,7 @@ declare module "locus" {
   export type Stance = { velocity: Vec3; ground: null | Ground; crouching: boolean; may_jump: number; wants_jump: number };
   export type Steer = { go: Vec2; heading: number; jump: boolean; crouch: boolean; drive: null | Drive };
   export type Surface = { base_color: Color; metallic: number; roughness: number; emissive: LinearRgba };
+  export type Terrain = { heights: string; size: Vec2; height: number; surfaces: Array<Layer>; weights: string };
   export type Tone = "Natural" | "Film" | "Soft";
   export type Transform = { translation: Vec3; rotation: Quat; scale: Vec3 };
   export type Trigger = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };

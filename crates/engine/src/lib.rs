@@ -28,6 +28,7 @@ pub mod script;
 pub mod server;
 pub mod shape;
 pub mod signal;
+pub mod terrain;
 pub mod view;
 
 use std::time::{Duration, Instant};
@@ -59,6 +60,7 @@ use model::Model;
 use script::{Project, Script};
 use shape::{Joint, Lens, Mass, Shape, Solid, Surface, Trigger};
 use signal::Connections;
+use terrain::Terrain;
 
 /// Simulation ticks per second; rendering runs at its own rate.
 pub const TICK_HZ: f64 = 60.0;
@@ -172,7 +174,7 @@ impl Plugin for EnginePlugin {
                 action::plugin,
                 shape::plugin,
                 character::plugin,
-                (cameras::plugin, environment::plugin),
+                (cameras::plugin, environment::plugin, terrain::plugin),
                 picture::plugin,
                 gizmo::plugin,
                 pointer::plugin,
@@ -205,6 +207,7 @@ impl Plugin for EnginePlugin {
             .author_checked::<Trigger>(shape::check_trigger)
             .author_checked::<Shape>(shape::check_shape)
             .author::<Surface>()
+            .author_checked::<Terrain>(terrain::check_terrain)
             .author_checked::<Model>(model::check_model)
             .author_checked::<Animation>(animation::check_animation)
             .author_checked::<AnimationGraph>(graph::check_component)

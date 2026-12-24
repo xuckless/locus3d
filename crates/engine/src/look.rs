@@ -2,15 +2,14 @@
 
 use bevy::camera::primitives::Aabb;
 use bevy::ecs::system::SystemState;
-use bevy::picking::mesh_picking::ray_cast::{
-    MeshRayCast, MeshRayCastSettings, RayCastVisibility, RayMeshHit,
-};
+use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use locus_protocol::{CommandError, Hit, Id, Picked, Seen, Viewpoint};
 
 use crate::cameras;
 use crate::ids::{Ids, SceneId, owner};
+use crate::terrain::{self, Tile};
 
 /// The chosen entities, in the order they were chosen.
 #[derive(Resource, Default)]
@@ -239,11 +238,11 @@ pub fn pick(world: &mut World, point: Vec2) -> Result<Option<Picked>, CommandErr
     let Some(ray) = view_ray(world, point)? else {
         return Ok(None);
     };
-    if let Some((id, hit)) = first_hit(world, ray) {
+    if let Some(hit) = first_hit(world, ray) {
         return Ok(Some(Picked {
-            id: Some(id),
-            point: hit.point.into(),
-            normal: hit.normal.into(),
+            id: Some(hit.id),
+            point: hit.point,
+            normal: hit.normal,
         }));
     }
     /// Just below the horizon the ground is seen farther away than anyone means.
@@ -261,19 +260,20 @@ pub fn cast(world: &mut World, from: Vec3, direction: Vec3) -> Result<Option<Hit
     let direction = Dir3::new(direction).map_err(|_| {
         CommandError::BadValue("`direction` must not be zero, such as [0, -1, 0] for down".into())
     })?;
-    let hit = first_hit(world, Ray3d::new(from, direction));
-    Ok(hit.map(|(id, hit)| Hit {
-        id,
-        point: hit.point.into(),
-        normal: hit.normal.into(),
-        distance: hit.distance,
-    }))
+    Ok(first_hit(world, Ray3d::new(from, direction)))
 }
 
 /// Of the scene's visible entities, each with the parts that make it up.
-pub fn first_hit(world: &mut World, ray: Ray3d) -> Option<(Id, RayMeshHit)> {
-    let mut state =
-        SystemState::<(MeshRayCast, Query<(Option<&ChildOf>, Has<SceneId>)>)>::new(world);
+pub fn first_hit(world: &mut World, ray: Ray3d) -> Option<Hit> {
+    let hits = [first_mesh(world, ray), terrain::first_hit(world, ray)];
+    (hits.into_iter().flatten()).min_by(|a, b| a.distance.total_cmp(&b.distance))
+}
+
+fn first_mesh(world: &mut World, ray: Ray3d) -> Option<Hit> {
+    let mut state = SystemState::<(
+        MeshRayCast,
+        Query<(Option<&ChildOf>, Has<SceneId>), Without<Tile>>,
+    )>::new(world);
     let (entity, hit) = {
         let (mut rays, parents) = state.get(world).ok()?;
         let in_scene = |mut entity| loop {
@@ -289,5 +289,10 @@ pub fn first_hit(world: &mut World, ray: Ray3d) -> Option<(Id, RayMeshHit)> {
             .with_filter(&in_scene);
         rays.cast_ray(ray, &settings).first().cloned()?
     };
-    Some((owner(world, entity)?, hit))
+    Some(Hit {
+        id: owner(world, entity)?,
+        point: hit.point.into(),
+        normal: hit.normal.into(),
+        distance: hit.distance,
+    })
 }

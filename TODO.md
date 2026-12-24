@@ -74,7 +74,8 @@ Begun: terrain and sky (branch `world`).
 - [x] `Environment`: exposure, a sky that gives light, tone, contrast, occlusion and antialiasing, for every camera of a scene
 - [x] Skies: a picture (HDR, EXR) or an atmosphere with the time of day by the sun; bloom; haze by distance
 - [ ] Soft sun shadows, as wide as the sun is: Bevy has them only behind an experimental feature; skin that light goes into
-- [ ] Terrain: heightmap, splatmap, LOD/clipmap, scatter from Geometry Nodes; sculpting and brushes/CSG ported from Jackdaw
+- [x] Terrain: a heightmap with up to four surfaces mixed by a weightmap, finer near each camera, and Avian's heightfield as its `Solid`
+- [ ] Terrain, further: sculpting and painting as commands, a stroke being one edit; `Model`s scattered by density, slope, height and seed, also from Geometry Nodes; brushes/CSG ported from Jackdaw
 - [ ] Streaming: spatial grid, async I/O, HLOD, virtual textures
 - [ ] Desktop: meshlets, Solari ray tracing. Android: plain raster. One material source for both
 

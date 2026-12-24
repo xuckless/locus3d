@@ -257,7 +257,7 @@ fn zoom(world: &mut World, at: Vec2, notches: f32) {
         return;
     };
     let reach = reach(world);
-    let hit = look::first_hit(world, ray).map(|(_, hit)| hit.point);
+    let hit = look::first_hit(world, ray).map(|hit| hit.point.into());
     let target = hit.unwrap_or(ray.get_point(reach));
     let mut eyes = world.query_filtered::<&mut Transform, With<Eye>>();
     let Ok(mut eye) = eyes.single_mut(world) else {
