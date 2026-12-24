@@ -88,6 +88,7 @@ use behaviour::{Behaviour, Thoughts};
 use cells::{Cell, Cells};
 use character::{Character, Stance, Steer};
 use cloth::Cloth;
+use cloth::hair::Hair;
 use effect::Effect;
 use environment::Environment;
 use execute::Inbox;
@@ -309,6 +310,7 @@ impl Plugin for EnginePlugin {
             .author::<Footing>()
             .author_checked::<Jiggle>(jiggle::check_jiggle)
             .author_checked::<Cloth>(cloth::check_cloth)
+            .author_checked::<Hair>(cloth::hair::check_hair)
             .author_checked::<Ragdoll>(ragdoll::check_ragdoll)
             .author_checked::<Character>(character::check_character)
             .author::<Steer>()
