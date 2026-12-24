@@ -77,6 +77,16 @@ fn every_command_in_every_mode() {
             json!({"do": "burst", "file": "a.effect.json", "at": [0, 0, 0]}),
             [false, true, true],
         ),
+        (json!({"do": "sounds"}), ALWAYS),
+        (
+            json!({"do": "play_sound", "file": "a.wav"}),
+            [false, true, true],
+        ),
+        (
+            json!({"do": "set_volume", "bus": "Music", "volume": 0.5}),
+            [false, true, true],
+        ),
+        (json!({"do": "record_sound"}), ALWAYS),
         (
             json!({"do": "query", "with": ["Shape"], "fetch": ["Shape"]}),
             ALWAYS,
@@ -186,6 +196,9 @@ fn every_command_in_every_mode() {
     std::fs::create_dir(dir.path().join("assets")).unwrap();
     let effect = json!({"parts": [{"burst": 1}]}).to_string();
     std::fs::write(dir.path().join("assets/a.effect.json"), effect).unwrap();
+    // Two samples of silence.
+    let sound = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x04\0\0\0\0\0\0\0";
+    std::fs::write(dir.path().join("assets/a.wav"), sound).unwrap();
     engine.0.insert_resource(Project(dir.path().into()));
     // `animations` is asked of it.
     engine
@@ -835,6 +848,7 @@ fn every_type_has_a_schema_that_its_default_fits() {
         "Senses",
         "Shape",
         "Solid",
+        "Sound",
         "SpotLight",
         "Stance",
         "Steer",

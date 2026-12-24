@@ -1,0 +1,16 @@
+# Firewheel asks for a crate of this name, which is MPL-2.0. This one takes its place ([patch.crates-io] in ../../Cargo.toml).
+[package]
+name = "triple_buffer"
+version = "9.0.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
+
+# Tries every order in which the threads can come: RUSTFLAGS="--cfg loom" cargo test --release, in this directory, with a
+# --target-dir of its own.
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"

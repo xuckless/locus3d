@@ -67,6 +67,15 @@ declare module "locus" {
   export function burst(file: string, at: Vec3, direction?: Vec3): void;
 
   /**
+   * Plays a sound file once, such as "sounds/hit.wav": at a place, or without one everywhere alike. What stays, such as a
+   * fire, is a `Sound` of an entity.
+   */
+  export function playSound(file: string, at?: Vec3, sound?: Partial<Omit<Sound, "file">>): void;
+
+  /** How loud a bus is, from 0 to 1, until the game ends. */
+  export function setVolume(bus: "All" | "Music" | "Effects" | "Voices", volume: number): void;
+
+  /**
    * Calls the functions that the entity's Connections name for this signal, at the end of this tick: `export function
    * open(self: Id, data: unknown, from: Id)` of the target's script. `data` is anything that JSON can say. The engine
    * itself emits "touched" and "parted" with the other body's id, and "removed" with the components the entity had.
@@ -159,6 +168,7 @@ declare module "locus" {
     "Senses": Senses;
     "Shape": Shape;
     "Solid": Solid;
+    "Sound": Sound;
     "SpotLight": SpotLight;
     "Stance": Stance;
     "Steer": Steer;
@@ -177,6 +187,7 @@ declare module "locus" {
   export type Answer = "Failed" | "Done" | "Running" | "Passed";
   export type Behaviour = { file: string; values: { [name: string]: number }; marks: { [name: string]: Array<number> } };
   export type Blow = { bone: string; impulse: Vec3; at: null | Vec3 };
+  export type Bus = "Effects" | "Music" | "Voices";
   export type Camera3d = { depth_load_op: Camera3dDepthLoadOp; depth_texture_usages: number };
   export type Camera3dDepthLoadOp = { Clear: number } | "Load";
   export type Cell = { x: number; z: number };
@@ -192,7 +203,7 @@ declare module "locus" {
   export type DirectionalLight = { color: Color; illuminance: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number };
   export type Drive = { velocity: Vec3; turn: number };
   export type Edges = "Off" | "Smooth" | "Temporal" | "Multisampled";
-  export type Effect = { file: string; on: boolean; seed: number };
+  export type Effect = { file: string; on: boolean; when: string; seed: number };
   export type EffectBlend = "Over" | "Add";
   export type EffectFile = { parts: Array<EffectPart>; seconds: number };
   export type EffectFrom = "Point" | { Sphere: { radius: number } } | { Box: { size: Vec3 } } | { Ring: { radius: number } };
@@ -250,6 +261,7 @@ declare module "locus" {
   export type Shape = { Cuboid: { size: Vec3 } } | { Sphere: { radius: number } } | { Capsule: { radius: number; length: number } } | { Cylinder: { radius: number; height: number } } | { Plane: { size: Vec2 } };
   export type Sky = { Gradient: { top: Color; horizon: Color; ground: Color } } | { Picture: string } | "Atmosphere";
   export type Solid = "AsSeen" | { Of: Shape } | { At: { shape: Shape; center: Vec3 } };
+  export type Sound = { file: string; on: boolean; looped: boolean; when: string; volume: number; pitch: number; chance: number; reach: number; muffles: boolean; bus: Bus };
   export type SpotLight = { color: Color; intensity: number; range: number; radius: number; shadow_maps_enabled: boolean; contact_shadows_enabled: boolean; affects_lightmapped_mesh_diffuse: boolean; shadow_depth_bias: number; shadow_normal_bias: number; shadow_map_near_z: number; outer_angle: number; inner_angle: number };
   export type Srgba = { red: number; green: number; blue: number; alpha: number };
   export type Stance = { velocity: Vec3; ground: null | Ground; crouching: boolean; may_jump: number; wants_jump: number };

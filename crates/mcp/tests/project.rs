@@ -131,6 +131,10 @@ fn all_that_the_guide_shows_works() {
                 "json" if code.contains("parts") => {
                     fs::create_dir_all(game.join("assets/effects")).unwrap();
                     fs::write(game.join("assets/effects/dust.effect.json"), code).unwrap();
+                    // Two samples of silence.
+                    let sound = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data\x04\0\0\0\0\0\0\0";
+                    fs::create_dir(game.join("assets/sounds")).unwrap();
+                    fs::write(game.join("assets/sounds/jump.wav"), sound).unwrap();
                 }
                 // The engine's own tests take them, as they need a model and pictures, and a behaviour goes with a script.
                 "json" => {}
