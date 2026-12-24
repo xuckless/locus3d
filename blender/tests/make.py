@@ -93,6 +93,54 @@ def character():
     make()
 
 
+def materials():
+    """One of glTF's own, one that is not, on two meshes and beside another, and what can't come over."""
+    context.scene.locus_export.bake_size = 64
+
+    def material(name, kind="ShaderNodeBsdfPrincipled"):
+        made = bpy.data.materials.new(name)
+        tree = made.node_tree
+        for node in list(tree.nodes):
+            tree.nodes.remove(node)
+        surface = tree.nodes.new(kind)
+        tree.links.new(surface.outputs[0], tree.nodes.new("ShaderNodeOutputMaterial").inputs["Surface"])
+        return made, tree, surface
+
+    plain, tree, surface = material("Plain")
+    picture = tree.nodes.new("ShaderNodeTexImage")
+    picture.image = bpy.data.images.new("Paint", 4, 4)
+    picture.image.pixels = [0.0, 0.0, 1.0, 1.0] * 16
+    picture.image.pack()
+    tree.links.new(picture.outputs[0], surface.inputs["Base Color"])
+
+    rough, tree, surface = material("Rough")
+    surface.inputs["Metallic"].default_value = 0.25
+    place, split = tree.nodes.new("ShaderNodeNewGeometry"), tree.nodes.new("ShaderNodeSeparateXYZ")
+    step, bump = tree.nodes.new("ShaderNodeMath"), tree.nodes.new("ShaderNodeBump")
+    step.operation = "GREATER_THAN"
+    step.inputs[1].default_value = 0.0
+    tree.links.new(place.outputs["Position"], split.inputs[0])
+    tree.links.new(split.outputs["Z"], step.inputs[0])
+    tree.links.new(step.outputs[0], surface.inputs["Roughness"])
+    # Red above, green below.
+    ramp = tree.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].color, ramp.color_ramp.elements[1].color = (0, 1, 0, 1), (1, 0, 0, 1)
+    tree.links.new(step.outputs[0], ramp.inputs[0])
+    tree.links.new(ramp.outputs[0], surface.inputs["Base Color"])
+    noise = tree.nodes.new("ShaderNodeTexNoise")
+    bump.inputs["Distance"].default_value = 1.0
+    tree.links.new(noise.outputs[0], bump.inputs["Height"])
+    tree.links.new(bump.outputs[0], surface.inputs["Normal"])
+    tree.links.new(noise.outputs[0], surface.inputs["Coat Weight"])
+
+    toon, _, _ = material("Toon", "ShaderNodeBsdfToon")
+    for name, covers in (("Rock", [rough, plain]), ("Stone", [rough]), ("Doll", [toon]), ("Wall", [plain])):
+        made = mesh(name)
+        for cover in covers:
+            made.data.materials.append(cover)
+        made.data.polygons[0].material_index = len(covers) - 1
+
+
 def assets():
     """Two marked collections, one of them left out of the view, and what goes nowhere."""
     mesh("Loose")

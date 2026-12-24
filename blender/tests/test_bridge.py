@@ -148,6 +148,7 @@ class Bridge(unittest.TestCase):
         code, report = self.job(self.make("character"))
         self.assertEqual(code, 0, report)
         self.assertEqual([line.split(":")[0] for line in report["files"][0]["warnings"]], ["metarig"])
+        self.assertEqual(report["files"][0]["baked"], ["Shirt on Body: Base Color"])
         gltf, blob = read(self.project / "assets/models/character.glb")
         nodes = gltf["nodes"]
         names = [node["name"] for node in nodes]
@@ -180,6 +181,48 @@ class Bridge(unittest.TestCase):
         for what, found, expected in rows:
             with self.subTest(what):
                 self.assertEqual(found, expected)
+
+    def test_what_gltf_can_not_say_is_baked(self):
+        blend = self.make("materials")
+        code, report = self.job(blend)
+        row = report["files"][0]
+        self.assertEqual(code, 0, report)
+        channels = "Base Color, Roughness, Normal"
+        self.assertEqual(row["baked"], [f"Rough.001 on Rock: {channels}", f"Rough on Stone: {channels}"])
+        self.assertEqual([line.split(":")[0] for line in row["warnings"]], ["Rough", "Toon"])
+        gltf, blob = read(self.project / "assets/models/materials.glb")
+        materials = {material["name"]: material for material in gltf["materials"]}
+        meshes = {mesh["name"]: mesh["primitives"] for mesh in gltf["meshes"]}
+        maps = {
+            name: {attribute for shape in shapes for attribute in shape["attributes"] if attribute.startswith("TEXCOORD")}
+            for name, shapes in meshes.items()
+        }
+
+        def picture(look):
+            """The colours in it, and its size."""
+            image = gltf["images"][gltf["textures"][look["index"]]["source"]]
+            view = gltf["bufferViews"][image["bufferView"]]
+            path = self.root / "picture.png"
+            path.write_bytes(blob[view["byteOffset"] :][: view["byteLength"]])
+            self.blender("colours.py", path, self.root / "colours.json")
+            return json.loads((self.root / "colours.json").read_text())
+
+        rough = materials["Rough"]
+        colours, bumps = picture(rough["pbrMetallicRoughness"]["baseColorTexture"]), picture(rough["normalTexture"])
+        rows = [
+            ("what glTF can say stays", set(materials["Plain"]["pbrMetallicRoughness"]), {"baseColorTexture", "metallicFactor", "roughnessFactor"}),
+            ("numbers stay numbers", rough["pbrMetallicRoughness"]["metallicFactor"], 0.25),
+            ("the size that was asked for", colours["size"], [64, 64]),
+            ("red above and green below", {"ff0000", "00ff00"} <= set(colours["most"]), True),
+            ("bumps", len(bumps["most"]) > 2, True),
+            ("one map each", set.union(*maps.values()), {"TEXCOORD_0"}),
+            ("which is the picture's", rough["normalTexture"].get("texCoord", 0), 0),
+        ]
+        for what, found, expected in rows:
+            with self.subTest(what):
+                self.assertEqual(found, expected)
+        _, report = self.job(blend)
+        self.assertEqual(report["files"][0]["state"], "unchanged")
 
     def test_which_files_come_of_a_blend(self):
         rows = [

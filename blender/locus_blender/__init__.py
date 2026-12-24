@@ -122,6 +122,7 @@ class ExportPanel(bpy.types.Panel):
         layout.prop(settings, "on_save")
         layout.prop(settings, "project")
         layout.prop(settings, "folder")
+        layout.prop(settings, "bake_size")
         files, trouble = files_of(context.scene)
         if trouble:
             layout.label(text=trouble, icon="ERROR")
@@ -137,6 +138,8 @@ class ExportPanel(bpy.types.Panel):
             box.label(text=f"    {row.get('error') or row.get('state', 'not exported yet')}")
             for warning in row.get("warnings", []):
                 box.label(text=warning, icon="INFO")
+            for baked in row.get("baked", []):
+                box.label(text=f"Baked {baked}", icon="RENDER_STILL")
         if files and files[0].collection is None:
             box.label(text="Mark collections as assets to give each a file of its own")
         if "error" in report:

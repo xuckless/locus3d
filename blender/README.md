@@ -38,9 +38,18 @@ One Blender unit is a metre. Z up becomes Y up, and the front (-Y, what the Fron
 | Other physics of Blender: rigid bodies, cloth, soft bodies | no: `RigidBody` and `Solid` in the panel |
 | Bendy bones | as straight ones: a curved limb is a little less round at the elbow |
 | More than four bones on one vertex | the strongest four |
+| Principled BSDF: values, pictures, normal maps, a picture times a colour | yes |
+| Noises, ramps, bumps, mixes and other nodes before it | baked to pictures, for a material that has any; the report says which |
+| Other surfaces: mixed shaders, toon, hair; volumes, displacement | no, with a warning |
 | Animated materials, lights and visibility, NLA mixes | no: only single actions |
 
 An action finds what it moves by the name in its slot or, failing that, by the bones and shape keys it names.
+
+### Baked materials
+
+A material is baked only if a node before its Principled BSDF is one that glTF has nothing for. Then its base colour, metalness, roughness, alpha, normal and emission become pictures, those of them that a node leads to, on a map of the mesh that is made for it. Each mesh gets its own. Their size is *Baked Pictures* in the panel, 1024 at first (`scene.locus_export.bake_size`). Every export bakes anew, on the processor, which takes longer the larger they are. The other inputs of the BSDF, such as Coat, can't be pictures, and a noise on them is lost with a warning.
+
+What MaterialX and OpenPBR would add: a baked picture is as sharp as its size, is wrong for what depends on the view, and weighs memory for every mesh. MaterialX is a file format for the nodes themselves, so noises, ramps and mixes would stay formulas that the GPU works out at any distance, with parameters that a game could change; OpenPBR is one agreed surface, much like the Principled BSDF, with coat, fuzz, subsurface and thin film meant the same in every program. Blender's Principled BSDF maps onto it nearly one to one, but not every node of Blender has one in MaterialX. For the engine it takes a translator of the graphs into its shaders and a surface with those layers, instead of Bevy's StandardMaterial. That belongs to the look of phase 4; until then materials are baked.
 
 ## Without a window
 
@@ -48,7 +57,7 @@ An action finds what it moves by the name in its slot or, failing that, by the b
 python3 blender/locus_blender/job.py [--blender <program>] tree.blend
 ```
 
-One line of JSON on stdout. Exit code 0: all files are up to date; 1: something failed; 2: wrong arguments.
+One line of JSON on stdout, with the files, their warnings and what was baked. Exit code 0: all files are up to date; 1: something failed; 2: wrong arguments.
 
 ## Components
 
@@ -84,7 +93,7 @@ Put the file on an entity: `{"Model": "models/tree.glb"}`. Its objects and bones
 
 ## Later steps
 
-- What Blender's exporter can't express goes into `prepare` in `export.py`: it works on a copy that is thrown away.
+- What more Blender's exporter can't express goes before it in `write` in `export.py`: it works on a copy that is thrown away.
 - Dragging live: `ask` in `project.py` speaks the engine's protocol; a drag would send `set` over a connection that is kept.
 
 ## Tests

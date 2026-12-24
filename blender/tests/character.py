@@ -85,6 +85,17 @@ def dress(body):
         material = bpy.data.materials.new(name)
         material.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = colour
         body.data.materials.append(material)
+    # Stripes that go around the body: glTF has nothing for them.
+    tree = bpy.data.materials["Shirt"].node_tree
+    place, stripes, ramp = (tree.nodes.new(f"ShaderNode{kind}") for kind in ("TexCoord", "TexWave", "ValToRGB"))
+    stripes.bands_direction, stripes.inputs["Scale"].default_value = "Z", 3.0
+    ramp.color_ramp.interpolation = "CONSTANT"
+    ramp.color_ramp.elements[0].color, ramp.color_ramp.elements[1].color = COLOURS["Shirt"], (0.75, 0.75, 0.7, 1)
+    ramp.color_ramp.elements[1].position = 0.6
+    tree.links.new(place.outputs["Object"], stripes.inputs["Vector"])
+    tree.links.new(stripes.outputs["Color"], ramp.inputs[0])
+    tree.links.new(ramp.outputs[0], tree.nodes["Principled BSDF"].inputs["Base Color"])
+    bpy.context.scene.locus_export.bake_size = 512
     for face in body.data.polygons:
         heaviest = max(body.data.vertices[face.vertices[0]].groups, key=lambda group: group.weight)
         bone = body.vertex_groups[heaviest.group].name.removeprefix("DEF-")

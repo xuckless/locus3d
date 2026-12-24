@@ -16,6 +16,7 @@ import bpy
 
 from . import project as projects
 from . import schema, skeleton
+from .bake import bake
 from .project import Trouble
 
 # The engine's components on an object: a custom property that holds JSON, {"RigidBody": "Dynamic"}. In the file it is an
@@ -65,6 +66,14 @@ class Settings(bpy.types.PropertyGroup):
         name="Project",
         subtype="DIR_PATH",
         description="The game's directory. Empty: the nearest one above the .blend that has scenes/ or assets/",
+    )
+    bake_size: bpy.props.IntProperty(
+        name="Baked Pictures",
+        default=1024,
+        min=16,
+        max=8192,
+        subtype="PIXEL",
+        description="Width and height of the pictures made of materials that glTF can't express, such as noises",
     )
     folder: bpy.props.StringProperty(name="Folder", default="models", description="Where the files go, in assets/")
 
@@ -298,11 +307,38 @@ def tidy(gltf):
                 del thing["extras"]
 
 
+def one_map(gltf):
+    """A primitive whose material looks at one map of its surface has that alone, as the first: the engine works its tangents
+    out from the first. A baked material has its own."""
+    for index, material in enumerate(gltf.get("materials", [])):
+        looks = list(textures_of(material))
+        first, *others = {look.get("texCoord", 0) for look in looks} or {None}
+        if others or first is None:
+            continue
+        for look in looks:
+            look.pop("texCoord", None)
+        for shape in [shape for mesh in gltf["meshes"] for shape in mesh["primitives"] if shape.get("material") == index]:
+            attributes = shape["attributes"]
+            chosen = attributes[f"TEXCOORD_{first}"]
+            rest = {name: accessor for name, accessor in attributes.items() if not name.startswith("TEXCOORD_")}
+            shape["attributes"] = {**rest, "TEXCOORD_0": chosen}
+
+
+def textures_of(part):
+    """The places in a material that name a texture."""
+    if isinstance(part, dict):
+        if isinstance(part.get("index"), int):
+            yield part
+        for below in part.values():
+            yield from textures_of(below)
+
+
 def finish(data, rigs):
     """The .glb as the engine wants it, from the one of Blender's exporter."""
     size, _ = struct.unpack_from("<II", data, 12)
     gltf = json.loads(data[20 : 20 + size])
     tidy(gltf)
+    one_map(gltf)
     blob = skeleton.hang(gltf, data[28 + size :], rigs)
     text = json.dumps(gltf, ensure_ascii=False, separators=(",", ":")).encode()
     text += b" " * (-len(text) % 4)
@@ -314,12 +350,16 @@ def finish(data, rigs):
 
 def write(file):
     """Exports one file. Gives its row of the report."""
-    row = {"path": f"assets/{file.path}", "from": file.source, "state": "failed", "warnings": []}
+    row = {"path": f"assets/{file.path}", "from": file.source, "state": "failed", "warnings": [], "baked": []}
     try:
         if not objects_of(file):
             raise Trouble("there is nothing in it")
         with bpy.context.temp_override(scene=file.scene, view_layer=file.scene.view_layers[0]):
             row["warnings"].extend(prepare(file))
+            meshes = [owner for owner in objects_of(file) if owner.type == "MESH"]
+            for line, is_baked in bake(meshes, file.scene.locus_export.bake_size):
+                row["baked" if is_baked else "warnings"].append(line)
+            row["warnings"] = list(dict.fromkeys(row["warnings"]))
             rigs = {owner.name: skeleton_of(owner) for owner in objects_of(file) if owner.type == "ARMATURE"}
             with tempfile.TemporaryDirectory() as directory:
                 made = Path(directory, "made.glb")

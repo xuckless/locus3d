@@ -4,7 +4,7 @@
     python3 job.py tree.blend
 
 The report is one line of JSON on stdout: {"blend": ..., "files": [{"path": "assets/models/tree.glb", "from":
-"scene Scene", "state": "written" | "unchanged" | "failed", "warnings": [...], "error": ...}], "error": ...}. An error is
+"scene Scene", "state": "written" | "unchanged" | "failed", "warnings": [...], "baked": [...], "error": ...}], "error": ...}. An error is
 there only if something failed. Exit code 0: all files are up to date; 1: something failed; 2: wrong arguments.
 """
 
