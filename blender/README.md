@@ -40,7 +40,8 @@ One Blender unit is a metre. Z up becomes Y up, and the front (-Y, what the Fron
 | More than four bones on one vertex | the strongest four |
 | Principled BSDF: values, pictures, normal maps, a picture times a colour | yes |
 | Noises, ramps, bumps, mixes and other nodes before it | baked to pictures, for a material that has any; the report says which |
-| Other surfaces: mixed shaders, toon, hair; volumes, displacement | no, with a warning |
+| Other surfaces: mixed shaders, toon, hair | no, with a warning |
+| Volumes, displacement | no |
 | Animated materials, lights and visibility, NLA mixes | no: only single actions |
 
 An action finds what it moves by the name in its slot or, failing that, by the bones and shape keys it names.

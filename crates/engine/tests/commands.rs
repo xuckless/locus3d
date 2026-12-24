@@ -731,11 +731,14 @@ fn every_type_has_a_schema_that_its_default_fits() {
     };
     let names: Vec<_> = types.iter().map(|of| of.name.as_str()).collect();
     let expected = [
+        "Animation",
         "Camera3d",
         "Connections",
         "DirectionalLight",
         "Instance",
+        "Joint",
         "Lens",
+        "Mass",
         "Model",
         "Name",
         "PointLight",
