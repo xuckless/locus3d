@@ -11,7 +11,7 @@ use locus_engine::execute::Inbox;
 use locus_engine::script::{Project, typings};
 use locus_engine::server::{self, Server};
 use locus_engine::view::Editor;
-use locus_engine::{EnginePlugin, Screen, material, preview, scene};
+use locus_engine::{EnginePlugin, Screen, material, preview, scene, script};
 use locus_protocol::{Command, engine_socket, find_engines};
 
 const USAGE: &str = "usage: locus-engine [--headless | --view | --screenshot <file.png>] [scene.bsn]
@@ -24,7 +24,8 @@ const USAGE: &str = "usage: locus-engine [--headless | --view | --screenshot <fi
   --screenshot   save one picture of the scene and exit
   --types        write locus.d.ts into the project, and a tsconfig.json if it has none: what TypeScript editors and tsc
                  need to know about scripts; again after an engine update
-  --cook         cook the models that changed, for this system or for linux, windows or android, and say what was done
+  --cook         cook the models that changed, for this system or for linux, windows or android, and say what was done; for
+                 android it also compiles the scripts in Rust
 
 Commands are taken on $XDG_RUNTIME_DIR/locus3d/<process id>.sock. The project's directory, with its assets/ and scripts/,
 is the one the engine is started in.";
@@ -137,7 +138,18 @@ fn cook(target: Option<OsString>) -> AppExit {
     };
     let done = std::env::current_dir().and_then(|project| {
         material::cook_all(&project, target.format, &mut tell);
-        locus_cook::cook_all(&project, target.format, tell)
+        locus_cook::cook_all(&project, target.format, &mut tell)?;
+        if target.name == "android" {
+            // No cargo there.
+            for (file, error) in script::compile_all(&project)? {
+                let error = error.text;
+                tell(Report {
+                    file,
+                    did: Did::Failed { error },
+                });
+            }
+        }
+        Ok(())
     });
     match done {
         Ok(()) if failed == 0 => return AppExit::Success,
