@@ -20,7 +20,7 @@ use crate::{
     files::{Kind, Listing, write_whole},
     known::{Branch, ICONS, Known, label},
     life::{Happening, Life},
-    presets::Preset,
+    presets::{Preset, SCATTER},
     project,
     schema::{self, Place},
     source::{self, Spot},
@@ -625,8 +625,8 @@ impl Model {
         .detach();
     }
 
-    /// Makes a preset's entities, the first under `parent` and the others at the top, and selects the first. One gesture,
-    /// so one undo step.
+    /// Makes a preset's entities, the first under `parent`, or the terrain it needs, and the others at the top, and selects
+    /// the first. One gesture, so one undo step.
     pub fn add_preset(
         &mut self,
         preset: &'static Preset,
@@ -646,6 +646,10 @@ impl Model {
                 label(first)
             )));
         }
+        let parent = match preset.has(SCATTER) {
+            true => self.known.terrain().map(|terrain| terrain.id),
+            false => parent,
+        };
         let gesture = self.new_gesture();
         let pieces = preset.pieces;
         cx.spawn(async move |model, cx| {

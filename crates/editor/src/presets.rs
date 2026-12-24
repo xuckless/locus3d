@@ -19,6 +19,9 @@ pub struct Preset {
 /// In a component of a later piece, this stands for the id of the first.
 const FIRST: &str = "\"$first\"";
 
+/// Has its place right below a terrain.
+pub const SCATTER: &str = "Scatter";
+
 const fn one(icon: &'static str, pieces: &'static [Piece]) -> Preset {
     Preset {
         icon,
@@ -28,7 +31,7 @@ const fn one(icon: &'static str, pieces: &'static [Piece]) -> Preset {
 }
 
 /// A row with a type the engine lacks is not offered.
-pub static PRESETS: [Preset; 13] = [
+pub static PRESETS: [Preset; 14] = [
     one("circle-dashed", &[Piece("Empty", &[])]),
     one(
         "box",
@@ -80,6 +83,8 @@ pub static PRESETS: [Preset; 13] = [
             ],
         )],
     ),
+    // Shows once its Model has a file.
+    one("trees", &[Piece("Scatter", &[("Scatter", "{}")])]),
     one(
         "square-dashed",
         &[Piece(
@@ -129,7 +134,8 @@ impl Preset {
     }
 
     pub fn fits(&self, known: &Known) -> bool {
-        self.types().all(|name| known.has_type(name))
+        let has_place = !self.has(SCATTER) || known.terrain().is_some();
+        has_place && self.types().all(|name| known.has_type(name))
     }
 
     pub fn has(&self, component: &str) -> bool {
