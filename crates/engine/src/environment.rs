@@ -27,7 +27,7 @@ use rayon::prelude::*;
 
 use crate::cameras;
 use crate::ids::SceneId;
-use crate::script::Project;
+use crate::script::{Project, inside};
 
 /// The world around the scene, for all its cameras. One entity has it; without one the scene has the default.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
@@ -147,9 +147,10 @@ pub fn check_environment(around: &mut Environment) -> Result<(), String> {
         return Err("shadows go at least 1 metre far".into());
     }
     match &around.sky {
-        Sky::Picture(file) if file.is_empty() => {
-            Err("a sky's Picture is a file in assets/, such as \"sky.exr\"".into())
-        }
+        Sky::Picture(file) if file.is_empty() || !inside(Path::new(file)) => Err(
+            "a sky's Picture is a file inside the project's assets directory, such as \"sky.exr\""
+                .into(),
+        ),
         _ => Ok(()),
     }
 }

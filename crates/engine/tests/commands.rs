@@ -465,6 +465,10 @@ fn a_failed_command_changes_nothing() {
             insert(json!({"Environment": {"sky": {"Picture": ""}}})),
             &bad_value,
         ),
+        (
+            insert(json!({"Environment": {"sky": {"Picture": "../sky.exr"}}})),
+            &bad_value,
+        ),
         (insert(json!({"Environment": {"bloom": 2}})), &bad_value),
         (set("Transform", "translation.x", json!("far")), &bad_value),
         (set("Transform", "translation.w", json!(1)), &bad_value),
@@ -1475,8 +1479,11 @@ fn a_click_chooses_and_a_drag_of_the_gizmo_is_one_edit() {
     put(dir.path(), "cube.glb", &cube);
     engine.0.insert_resource(Project(dir.path().into()));
     let model = engine.spawn(json!({"Model": "cube.glb"}));
-    engine.call(json!({"do": "look"}));
+    // It waits until the model is there.
+    engine.call(json!({"do": "pick", "x": 1, "y": 1}));
     engine.0.update();
+    // Its gizmo would be in the way.
+    engine.call(json!({"do": "use_tool", "tool": "select"}));
     let mut click = |x, y| {
         engine.point(x, y);
         engine.0.update();
