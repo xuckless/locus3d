@@ -761,6 +761,11 @@ pub fn first_mesh(world: &World, part: Entity) -> Option<&Handle<Mesh>> {
     levels.or_else(|| Some(&world.get::<Mesh3d>(part)?.0))
 }
 
+/// The same for parts that are not in the world.
+pub fn first_mesh_of<'a>(mesh: &'a Mesh3d, levels: Option<&'a Levels>) -> &'a Handle<Mesh> {
+    levels.map_or(&mesh.0, Levels::first)
+}
+
 fn corners(mesh: &Mesh) -> Vec<[Vec3; 3]> {
     if let Ok(triangles) = mesh.triangles() {
         return triangles.map(|triangle| triangle.vertices).collect();

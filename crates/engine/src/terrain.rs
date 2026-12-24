@@ -7,6 +7,7 @@ mod brush;
 mod far;
 mod field;
 mod files;
+pub mod patches;
 mod pictures;
 pub mod scatter;
 mod sun;
@@ -477,6 +478,7 @@ pub fn plugin(app: &mut App) {
         sun::plugin,
         upload::plugin,
         scatter::plugin,
+        patches::plugin,
     ))
     .init_resource::<Lands>()
     .init_resource::<Files>()

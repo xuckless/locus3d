@@ -1,6 +1,7 @@
 //! The engine: Bevy and Avian set up the way every locus3d process runs them, and the commands that drive it.
 
 pub mod action;
+mod afar;
 #[cfg(target_os = "android")]
 mod android;
 pub mod animation;
