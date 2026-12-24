@@ -54,7 +54,7 @@ pub struct Editor {
     home: FocusHandle,
 }
 
-/// Opens the window. The shell outlives it, so one closed over unsaved changes comes back with a question.
+/// Opens the window.
 pub fn open(shell: Entity<Shell>, opening: Opening, cx: &mut App) {
     let behaviour = match device_behaviour() {
         Ok(behaviour) => behaviour,
@@ -84,7 +84,7 @@ pub fn action_item(row: &'static Row, known: &Known) -> MenuItem {
         .disabled(!row.possible(known))
 }
 
-/// The palette's row for an action. Its own rows can't find keys that are bound in another context (PARALLAX.md).
+/// The palette's row for an action. Its own rows have their keys under the list's scrollbar (PARALLAX.md).
 fn palette_row(row: &'static Row) -> impl Fn(&mut Window, &mut App) -> Div + 'static {
     move |_, cx| {
         let key = row.key.and_then(|key| Keystroke::parse(key).ok());
@@ -436,30 +436,24 @@ impl Editor {
     }
 
     fn find_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (editor, model, palette) = (cx.entity(), self.model.clone(), self.palette.clone());
+        let (model, palette, home) = (self.model.clone(), self.palette.clone(), self.home.clone());
         palette.update(cx, |palette, cx| palette.set_query("", window, cx));
         let opened = Modals::open(window, cx, move |dialog, _, cx| {
             let known = &model.read(cx).known;
-            let rows: Vec<&Row> = (ACTIONS.iter())
+            let items = (ACTIONS.iter())
                 .filter(|row| row.act != Act::Palette && row.possible(known))
-                .collect();
-            let items = rows.iter().map(|row| {
-                CommandItem::new()
-                    .label(row.title)
-                    .keywords([format!("{:?}", row.menu)])
-                    .child(palette_row(row))
-            });
-            let (editor, palette) = (editor.clone(), palette.clone());
+                .map(|row| {
+                    CommandItem::new()
+                        .label(row.title)
+                        .keywords([format!("{:?}", row.menu)])
+                        .action(Box::new(Do(row.act)))
+                        .child(palette_row(row))
+                });
             let list = Palette::new(&palette)
                 .bordered(false)
                 .placeholder("Find an action")
-                .items(items.collect::<Vec<_>>())
-                .on_confirm(move |at, window, cx| {
-                    report(Modals::close(window, cx));
-                    if let Some(row) = rows.get(at.row) {
-                        editor.update(cx, |editor, cx| editor.act(row.act, window, cx));
-                    }
-                });
+                .action_context(home.clone())
+                .items(items.collect::<Vec<_>>());
             dialog.close_button(false).content(move |_, _, _| list)
         });
         report(opened);
@@ -584,7 +578,11 @@ impl Render for Editor {
             .size_full()
             .key_context("Editor")
             .track_focus(&self.home)
-            .on_action(cx.listener(|editor, Do(act), window, cx| editor.act(*act, window, cx)))
+            .on_action(cx.listener(|editor, Do(act), window, cx| {
+                // Only the palette's come from a dialog. It has to go first: the action may open another, or move the focus.
+                report(Modals::close_all(window, cx));
+                editor.act(*act, window, cx);
+            }))
             .child(frame(bar, docks, window))
     }
 }

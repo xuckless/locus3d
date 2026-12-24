@@ -66,12 +66,11 @@ impl Server {
         thread::spawn(move || {
             // 0 is the engine itself.
             for (stream, number) in listener.incoming().zip(1..) {
+                // Held from before its first request is read: a client that was answered misses no news from then on.
+                let mut joined = joined.lock().unwrap_or_else(PoisonError::into_inner);
                 // One that is gone before it is greeted is no loss.
                 if let Ok(client) = stream.and_then(|stream| serve(stream, number, inbox.clone())) {
-                    joined
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(client);
+                    joined.push(client);
                 }
             }
         });

@@ -25,6 +25,7 @@ The earlier Odin Three.js replacement is on branch `archive/threejs-odin`, tag `
 
 - **Port before write.** Use a crate, else port proven code, else write. Good sources: Bevy, Jackdaw (engine-side parts), Godot, ArtCraft (posing, kitbashing, camera blocking). A ported file names its source, version and licence at the top, and gets an entry in `THIRD_PARTY_NOTICES.md`.
 - **Permissive licences only** (MIT, Apache-2.0, BSD, Zlib). Never copy GPL, LGPL or MPL code. ArtCraft's logos and third-party sounds are outside its licence.
+- **Our own licences:** Apache-2.0, unless a nearer `LICENSE` file says otherwise. Examples, demos, snippets and whatever is written into a person's project are MIT-0; the Blender add-on is MIT. An exception gets a `LICENSE` file in its directory and a row in the README's table. Art, sound and fonts are added only with a licence file beside them.
 - **Caveman code.** Behaviour is data (tables, enums, config). State is one explicit value with named transitions. Then the simplest thing that works. No duplicate helpers, no single-use helpers, no hidden state.
 - Each file opens with one or two lines on what it is for. Comment the why, not the what.
 - **Tests check correctness only,** never the machine's speed: fixed work, no elapsed-time or frame-rate assertions. Measurements are run by hand.

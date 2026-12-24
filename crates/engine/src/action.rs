@@ -317,6 +317,7 @@ pub fn refresh(world: &mut World) {
             .try_for_each(|bindings| check_bindings(bindings))
     });
     let mut map = world.resource_mut::<Map>();
+    let before = (map.contexts.clone(), map.rebound.clone());
     map.stamps = Some(stamps);
     map.trouble = None;
     match contexts {
@@ -330,7 +331,10 @@ pub fn refresh(world: &mut World) {
     if let Some(trouble) = &map.trouble {
         error!("the actions stay as they were: {trouble}");
     }
-    build(world);
+    // Building lets go of what is down, which a file that was only saved again must not do to a game.
+    if before != (map.contexts.clone(), map.rebound.clone()) {
+        build(world);
+    }
 }
 
 /// A file that isn't there is an empty one.

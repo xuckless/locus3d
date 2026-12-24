@@ -14,3 +14,5 @@ A game made with locus3d. `locus` and `locus-engine` come from `cargo build -p l
 | `playtest.jsonl` | Input, and what must come of it |
 | `locus.d.ts` | The engine's types for TypeScript. `locus types` writes it again after an engine update or a change of `input.json` |
 | `AGENTS.md` | How to work on the game, for AI agents and people alike |
+
+The game is yours: the files it started with are MIT-0, so nobody has to be named and you choose its licence.
