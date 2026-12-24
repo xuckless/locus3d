@@ -16,7 +16,7 @@ use parallax::{
     icons::icon,
     prelude::*,
     widgets::{
-        ButtonPart, Checkbox, ControlSize, DropdownMenu, MenuItem, Popover, ScrollView,
+        ButtonPart, Checkbox, ControlSize, DropdownMenu, MenuItem, Popover, ScrollView, Tooltip,
         actions::Cancel,
         color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState, from_rgba8, to_rgba8},
         text_field::{TextField, TextFieldEvent},
@@ -856,6 +856,9 @@ impl Inspector {
                     .truncate()
                     .child(name.rsplit("::").next().unwrap_or(name).to_string()),
             )
+            .when(self.is_changed(name, cx), |this| {
+                this.child(self.revert(name, cx))
+            })
             .child(
                 Button::new(SharedString::from(format!("{name}-remove")))
                     .icon(icon("x").size(SMALL_ICON).color(quiet))
@@ -903,6 +906,37 @@ impl Inspector {
                 this.child(div().flex().flex_col().gap_1().pb_2().px_2().children(rows))
             })
             .into_any_element()
+    }
+
+    /// Whether the scene has it otherwise than the file that the entity comes from. In a game nearly all is.
+    fn is_changed(&self, component: &str, cx: &App) -> bool {
+        let known = &self.model.read(cx).known;
+        let changed = known.shown.iter().flat_map(|shown| &shown.changed);
+        known.mode() == Some(Mode::Edit) && changed.into_iter().any(|name| name == component)
+    }
+
+    /// The button that takes a component back to what the file says.
+    fn revert(&self, name: &str, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let component = name.to_string();
+        let button = Button::new(SharedString::from(format!("{name}-revert")))
+            .icon(icon("undo-2").size(SMALL_ICON).color(Tone::Accent.of(cx)))
+            .accessibility_label(format!("Take back the changes of {name}"))
+            .variant(ButtonVariant::Ghost)
+            .size(ControlSize::Small)
+            .on_click(cx.listener(move |inspector, _, _, cx| {
+                cx.stop_propagation();
+                let components = vec![component.clone()];
+                inspector.model.update(cx, |model, cx| {
+                    if let Some(id) = model.known.shown.as_ref().map(|shown| shown.id) {
+                        model.tell(Command::Revert { id, components }, cx);
+                    }
+                });
+            }));
+        Tooltip::new(
+            SharedString::from(format!("{name}-revert-tip")),
+            "Changed in this scene. Take it back to what the file says",
+        )
+        .trigger(button)
     }
 
     /// The button that opens the searchable list of types the entity lacks.
@@ -1133,9 +1167,29 @@ impl Render for Inspector {
                 .position(|first| first == name)
                 .unwrap_or(FIRST.len())
         });
-        let components = names
-            .into_iter()
-            .map(|name| self.component(name, &shown.components[name], cx));
+        let gone = (shown.changed.iter())
+            .filter(|name| !shown.components.contains_key(*name) && self.is_changed(name, cx));
+        let gone = gone.map(|name| {
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .h(ROW)
+                .pl_1p5()
+                .rounded(FIELD)
+                .bg(Tone::Ground.of(cx))
+                .text_sm()
+                .text_color(Tone::Quiet.of(cx))
+                .child(
+                    (div().flex_1().min_w_0().truncate())
+                        .child(format!("{name} is taken off here")),
+                )
+                .child(self.revert(name, cx))
+                .into_any_element()
+        });
+        let components = (names.into_iter())
+            .map(|name| self.component(name, &shown.components[name], cx))
+            .chain(gone);
         let list = div()
             .flex()
             .flex_col()

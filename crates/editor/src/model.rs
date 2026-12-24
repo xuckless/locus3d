@@ -729,6 +729,19 @@ impl Model {
         .detach();
     }
 
+    /// Has an entity and all in it as their own files say again: what this scene changed there is taken back.
+    pub fn revert_in(&self, id: Id, cx: &mut Context<Self>) {
+        let is_in = |entity: &&Thing| self.known.line(entity.id).any(|above| above.id == id);
+        let changed = (self.known.entities.iter()).filter(|entity| !entity.changed.is_empty());
+        let edits = (changed.filter(is_in))
+            .map(|entity| Command::Revert {
+                id: entity.id,
+                components: Vec::new(),
+            })
+            .collect();
+        self.tell(Command::Batch { edits }, cx);
+    }
+
     /// Copies the selected entities with all under them, beside the originals, and selects the copies. A batch for each
     /// level of the tree, as a spawn can't name a parent made in the same batch; one gesture, so one undo step.
     pub fn duplicate(&mut self, cx: &mut Context<Self>) {

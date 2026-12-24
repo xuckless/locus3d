@@ -2,13 +2,16 @@
 
 use parallax::{
     ext::text_selection::Selection,
-    gpui::{Div, Point},
+    gpui::{Div, KeyDownEvent, Point},
     icons::icon,
     prelude::*,
-    widgets::text_field::{TextField, TextFieldPart},
+    widgets::{
+        ControlSize, SearchBar, SearchBarPart,
+        text_field::{TextField, TextFieldPart},
+    },
 };
 
-use crate::look::{BAR, BOX, FIELD, LARGE_ICON, SMALL_ICON, Tone, WORDS};
+use crate::look::{BAR, BOX, FIELD, ICON, LARGE_ICON, SMALL_ICON, Tone, WORDS};
 
 /// Makes a view with a `focus: FocusHandle` a dock panel that draws to its edges.
 macro_rules! dock_panel {
@@ -74,6 +77,36 @@ pub fn small_field(
         field.focus(window, cx);
     });
     field
+}
+
+/// A search in a panel's bar: as high as the buttons beside it, not as a page's.
+/// Escape and the button at its end empty it.
+pub fn small_search(id: &'static str, field: &Entity<TextField>, cx: &App) -> Div {
+    fn clear(field: &Entity<TextField>, window: &mut Window, cx: &mut App) {
+        field.update(cx, |field, cx| field.set_text("", window, cx));
+    }
+    let (key, button) = (field.clone(), field.clone());
+    let button = Button::new("clear")
+        .icon(icon("x").size(SMALL_ICON).color(Tone::Quiet.of(cx)))
+        .accessibility_label("Show all again")
+        .variant(ButtonVariant::Ghost)
+        .size(ControlSize::Small)
+        .my_neg_1()
+        .on_click(move |_, window, cx| clear(&button, window, cx));
+    let search = SearchBar::new(id, field)
+        .when(!field.read(cx).text().is_empty(), |this| {
+            this.trailing(button)
+        })
+        .min_h(BOX)
+        .px_2()
+        .gap_1()
+        .part(SearchBarPart::Leading, |style| style.size(ICON))
+        .part(SearchBarPart::Input, |style| style.h(BOX).py_0());
+    (div().child(search)).on_key_down(move |event: &KeyDownEvent, window, cx| {
+        if event.keystroke.key == "escape" {
+            clear(&key, window, cx);
+        }
+    })
 }
 
 /// What the pointer carries while something is dragged. It is laid where that was; `grabbed`, where in it the pointer took

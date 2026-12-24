@@ -36,6 +36,8 @@ pub const PICTURE: Pixels = px(56.);
 /// The start screen, and the mark on it.
 pub const PAGE: Pixels = px(860.);
 pub const MARK: Pixels = px(52.);
+/// What stands behind the name of something that was changed.
+pub const DOT: Pixels = px(6.);
 /// An icon in a row, one that only helps the row, and one that stands alone.
 pub const ICON: Pixels = px(14.);
 pub const SMALL_ICON: Pixels = px(12.);

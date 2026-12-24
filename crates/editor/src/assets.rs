@@ -14,7 +14,7 @@ use parallax::{
     icons::icon,
     prelude::*,
     widgets::{
-        ContextMenu, ControlSize, MenuItem, ScrollView, SearchBar, SearchBarPart,
+        ContextMenu, ControlSize, MenuItem, ScrollView,
         actions::Cancel,
         text_field::{TextField, TextFieldEvent},
     },
@@ -23,9 +23,9 @@ use parallax::{
 use crate::{
     actions::{Act, Do},
     files::{self, File, Kind, Listing},
-    look::{BOX, FIELD, ICON, INNER, LARGE_ICON, PICTURE, SMALL_ICON, TILE, Tone, WORDS},
+    look::{FIELD, ICON, INNER, LARGE_ICON, PICTURE, SMALL_ICON, TILE, Tone, WORDS},
     model::{Model, Refused},
-    panel::{bar, carried, dock_panel, empty, small_field},
+    panel::{bar, carried, dock_panel, empty, small_field, small_search},
     project,
     source::Spot,
 };
@@ -100,6 +100,8 @@ impl Assets {
             }
         })
         .detach();
+        // It tells of its changes only when a person types them.
+        cx.observe(&search, |_, _, cx| cx.notify()).detach();
         let project = model.read(cx).project.clone();
         cx.spawn(async move |assets, cx| {
             loop {
@@ -523,16 +525,7 @@ impl Render for Assets {
                     .size(ControlSize::Small)
                     .on_click(cx.listener(|assets, _, window, cx| assets.new_folder(window, cx))),
             )
-            .child(
-                // As high as the buttons beside it, not as a page's.
-                SearchBar::new("search", &self.search)
-                    .w(WORDS * 0.75)
-                    .min_h(BOX)
-                    .px_2()
-                    .gap_1()
-                    .part(SearchBarPart::Leading, |style| style.size(ICON))
-                    .part(SearchBarPart::Input, |style| style.h(BOX).py_0()),
-            );
+            .child(small_search("search", &self.search, cx).w(WORDS * 0.75));
         let nothing = match words.trim().is_empty() {
             true => (
                 "folder-open",
