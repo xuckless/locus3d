@@ -93,6 +93,10 @@ fn every_command_in_every_mode() {
         // The entity is the scene's own, which has no file to go back to.
         (json!({"do": "revert", "id": 0}), ALWAYS),
         (json!({"do": "batch", "edits": [{"do": "spawn"}]}), ALWAYS),
+        (
+            json!({"do": "sculpt", "id": 0, "brush": "raise", "along": [[0, 0, 0]], "radius": 5, "strength": 1}),
+            EDIT,
+        ),
         (json!({"do": "undo"}), EDIT),
         (json!({"do": "redo"}), EDIT),
         (json!({"do": "play"}), ALWAYS),
@@ -135,7 +139,7 @@ fn every_command_in_every_mode() {
         (json!({"do": "quit"}), ALWAYS),
     ];
     // These are refused in every mode, for reasons of their own.
-    const REFUSED: [&str; 4] = ["screenshot", "focus", "revert", "preview"];
+    const REFUSED: [&str; 5] = ["screenshot", "focus", "revert", "preview", "sculpt"];
     let schema = schema_for!(Command).to_value();
     let all: BTreeSet<&str> = (schema["oneOf"].as_array().unwrap().iter())
         .map(|of| of["properties"]["do"]["const"].as_str().unwrap())

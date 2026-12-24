@@ -121,6 +121,21 @@ pub enum Command {
         id: Id,
         parameters: BTreeMap<String, f32>,
     },
+    /// Shape or paint the ground of a Terrain with a round brush, strongest in its middle and nothing at its rim. The brush
+    /// goes once along the line through `along`, or is put down once if that is one place. Heights stay between 0 and the
+    /// Terrain's `height`. A Terrain that names no picture yet gets one, such as "terrain/heights.png". The pictures are
+    /// written when the scene is saved, and not before. One undo step. Not in a batch, and only while the scene is being
+    /// edited. `cast` from above tells the height and the slope of a place.
+    Sculpt {
+        id: Id,
+        brush: Brush,
+        /// Places in the world, as `pick` and `cast` answer them. How high they are does not matter.
+        along: Vec<[f32; 3]>,
+        /// In metres.
+        radius: f32,
+        /// In the middle of the brush: metres for raise and lower; for the others how much of the way they go, up to 1.
+        strength: f32,
+    },
     /// Take back what this scene changed on an entity that an instance or a model brings: it is again as its own file has
     /// it. `get` says which components that are, in `changed`. Can be undone.
     Revert {
@@ -260,6 +275,27 @@ pub enum PointerButton {
     Left,
     Middle,
     Right,
+}
+
+/// What `sculpt` does to the ground.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Brush {
+    Raise,
+    Lower,
+    /// Evens out what is small beside the brush.
+    Smooth,
+    /// Towards one height.
+    Flatten {
+        /// In the world. None: that of the ground at the first place.
+        #[serde(default)]
+        height: Option<f32>,
+    },
+    /// Puts one of the Terrain's surfaces in the place of the others.
+    Paint {
+        /// 0 is the first.
+        surface: u8,
+    },
 }
 
 /// A place to look from, without moving any camera of the scene.

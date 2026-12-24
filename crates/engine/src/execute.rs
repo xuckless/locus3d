@@ -289,6 +289,7 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
         | Command::Revert { .. }
         | Command::Reparent { .. }
         | Command::Batch { .. } => edit::perform(world, &command, gesture),
+        Command::Sculpt { .. } => Err(CommandError::BadValue("sculpting is on its way".into())),
         Command::Undo {} => edit::undo(world),
         Command::Redo {} => edit::redo(world),
         Command::Play {} => go(world, Order::Play),

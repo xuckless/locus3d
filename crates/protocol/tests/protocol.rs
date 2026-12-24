@@ -66,6 +66,26 @@ fn commands_read_from_json() {
                 }),
             }),
         ),
+        (
+            json!({"do": "sculpt", "id": 1, "brush": "raise", "along": [[1, 0, 2]], "radius": 8, "strength": 0.5}),
+            Some(Command::Sculpt {
+                id: Id(1),
+                brush: Brush::Raise,
+                along: vec![[1.0, 0.0, 2.0]],
+                radius: 8.0,
+                strength: 0.5,
+            }),
+        ),
+        (
+            json!({"do": "sculpt", "id": 1, "brush": {"flatten": {}}, "along": [], "radius": 8, "strength": 1}),
+            Some(Command::Sculpt {
+                id: Id(1),
+                brush: Brush::Flatten { height: None },
+                along: vec![],
+                radius: 8.0,
+                strength: 1.0,
+            }),
+        ),
         (json!({"do": "step"}), None),
         (json!({"do": "step", "ticks": -1}), None),
         (json!({"do": "despawn", "id": 1, "extra": true}), None),
