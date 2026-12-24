@@ -12,6 +12,7 @@ mod cameras;
 mod catch;
 pub mod cells;
 pub mod character;
+pub mod cloth;
 mod cooked;
 pub mod data_file;
 pub mod edit;
@@ -85,6 +86,7 @@ use author::{Author, Authored};
 use behaviour::{Behaviour, Thoughts};
 use cells::{Cell, Cells};
 use character::{Character, Stance, Steer};
+use cloth::Cloth;
 use effect::Effect;
 use environment::Environment;
 use execute::Inbox;
@@ -264,7 +266,7 @@ impl Plugin for EnginePlugin {
                     (animation::pose::plugin, animation::posing::plugin),
                     feet::plugin,
                     preview::plugin,
-                    (ragdoll::plugin, jiggle::plugin),
+                    (ragdoll::plugin, jiggle::plugin, cloth::plugin),
                     (effect::plugin, sound::plugin),
                 ),
                 server::plugin,
@@ -304,6 +306,7 @@ impl Plugin for EnginePlugin {
             .author_checked::<Feet>(feet::check_feet)
             .author::<Footing>()
             .author_checked::<Jiggle>(jiggle::check_jiggle)
+            .author_checked::<Cloth>(cloth::check_cloth)
             .author_checked::<Ragdoll>(ragdoll::check_ragdoll)
             .author_checked::<Character>(character::check_character)
             .author::<Steer>()

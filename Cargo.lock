@@ -6448,6 +6448,7 @@ dependencies = [
  "locus-cook",
  "locus-project",
  "locus-protocol",
+ "locus-soft",
  "locus-view",
  "navmesh-rs",
  "pulseaudio",

@@ -50,7 +50,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Rigs from Blender: a Rigify character arrives as its deform bones, within 0.04 mm of Blender's; every action by name, shape keys, constraints baked
 - [x] Nodes that glTF can't express baked to textures. OpenPBR/MaterialX when a material needs it (`blender/README.md`)
 - [x] Physics from Blender: colliders, masses and joint limits on bones. The limits wait for the ragdoll
-- [ ] Vertex masks, for the cloth of phase 5
+- [x] Vertex masks, for the cloth of phase 5: the pin group of a Cloth modifier or a vertex group named Pin
 
 **Exit:** save in Blender, see it in the running game.
 
@@ -112,10 +112,11 @@ Begun: terrain and sky (branch `world`).
 ## Phase 5: Simulation and effects
 
 - [x] GPU solver (XPBD), in ticks, with the CPU as its measure in tests: distance, bend, volume and pins; the same input settles in the same way (`crates/soft`)
-- [ ] Cloth: capes, skirts, flags; pinned by a vertex mask from Blender; against bone colliders, the world and itself; wind; torn when asked
+- [x] Cloth: capes, skirts, flags; pinned by a vertex mask from Blender; against bone colliders, the world and itself; wind; torn when asked
+- [ ] Cloth against the walls of solid models, and one cloth against another; its cost in a crowd
 - [ ] Hair: strands from Blender's hair curves, guides simulated and the rest following; drawn as strands with their own light, as cards or a mesh far away and on Android
 - [x] Jiggle: chains of bones for ponytails, tails, ears and scarves, by the component `Jiggle`, on the CPU, for any rig; they keep off the body and the ground
-- [ ] Jiggle asleep when it is still or nobody sees it, and set up in the editor by a click on a bone
+- [ ] Jiggle set up in the editor by a click on a bone
 - [ ] All three: set up in the editor and by commands, asleep when still or unseen, whole after a teleport, and together with the ragdoll
 - [x] Particles as files (`.effect.json`, on Hanabi): sparks, dust, smoke, fire and the trail of a weapon, by the component `Effect` or once by `burst`; on the ground, lit by the sun and the sky; the same in every run, but for the order in which clouds cover each other
 - [ ] Particles that point lights and shadow maps light, that haze covers, and that walls stop as well as the ground

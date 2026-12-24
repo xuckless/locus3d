@@ -52,6 +52,8 @@ pub struct Environment {
     pub brightness: f32,
     /// How far one sees through the air, in metres. With 0 nothing fades.
     pub sight: f32,
+    /// Which way the wind blows and how fast, in metres a second. It moves what is `Cloth`, in gusts.
+    pub wind: Vec3,
     /// How much bright things glow, from 0 to 1.
     pub bloom: f32,
     /// As far as this from the camera the sun throws shadows, in metres. The farther, the coarser they are.
@@ -134,6 +136,7 @@ impl Default for Environment {
             sky: Sky::default(),
             brightness: 1200.0,
             sight: 0.0,
+            wind: Vec3::ZERO,
             bloom: 0.05,
             shadows: 150.0,
             tone: Tone::default(),

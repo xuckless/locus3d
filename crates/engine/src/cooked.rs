@@ -17,6 +17,7 @@ use bevy::gltf::{
     DefaultGltfImageSampler, Gltf, GltfError, GltfLoader, GltfLoaderSettings, GltfPlugin,
 };
 use bevy::image::{CompressedImageFormatSupport, CompressedImageFormats};
+use bevy::mesh::{MeshVertexAttribute, VertexFormat};
 use bevy::prelude::*;
 use locus_cook::{Did, Format, Report, Source};
 
@@ -45,6 +46,10 @@ pub fn needed(format: Format) -> CompressedImageFormats {
     found.expect("every format is in the table").0
 }
 
+/// How much each corner of a cloth is held, from 0 to 1: `_PIN` in the file.
+pub const MASK: MeshVertexAttribute =
+    MeshVertexAttribute::new("Vertex_Pin", 0x9e3779b97f4a7c15, VertexFormat::Float32);
+
 /// Stands in for Bevy's own plugin, with a loader that knows of cooked files.
 pub struct CookedPlugin;
 
@@ -56,11 +61,12 @@ impl Plugin for CookedPlugin {
     fn finish(&self, app: &mut App) {
         let GltfPlugin {
             default_sampler,
-            custom_vertex_attributes,
+            mut custom_vertex_attributes,
             convert_coordinates,
             skinned_mesh_bounds_policy,
             mesh_compression,
         } = GltfPlugin::default();
+        custom_vertex_attributes.insert("PIN".into(), MASK);
         let world = app.world();
         let support = world.get_resource::<CompressedImageFormatSupport>();
         // Without a GPU, nothing.
