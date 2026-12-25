@@ -9,14 +9,13 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 
 ## Phase 0: Reset and spikes
 
-- [x] Archive the Three.js/Odin code, clear main
 - [x] Cargo workspace; Vulkan-only Bevy window with a saved screenshot
-- [x] Editor spike: a Bevy process shown in a docked Parallax panel, with resize, mouse input, a translucent toolbar on top, engine killed and restarted; input lag measured. Go, on NVIDIA and Wayland (`spikes/viewport/README.md`)
-- [x] Script spike: one WIT interface, a TypeScript script on Lumen and a Rust component on Wasmtime, both hot reloaded; Lumen measured against JavaScriptCore and QuickJS. The design holds; Lumen was fastest at nothing, so the JavaScript engine is open again (`spikes/scripting/README.md`)
+- [x] Editor spike: a Bevy process shown in a docked Parallax panel, with resize, mouse input, a translucent toolbar on top, engine killed and restarted; input lag measured. Go, on NVIDIA and Wayland
+- [x] Script spike: one WIT interface, a TypeScript script on Lumen and a Rust component on Wasmtime, both hot reloaded; Lumen measured against JavaScriptCore and QuickJS. The design holds; Lumen was fastest at nothing, so the JavaScript engine is open again
 - [x] JavaScript engine: V8. It passes every test of the script host, and an endless loop ends with an error. It has no prebuilt library for Android
-- [x] Ragdoll spike: PD-driven joints following an animated pose in Avian. Go, with two open failures carried to phase 3 (`spikes/ragdoll/README.md`)
+- [x] Ragdoll spike: PD-driven joints following an animated pose in Avian. Go, with two open failures carried to phase 3
 
-**Exit:** every spike has a written result, and `AGENTS.md` is amended where one failed.
+**Exit:** every spike has a result, and `AGENTS.md` is amended where one failed. Their code is gone from here; it is in the history up to commit `a1c24ca`, in `spikes/`.
 
 ## Phase 1: Playable loop
 
@@ -69,8 +68,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Active ragdoll (`Ragdoll`): follows the animation by its muscles, staggers, falls, lies still, gets up; bodies by themselves for Rigify and CloudRig, tried on Rain, down stairs
 - [x] Joint limits of our own, as Avian's spherical ones measure wrong
 - [ ] A knee goes up to 24 degrees past its end when the body lies on it
-- [ ] Report those to Avian: swing is measured on the wrong axis, twist is distorted at large swing (`spikes/ragdoll/README.md`)
-- [x] What 12 substeps cost: 0.1 ms a tick without, 1 ms with 20 ragdolls; only while one is awake (`spikes/ragdoll/README.md`)
+- [x] What 12 substeps cost: 0.1 ms a tick without, 1 ms with 20 ragdolls; only while one is awake
 - [ ] A `Character` on one box of 5 km loses the ground for single ticks, near the middle too; it rises 1 mm and stands again. The normal that comes back wobbles by up to 1.5 degrees, once by 19. On a box of 400 m it does not; it is the shape cast against a very large form (parry), not the moving zero
 - [ ] Motion matching
 
@@ -114,7 +112,7 @@ Begun: terrain and sky (branch `world`).
 - [ ] Android on a real phone: the drivers of Adreno and Mali, how fast and how warm, whether multisampled edges cost as little as they should, notches, sound. No gamepads: gilrs has none there. When Android ends the activity, as for a new theme, the game ends too and has to be started again
 - [ ] TypeScript on Android. Until then a script says that it can't run. Two ways, of which the first is recommended:
   - V8 of our own: the `v8` crate takes a library that was built elsewhere (`RUSTY_V8_ARCHIVE`). It has to be built from source for arm64, and for x86_64 for the emulator, whenever the crate's version is raised, on a machine for that and not on ours. The crate's own script for it is reported broken (issue 1895, PR 2086). Then nothing in the engine changes but one condition in its `Cargo.toml`, and scripts count as on the desktop
-  - QuickJS (`rquickjs`, with its `bindgen` feature): a second `js.rs` and `js_values.rs` of some 700 lines beside the same table of functions. An interpreter, 14 times slower on bulk work; `Math.sin` and others differ in their last bits, so a replay does not hold between desktop and phone, and scripts have to be tested on both (`spikes/scripting/README.md`). Worth it only if V8 can't be built
+  - QuickJS (`rquickjs`, with its `bindgen` feature): a second `js.rs` and `js_values.rs` of some 700 lines beside the same table of functions. An interpreter, 14 times slower on bulk work; `Math.sin` and others differ in their last bits, so a replay does not hold between desktop and phone, and scripts have to be tested on both. Worth it only if V8 can't be built
 
 ## Phase 5: Simulation and effects
 

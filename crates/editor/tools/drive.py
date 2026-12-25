@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runs the editor in a Mutter of its own, without a screen, and plays a script of input and screenshots to it. Run by
-hand, to look at the result. From spikes/viewport/drive.py.
+hand, to look at the result.
 
 Nothing reaches the desktop: Mutter gets a runtime directory and a bus of its own (only PipeWire, which carries the
 screenshots, is the user's), and the pointer is Mutter's virtual one. The bus starts no services: a second document

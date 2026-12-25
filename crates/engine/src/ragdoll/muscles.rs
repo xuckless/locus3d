@@ -1,6 +1,5 @@
 //! What moves the pieces of a ragdoll within a tick: muscles that turn each piece to its pose, a hold on the whole that
-//! keeps it on its feet, and the ends of its joints. All of it works in every substep, or light bones spin up
-//! (`spikes/ragdoll`).
+//! keeps it on its feet, and the ends of its joints. All of it works in every substep, or light bones spin up.
 //!
 //! The ends are our own, as those of Avian 0.8 measure a swing on the wrong axis and distort a twist at large swings. They
 //! take away the speed that goes on past an end, and never push harder than `BACK`: corrections of the place, which is how

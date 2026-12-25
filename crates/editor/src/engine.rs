@@ -1,6 +1,6 @@
 //! The engine as a process: started with the view socket as its stdin, spoken to by commands on its own socket. Its
 //! frames go straight into a `LiveImage` from the view's thread; what the interface has to know comes as `News`.
-//! Nothing here blocks the caller. Ported from spikes/viewport/editor/src/engine.rs.
+//! Nothing here blocks the caller.
 
 use std::{
     ffi::OsStr,

@@ -1,5 +1,0 @@
-# Stands in for alsa-lib-devel: wasvy_runtime pulls in bevy_audio, and only the runtime library is installed.
-Name: alsa
-Description: ALSA runtime library
-Version: 1.2.0
-Libs: -L/usr/lib64 -l:libasound.so.2

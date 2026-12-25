@@ -1,5 +1,5 @@
 //! The panel that shows the engine's picture at its own size, with a toolbar over it, and says so when the engine
-//! is not well. Ported from spikes/viewport/editor/src/viewport.rs.
+//! is not well.
 
 use locus_protocol::Mode;
 use locus_view::{Button as Side, Input};

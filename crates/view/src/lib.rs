@@ -19,7 +19,7 @@ use rustix::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Buffers in a ring: one shown, one waiting to be shown, one being drawn, and one to spare, as the engine's clock and
-/// the screen's are not in step. With three, a fifth of the frames found no free buffer (spikes/viewport/README.md).
+/// the screen's are not in step. With three, a fifth of the frames found no free buffer.
 pub const RING: usize = 4;
 /// The environment variable that names the editor's GPU to the engine, as frames can't be shared between two. Bevy's
 /// renderer picks its GPU by it.

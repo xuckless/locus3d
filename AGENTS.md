@@ -2,8 +2,6 @@
 
 A 3D and game engine in Rust on Bevy, with an editor built on Parallax. AI-native: people, scripts and agents drive it through the same typed commands. The engine comes first; no game is made on it yet. Roadmap and status: `TODO.md`.
 
-The earlier Odin Three.js replacement is on branch `archive/threejs-odin`, tag `threejs-odin-final`. Three.js compatibility is no longer a goal.
-
 ## Decisions (change only with the owner's say-so)
 
 - **Base:** released Bevy 0.20 crates. A small patch fork only for blockers. One Bevy version, upgraded in one step.
@@ -17,7 +15,7 @@ The earlier Odin Three.js replacement is on branch `archive/threejs-odin`, tag `
 - **Agent friendly, by rule:** whatever a person can do in the editor, an agent can do headless with the same commands. Playtests are repeatable (`hold` and `step`), a scene can be read as text (`query`, `look`, `cast`) as well as seen, and an error says what would have worked.
 - **In-game UI** is Bevy UI. Shipped games do not carry Parallax.
 - **Physics:** Avian. Fixed-tick simulation, serialisable state, interpolated rendering.
-- **Scripting:** one WIT interface to the ECS, two hosts, both hot reloadable. TypeScript/JavaScript first, on embedded V8 (why: `spikes/scripting/`), for the game's own trusted scripts. Wasmtime components second: Rust, then any language; sandboxed, so also the path for mods.
+- **Scripting:** one WIT interface to the ECS, two hosts, both hot reloadable. TypeScript/JavaScript first, on embedded V8, for the game's own trusted scripts. Wasmtime components second: Rust, then any language; sandboxed, so also the path for mods.
 - **A project that was not made here runs nothing** until a person allows it (`crates/project/src/trust.rs`): whatever new thing builds or starts something for a project asks `trust::is_given` first. No command can allow it, and no file of a project.
 - **AI generation** sits behind a provider interface. No paid service is ever required.
 - **Networking** comes after 1.0; phase 1 keeps the simulation ready for it.
@@ -51,7 +49,6 @@ crates/notices   the licences of all crates in a program, for `tools/player.sh`
 crates/dlss-wgpu, crates/triple-buffer
                  stand in for crates of these names: one that calls NVIDIA unasked, and one that is under the MPL
 crates/project   makes a new project, for `locus new` and the editor, and finished games, for `locus package`. No Bevy. Its scene and playtest are those of `examples/runner`
-spikes/    phase 0 experiments, each its own cargo workspace with a README holding its result; not production code
 ```
 
 ## Commands

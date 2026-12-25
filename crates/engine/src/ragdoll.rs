@@ -292,7 +292,7 @@ fn all(world: &mut World) -> Vec<(Id, Entity)> {
 
 /// Before the characters walk: takes what was asked for, and goes from one state to the next.
 fn lead(world: &mut World, space: &mut SystemState<SpatialQuery>) {
-    /// Of Avian. While a ragdoll moves, more: with less it trembles on the ground (`spikes/ragdoll`).
+    /// Of Avian. While a ragdoll moves, more: with less it trembles on the ground.
     const SUBSTEPS: [u32; 2] = [6, 12];
     let mut moves = false;
     for (id, entity) in all(world) {

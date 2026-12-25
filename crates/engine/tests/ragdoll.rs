@@ -280,7 +280,7 @@ fn a_character_that_is_hit_as_it_walks_gives_way_without_a_jerk() {
 
 #[test]
 fn no_joint_goes_past_its_end() {
-    // The arm over the head and turned about, which Avian's own limits let go past their ends (`spikes/ragdoll`).
+    // The arm over the head and turned about, which Avian's own limits let go past their ends.
     let hits = [
         ("DEF-hand.L", [-6.0, 6.0, 0.0]),
         ("DEF-hand.R", [0.0, 6.0, 6.0]),
