@@ -111,7 +111,38 @@ fn scene_only(
     (known && args.next().is_none()).then_some((run, scene))
 }
 
+/// Starts this process anew where it has a limit of memory, so that a game that runs away ends alone. It stays the same
+/// process, with its number, as its socket is found by that.
+#[cfg(target_os = "linux")]
+fn cap() {
+    use std::os::unix::process::CommandExt;
+    /// Set in the one that has begun anew, so that it happens once.
+    const DONE: &str = "LOCUS_CAPPED";
+    const GB: &str = "8";
+    if std::env::var_os(DONE).is_some() {
+        return;
+    }
+    let Ok(own) = std::env::current_exe() else {
+        return;
+    };
+    let most = std::env::var("LOCUS_ENGINE_GB").unwrap_or(GB.into());
+    let error = process::Command::new("sh")
+        .args([
+            "-c",
+            include_str!("../../../tools/capped.sh"),
+            "capped.sh",
+            &most,
+        ])
+        .arg(own)
+        .args(std::env::args_os().skip(1))
+        .env(DONE, "1")
+        .exec();
+    eprintln!("the engine runs without a limit of memory: {error}");
+}
+
 fn main() -> AppExit {
+    #[cfg(target_os = "linux")]
+    cap();
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == worker::ARGUMENT)

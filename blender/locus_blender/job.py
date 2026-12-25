@@ -9,12 +9,16 @@ there only if something failed. Exit code 0: all files are up to date; 1: someth
 """
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# The most that one export may take.
+GB = 10
 # The package, by whatever name it is installed, without what an add-on registers.
 START = "import sys; sys.path.append(sys.argv[-1]); from {name}.export import main; main()"
 
@@ -44,6 +48,10 @@ class Job:
             *flags,
             str(HERE.parent),
         ]
+        # So that a scene that needs too much ends this Blender, and not the person's programs.
+        if shutil.which("systemd-run") and Path(os.environ.get("XDG_RUNTIME_DIR", ""), "systemd/private").exists():
+            limits = ["-p", f"MemoryMax={GB}G", "-p", "MemorySwapMax=0"]
+            command = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--slice=locus3d.slice", *limits, *command]
         self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=self.out, stderr=self.said)
 
     def report(self):
