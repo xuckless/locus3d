@@ -177,7 +177,10 @@ impl Engines {
                     {
                         *current = None;
                     }
-                    format!("the engine at {} is gone. {HOW_TO}", socket.display())
+                    format!(
+                        "the engine at {} is gone: it crashed, or was ended as it took more memory than LOCUS_ENGINE_GB, 8 if not set. {HOW_TO}",
+                        socket.display()
+                    )
                 }
             })
     }
