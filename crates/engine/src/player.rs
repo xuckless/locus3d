@@ -140,7 +140,10 @@ pub fn count_frames(
     *since += time.delta();
     if *since >= Duration::from_secs(1) {
         let ticks = game.tick().saturating_sub(*tick);
-        info!("{frames} frames, the longest {:.1} ms; {ticks} ticks", longest.as_secs_f32() * 1000.0);
+        info!(
+            "{frames} frames, the longest {:.1} ms; {ticks} ticks",
+            longest.as_secs_f32() * 1000.0
+        );
         *seen = (0, Duration::ZERO, Duration::ZERO, game.tick());
     }
 }
