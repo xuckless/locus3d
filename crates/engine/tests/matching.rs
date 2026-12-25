@@ -186,8 +186,10 @@ impl Seen {
 #[test]
 fn it_finds_the_action_for_what_it_is_told() {
     let part = strider::WALK / strider::JOG;
-    let (walks, jogs): (&[&str], &[&str]) =
-        (&["Walk", "Start", "About", "Faster"], &["Jog", "Faster"]);
+    let (walks, jogs): (&[&str], &[&str]) = (
+        &["Walk", "Start", "About", "Faster", "Slower"],
+        &["Jog", "Faster", "Slower"],
+    );
     // What it is told and for how long, what it has to go through on the way, with what it may go on at the end, as a part of
     // some actions is as good as others, and how fast it is then.
     type Row<'a> = (
@@ -230,7 +232,7 @@ fn it_finds_the_action_for_what_it_is_told() {
         (
             "slower",
             &[(0.0, 1.0, 240), (0.0, part, 300)],
-            &["Faster"],
+            &["Faster", "Slower"],
             walks,
             strider::WALK,
         ),
@@ -254,7 +256,7 @@ fn it_finds_the_action_for_what_it_is_told() {
                 ),
                 (
                     (velocity.length() - speed).abs() < 0.2,
-                    format!("is as fast as {velocity}"),
+                    format!("is as fast as {velocity} with {:?}", seen.actions),
                 ),
                 // A knee that is nearly straight turns fast: the actions themselves have 14 degrees a tick.
                 (

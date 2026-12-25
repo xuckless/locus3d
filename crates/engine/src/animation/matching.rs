@@ -1413,7 +1413,7 @@ pub fn find(world: &World, file: &str, matching: &Matching) -> Option<Arc<Databa
 }
 
 /// Makes those that the scene takes and that are not there yet: as soon as a model and its graph are, be it while the scene is
-/// edited, so that no game waits for it. A minute of actions takes some milliseconds.
+/// edited, so that no game waits for it. Two minutes of actions, also in the mirror, take some 0.2 seconds.
 pub fn prepare(world: &mut World) {
     let mut users = world.query::<(Entity, &AnimationGraph)>();
     let mut wanted: Vec<(String, Arc<Graph>)> = Vec::new();

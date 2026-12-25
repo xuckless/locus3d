@@ -2,6 +2,8 @@
 //! lowest foot has to, and the legs bend until each foot is on its ground, turned to the slope. The pose that the animation
 //! gave comes back before the next one, so that nothing adds up, and `Footing` holds all that goes on from tick to tick.
 
+use std::collections::BTreeMap;
+
 use avian3d::prelude::{
     LinearVelocity, PhysicsSystems, RigidBody, Sensor, SpatialQuery, SpatialQueryFilter,
 };
@@ -200,6 +202,40 @@ pub fn remember(world: &mut World, entity: Entity, bones: &[Entity]) {
         }
     }
     world.entity_mut(entity).insert(Unbent(kept));
+}
+
+/// By entity what `remember` was told of its bones: where, how turned and how large they were.
+pub type Kept = BTreeMap<Id, Vec<(Id, (Vec3, Quat, Vec3))>>;
+
+/// For a saved game, whose bones are saved as they are shown. A loaded one would else add to that.
+pub fn keep(world: &mut World) -> Kept {
+    let mut bent = world.query::<(&SceneId, &Unbent)>();
+    let id = |entity| world.get::<SceneId>(entity).map(|id| id.0);
+    let keep = |(bone, place): &(Entity, Transform)| {
+        Some((id(*bone)?, (place.translation, place.rotation, place.scale)))
+    };
+    (bent.iter(world))
+        .map(|(id, Unbent(bones))| (id.0, bones.iter().filter_map(keep).collect()))
+        .collect()
+}
+
+pub fn go_on(world: &mut World, kept: Kept) {
+    for (id, bones) in kept {
+        let bones = bones
+            .into_iter()
+            .filter_map(|(bone, (translation, rotation, scale))| {
+                let place = Transform {
+                    translation,
+                    rotation,
+                    scale,
+                };
+                Some((bones::wake(world, bone)?, place))
+            });
+        let bones = Unbent(bones.collect());
+        if let Some(entity) = world.resource::<Ids>().whole(id) {
+            world.entity_mut(entity).insert(bones);
+        }
+    }
 }
 
 fn straighten(world: &mut World) {

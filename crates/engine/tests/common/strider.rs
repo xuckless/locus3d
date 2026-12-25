@@ -29,7 +29,7 @@ fn between(from: f32, to: f32, time: f32) -> f32 {
     part * part * (3.0 - 2.0 * part)
 }
 
-const ACTIONS: [Action; 8] = [
+const ACTIONS: [Action; 9] = [
     Action {
         name: "Idle",
         seconds: 2.0,
@@ -74,6 +74,14 @@ const ACTIONS: [Action; 8] = [
         name: "Faster",
         seconds: 2.5,
         speed: |time| WALK + (JOG - WALK) * between(0.6, 1.3, time),
+        turn: |_| 0.0,
+        round: 0.7,
+        swing: 0.5,
+    },
+    Action {
+        name: "Slower",
+        seconds: 2.5,
+        speed: |time| JOG - (JOG - WALK) * between(0.6, 1.3, time),
         turn: |_| 0.0,
         round: 0.7,
         swing: 0.5,
