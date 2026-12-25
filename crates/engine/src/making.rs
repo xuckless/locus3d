@@ -263,6 +263,9 @@ pub fn make(
     image: Option<String>,
 ) -> Result<(), CommandError> {
     let bad = |why: String| Err(CommandError::BadValue(why));
+    if !cfg!(feature = "tools") {
+        return bad("a finished game makes no models".into());
+    }
     if !inside(Path::new(&file)) || !file.ends_with(".glb") {
         return bad(format!(
             "{file:?} is no .glb file in the project's assets, such as \"models/crate.glb\""
@@ -445,6 +448,7 @@ impl Work {
             return Err("somebody else has put a file there by now".into());
         }
         keep(&place, model)?;
+        #[cfg(feature = "tools")]
         if let Did::Failed { error } = locus_cook::cook(&self.project, &name, self.format).did {
             let _ = fs::remove_file(&place);
             return Err(format!("what was made is no good model: {error}"));

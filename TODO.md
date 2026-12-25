@@ -1,6 +1,11 @@
 # Roadmap
 
-Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run. Build breadth first; correctness is the gate; tuning comes in phase 7.
+Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run. Correctness is the gate; tuning comes in phase 7.
+
+**Where it stands, 24 December 2026.** Work is stopped. Whoever goes on takes the phases in order: all that is open in phase 2, then phase 3, and so on; nothing of a later phase before an earlier one is done, but for what needs something that is not here (a phone, Windows, a model). All 380 tests passed on this state but for the last fix, in phase 7. Not finished:
+
+- GitHub's run fails in one test, `both_solvers_go_the_same_way` in `crates/soft/tests/same.rs`: on the software Vulkan driver there the cape is 0.3 mm from the plain solver after 5 ticks, more than the test allows. Not looked into.
+- Branch `effects`: particles by lamps, haze and walls (phase 5), half done and not built.
 
 ## Phase 0: Reset and spikes
 
@@ -46,7 +51,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Cooker (`crates/cook`): tangents, BC7 and ASTC textures with mips, ordered meshes; in the background, or `locus cook`. Textured models load about five times faster. ASTC seen in an emulator, not on a phone
 - [ ] Cooked collision BVHs: a mesh `Solid` of 2 million triangles stops the main thread for 1.8 s. Zero-copy meshes and meshlets when a measurement asks for them (phase 4)
 - [x] Many characters, their skins: the cooker gives each mesh a skin of only the bones it uses. A frame of 40 Rains takes 23 ms, not 50 (`crates/cook/README.md`)
-- [ ] Many characters, of fewer entities: 392 of the about 450 of a Rain are her bones, as Bevy reads the skin from them. Fewer takes a skin of our own that has the pose in one component, with an entity only for a bone that a script, an attachment or the feet ask for. It touches how models are spawned, animation, the feet, attachments and queries. 160 walking Rains seen from afar take 104 ms a frame, and 21 without entities for their bones
+- [x] Many characters, of fewer entities: a model keeps the places of its bones in one component (`Bones`), and a bone becomes an entity only when something changes it, hangs on it or holds it. `LOCUS_BONES=entities` has all be entities. Before it, 160 walking Rains seen from afar took 104 ms a frame, and 21 without entities for their bones; what it brings by itself is not measured yet (phase 7)
 - [x] Rigs from Blender: a Rigify character arrives as its deform bones, within 0.04 mm of Blender's; every action by name, shape keys, constraints baked
 - [x] Nodes that glTF can't express baked to textures. OpenPBR/MaterialX when a material needs it (`blender/README.md`)
 - [x] Physics from Blender: colliders, masses and joint limits on bones. The limits wait for the ragdoll
@@ -150,7 +155,8 @@ A game made on the engine is not part of this for now. Each feature is proved by
 - [x] A project that came from elsewhere builds and starts nothing until a person allows it, in the editor or by `locus trust`: no script in any language, and no language model. One that was made here is allowed; the list is the person's own file, outside of every project (`crates/project/src/trust.rs`)
 - [x] Packaging: `locus package` makes a finished game for Linux, Windows or Android, without editor, cooker and compilers, its files cooked and compiled, with the licences of all that is built in, collected by a tool of ours that refuses copyleft. The game begins when its files are loaded and the GPU's programs are compiled. Played: the runner on Linux and in an Android emulator
 - [ ] Packaging, further: the program for Windows is only type-checked, as a linker (`lld-link`), the libraries of Visual Studio and V8's archive for it are missing here; a phone; a program for Linux needs the glibc of the machine that built it, so it is to be built on an old one. Bevy gives wgpu no cache for pipelines, so nothing compiled is kept for the next start but what the driver keeps
-- [ ] Performance pass; docs and script templates
+- [ ] The program that plays finished games (`tools/player.sh`), on the state with all merged: it did not compile, as the making of models called the cooker, which it leaves out. That is mended, but it was not built to its end nor played since; packages were played before cloth, timelines and hair
+- [ ] Performance pass, on a quiet machine: all scenes, a crowd of 100 Rains, cloth and hair in a crowd, `rays`; docs and script templates
 
 ## After 1.0
 

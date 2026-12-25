@@ -23,5 +23,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast
+      # The program of finished games leaves out the compilers and the cooker, so it can break by itself.
+      - run: cargo check -p locus-engine --no-default-features --features player --bin locus-player --locked
       - if: always()
         run: df -h /
