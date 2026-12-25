@@ -69,7 +69,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Joint limits of our own, as Avian's spherical ones measure wrong
 - [ ] A knee goes up to 24 degrees past its end when the body lies on it
 - [x] What 12 substeps cost: 0.1 ms a tick without, 1 ms with 20 ragdolls; only while one is awake
-- [ ] A `Character` on one box of 5 km loses the ground for single ticks, near the middle too; it rises 1 mm and stands again. The normal that comes back wobbles by up to 1.5 degrees, once by 19. On a box of 400 m it does not; it is the shape cast against a very large form (parry), not the moving zero
+- [x] A `Character` on one box of 5 km no longer loses the ground for single ticks: the shape cast against so large a form (parry) missed it or was centimetres off, and over a level floor a ray has the say now. Walls and tilted floors that large are still left to the shape cast
 - [ ] Motion matching
 
 ## Phase 4: World and look
