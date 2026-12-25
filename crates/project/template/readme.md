@@ -2,7 +2,7 @@
 
 A game made with locus3d. `locus` and `locus-engine` come from `cargo build -p locus-engine -p locus-mcp` in the engine's repository, in `target/debug`; put that directory on your `PATH`.
 
-- `locus-engine scenes/main.bsn` opens the scene in a window; the editor or `locus do '{"do": "play"}'` starts the game. W, A, S and D run, Space jumps, the left Ctrl key crouches, the mouse turns the camera. In the window a click catches the pointer, and Escape lets go of it. A gamepad does too.
+- `locus play` plays the game in a window. `locus-engine scenes/main.bsn` opens the scene as it is edited, where no key moves the player until F5 begins the game. W, A, S and D run, Space jumps, the left Ctrl key crouches, the mouse turns the camera. In the window a click catches the pointer, and Escape lets go of it. A gamepad does too.
 - `locus run playtest.jsonl` plays it without a window and checks where the player gets to.
 
 | Where | What |

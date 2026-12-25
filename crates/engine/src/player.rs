@@ -10,10 +10,12 @@ use std::{env, fs, io};
 use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
-use locus_protocol::Command;
+use bevy::window::PrimaryWindow;
+use locus_protocol::{Command, Mode};
 use serde::{Deserialize, Serialize};
 
 use crate::execute::Inbox;
+use crate::mode::Game as Running;
 use crate::scene::SceneFile;
 use crate::script::{self, Own};
 use crate::server::Server;
@@ -79,12 +81,16 @@ pub fn open(
         window.title.clone_from(&game.name);
     }
     let inbox = world.resource::<Inbox>().clone();
-    let path = game.scene.into();
-    order(&inbox, Command::Open { path });
+    play(&mut app, game.scene.into());
     if game.commands {
         app.insert_resource(Server::open(&socket()?, inbox)?);
     }
+    Ok(app)
+}
 
+/// Opens a scene behind a curtain, and has the game begin when all of it is there.
+pub fn play(app: &mut App, path: PathBuf) {
+    order(app.world().resource(), Command::Open { path });
     let compiling = Arc::new(AtomicUsize::new(usize::MAX));
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         let compiling = compiling.clone();
@@ -110,7 +116,6 @@ pub fn open(
         compiling,
     });
     app.add_systems(Update, raise.run_if(resource_exists::<Curtain>));
-    Ok(app)
 }
 
 fn order(inbox: &Inbox, command: Command) {
@@ -120,6 +125,32 @@ fn order(inbox: &Inbox, command: Command) {
         }
     });
     inbox.push(ENGINE, command, None, answer);
+}
+
+/// For a scene that is edited in a window: how to play it.
+pub fn offer(app: &mut App) {
+    app.add_systems(Update, (tell_mode, begin_by_key));
+}
+
+/// Says in the title why no key moves the player.
+fn tell_mode(game: Res<Running>, mut windows: Query<&mut Window, With<PrimaryWindow>>) {
+    let title = match game.mode() {
+        Mode::Edit => "locus3d: editing. F5 plays",
+        Mode::Playing => "locus3d: playing",
+        Mode::Paused => "locus3d: paused",
+    };
+    for mut window in &mut windows {
+        if window.title != title {
+            window.title = title.into();
+        }
+    }
+}
+
+/// Only from editing: in a game the key is the game's.
+fn begin_by_key(keys: Res<ButtonInput<KeyCode>>, game: Res<Running>, inbox: Res<Inbox>) {
+    if game.mode() == Mode::Edit && keys.just_pressed(KeyCode::F5) {
+        inbox.push(ENGINE, Command::Play {}, None, Box::new(|_| {}));
+    }
 }
 
 /// Has the game begin when all is there.

@@ -3,7 +3,7 @@
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
-use std::{env, fs};
+use std::{env, fs, process};
 
 use locus_mcp::command;
 use locus_mcp::engine::{Engines, Life, program};
@@ -22,6 +22,7 @@ const USAGE: &str = "usage:
                                        takes commands, and a keystore signs an APK that is given away
   locus tools [command]                the commands; of one, the schema of its arguments
   locus do [--engine <socket>] <json>  send one command, for example '{\"do\": \"status\"}'
+  locus play [scene]                   play the game in a window: the scene that game.json names, or scenes/main.bsn
   locus start [scene]                  start a headless engine that stays until quit
   locus run <file>                     play a file of commands against a fresh headless engine
   locus trust [directory]              allow the project there, or here, to build and start what is in it: its scripts can
@@ -252,6 +253,19 @@ fn run(engines: &Engines, args: &[&str]) -> Result<(), String> {
         }
         ["start"] => println!("{}", start(engines, None, Life::Stays)?),
         ["start", scene] => println!("{}", start(engines, Some(scene.as_ref()), Life::Stays)?),
+        ["play", scene @ ..] if scene.len() < 2 => {
+            ask_for_trust()?;
+            let engine = program()?;
+            let done = process::Command::new(&engine)
+                .arg("--play")
+                .args(scene)
+                .status();
+            let done =
+                done.map_err(|error| format!("can't start {}: {error}", engine.display()))?;
+            if !done.success() {
+                return Err(format!("the game ended with {done}"));
+            }
+        }
         ["trust"] => trust(".".as_ref(), true)?,
         ["trust", "--not"] => trust(".".as_ref(), false)?,
         ["trust", "--not", directory] => trust(directory.as_ref(), false)?,

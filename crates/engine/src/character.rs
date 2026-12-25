@@ -704,7 +704,27 @@ impl Walker<'_, '_, '_> {
 
     /// The ground no more than `reach` below, if one that goes this way can stand on it.
     fn footing(&self, from: Vec3, reach: f32, velocity: Vec3) -> Option<Footing> {
-        let hit = self.sweep(from, Vec3::NEG_Y * reach, &self.others)?;
+        /// A floor that faces up as much as this is level.
+        const LEVEL: f32 = 0.9999;
+        let hit = self.sweep(from, Vec3::NEG_Y * reach, &self.others);
+        // Against a form kilometres wide the sweep is off by centimetres and degrees, or misses it (parry); a ray is
+        // not. A level floor below the middle is met by the lowest point, so where the sweep met nothing higher, the ray
+        // has the say.
+        let under = self.floor(from, self.feet + reach).filter(|floor| {
+            let top = from.y - floor.distance;
+            floor.normal.y >= LEVEL
+                && hit.is_none_or(|hit| hit.entity == floor.entity && hit.point1.y <= top + SKIN)
+        });
+        if let Some(floor) = under {
+            let drop = (floor.distance - self.feet - SKIN).clamp(0.0, reach);
+            return Some(Footing {
+                at: from - Vec3::Y * drop,
+                body: self.body(floor.entity),
+                point: from - Vec3::Y * floor.distance,
+                normal: floor.normal,
+            });
+        }
+        let hit = hit?;
         let normal = if hit.normal1.y >= self.flat {
             hit.normal1
         } else {
