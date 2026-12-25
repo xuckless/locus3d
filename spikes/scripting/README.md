@@ -12,7 +12,6 @@ One WIT file, two hosts, both hot reloading in a headless Bevy 0.20.1 app. **The
 | `scripts/` | `mover.ts`, `drift.rs`; `measure/` holds the same small script four ways |
 | `types/` | Generates `.d.ts` from the WIT with `jco guest-types`, and type-checks the scripts |
 | `bench/` | V8, Lumen, QuickJS and JavaScriptCore on one 1,101-line script; `examples/differences.rs` compares their answers, `examples/size.rs` their weight |
-| `lumen-issue.md` | A draft enhancement request for Lumen, not posted |
 | `wasvy-probe/` | The cost of one tick through wasvy |
 
 ## Run

@@ -17,13 +17,14 @@ The earlier Odin Three.js replacement is on branch `archive/threejs-odin`, tag `
 - **Agent friendly, by rule:** whatever a person can do in the editor, an agent can do headless with the same commands. Playtests are repeatable (`hold` and `step`), a scene can be read as text (`query`, `look`, `cast`) as well as seen, and an error says what would have worked.
 - **In-game UI** is Bevy UI. Shipped games do not carry Parallax.
 - **Physics:** Avian. Fixed-tick simulation, serialisable state, interpolated rendering.
-- **Scripting:** one WIT interface to the ECS, two hosts, both hot reloadable. TypeScript/JavaScript first, on embedded V8 (QuickJS if V8 does not work out; measured in `spikes/scripting/`), for the game's own trusted scripts. Wasmtime components second: Rust, then any language; sandboxed, so also the path for mods.
+- **Scripting:** one WIT interface to the ECS, two hosts, both hot reloadable. TypeScript/JavaScript first, on embedded V8 (why: `spikes/scripting/`), for the game's own trusted scripts. Wasmtime components second: Rust, then any language; sandboxed, so also the path for mods.
 - **A project that was not made here runs nothing** until a person allows it (`crates/project/src/trust.rs`): whatever new thing builds or starts something for a project asks `trust::is_given` first. No command can allow it, and no file of a project.
 - **AI generation** sits behind a provider interface. No paid service is ever required.
 - **Networking** comes after 1.0; phase 1 keeps the simulation ready for it.
 
 ## Rules
 
+- **Phases in order.** All that is open in the earliest unfinished phase of `TODO.md` comes before anything of a later one. An item is passed over only when it needs what is not here, such as a phone, Windows, a model or the owner's word; say so.
 - **Port before write.** Use a crate, else port proven code, else write. Good sources: Bevy, Jackdaw (engine-side parts), Godot, ArtCraft (posing, kitbashing, camera blocking). A ported file names its source, version and licence at the top, and gets an entry in `THIRD_PARTY_NOTICES.md`.
 - **Permissive licences only** (MIT, Apache-2.0, BSD, Zlib). Never copy GPL, LGPL or MPL code. ArtCraft's logos and third-party sounds are outside its licence. NVIDIA's DLSS is the one exception: an optional feature, off by default. Nothing of its SDK goes into the repository, CI, our builds, or anything `locus` downloads (`crates/engine/DLSS.md`).
 - **Our own licences:** Apache-2.0, unless a nearer `LICENSE` file says otherwise. Examples, demos, snippets and whatever is written into a person's project are MIT-0; the Blender add-on is MIT. An exception gets a `LICENSE` file in its directory and a row in the README's table. Art, sound and fonts are added only with a licence file beside them.
@@ -31,8 +32,8 @@ The earlier Odin Three.js replacement is on branch `archive/threejs-odin`, tag `
 - Each file opens with one or two lines on what it is for. Comment the why, not the what.
 - **Tests check correctness only,** never the machine's speed: fixed work, no elapsed-time or frame-rate assertions. Measurements are run by hand.
 - **Compile rarely.** Check edits with `skink code` where it is installed (`edit`, `rename` and `diagnostics` answer with new problems), else rust-analyzer. Build to run something, and then one target and the tests you touched; clippy and all tests once, at the end. Those decide: rust-analyzer reports some errors here that are none.
-- **Build with `--workspace` and one target,** never with `-p`: `cargo nextest run --workspace --test commands`, `cargo build --workspace --bin locus-engine`. With `-p` cargo gives the libraries other features, and compiles Bevy again.
-- **Several agents at once:** first run `tools/agent-limits.sh` in their terminal, and again after a new worktree. It caps their memory and the compilers that run over all checkouts. When a round ends or the disk fills up, `tools/clean-builds.sh`: a full build of the tests leaves 35 GB each time, and `cargo sweep` does not see them.
+- **Build with `--workspace` and one target,** never with `-p`: `cargo nextest run --workspace --test commands`, `cargo build --workspace --bin locus-engine`, `cargo run --bin locus-engine`. With `-p` cargo gives the libraries other features, and compiles Bevy again.
+- **One heavy job at a time,** be it a build, the tests or an emulator, and in a group of its own, so that only it ends when it takes too much: `systemd-run --user --scope --quiet --collect -p MemoryMax=12G -p MemorySwapMax=0 env CARGO_BUILD_JOBS=4 cargo …`. Several agents that compile at once have ended the owner's whole session. Large files go to the disk, not to `/tmp`, which is memory. When the disk fills up, `tools/clean-builds.sh`: a full build of the tests leaves 35 GB each time, and `cargo sweep` does not see them.
 - Nothing is pushed or published without the owner.
 
 ## Layout
@@ -47,6 +48,8 @@ crates/cook      turns the glTF files of a project into ones that are quick to l
 crates/soft      cloth, hair and jelly as particles that are held together: one solver on the GPU, and a plain one on the CPU that is its
                  measure in tests, which need a Vulkan driver. No Bevy
 crates/notices   the licences of all crates in a program, for `tools/player.sh`
+crates/dlss-wgpu, crates/triple-buffer
+                 stand in for crates of these names: one that calls NVIDIA unasked, and one that is under the MPL
 crates/project   makes a new project, for `locus new` and the editor, and finished games, for `locus package`. No Bevy. Its scene and playtest are those of `examples/runner`
 spikes/    phase 0 experiments, each its own cargo workspace with a README holding its result; not production code
 ```
@@ -54,10 +57,10 @@ spikes/    phase 0 experiments, each its own cargo workspace with a README holdi
 ## Commands
 
 - `tools/parallax.sh`: first, once, and when its commit changes. The editor is built with a Parallax newer than the last release, in `../parallax-locus3d`; cargo needs it there for every crate.
-- `cargo run -p locus-engine -- [mode] [scene.bsn]`: run the engine, on the demo scene when none is named. No mode opens a window; `--headless` needs no display server, and with lavapipe (`VK_DRIVER_FILES`) no GPU; `--screenshot out.png` saves one picture and exits; `--view` is for the editor only. Every mode but `--screenshot` takes commands on `$XDG_RUNTIME_DIR/locus3d/<pid>.sock`. The directory it is started in is the project, with its `assets/`.
+- `cargo run --bin locus-engine -- [mode] [scene.bsn]`: run the engine, on the demo scene when none is named. No mode opens a window; `--headless` needs no display server, and with lavapipe (`VK_DRIVER_FILES`) no GPU; `--screenshot out.png` saves one picture and exits; `--view` is for the editor only. Every mode but `--screenshot` takes commands on `$XDG_RUNTIME_DIR/locus3d/<pid>.sock`. The directory it is started in is the project, with its `assets/`.
 - `locus trust examples`, once: else the example is a project from elsewhere, and its scripts do not run.
-- `cargo run -p locus-engine -- --types`, in a project: writes `locus.d.ts`, the typings of its TypeScript scripts, and a `tsconfig.json` if it has none. `examples/runner` is such a project; `locus run playtest.jsonl` in it plays it.
-- `cargo run -p locus-engine -- --cook [target]`, in a project (`locus cook --target <target>` for its users): cooks the models that changed. The engine also does it in the background. Raise `VERSION` in `crates/cook/src/lib.rs` when the same source comes out different.
+- `cargo run --bin locus-engine -- --types`, in a project: writes `locus.d.ts`, the typings of its TypeScript scripts, and a `tsconfig.json` if it has none. `examples/runner` is such a project; `locus run playtest.jsonl` in it plays it.
+- `cargo run --bin locus-engine -- --cook [target]`, in a project (`locus cook --target <target>` for its users): cooks the models that changed. The engine also does it in the background. Raise `VERSION` in `crates/cook/src/lib.rs` when the same source comes out different.
 - `tools/player.sh <linux|windows|android|android-x86_64>`: builds the program that plays finished games there, without editor, cooker and compilers (feature `player`, not `tools`), and the notices of all that is in it; it takes some ten minutes each. Then `locus package --target <target>` in a project makes the game, by `crates/engine/src/pack.rs` and `crates/project/src/package.rs`. A dependency with a licence that we do not take ends `player.sh` with an error.
 - `tools/android-check.sh` plays a game on a device or an emulator, by hand; not while something compiles, as an emulator takes 4 GB. The engine reads files by `std::fs` there too: they are unpacked (`crates/engine/src/unpack.rs`).
 - When a command, a script function or a component changes, change `crates/project/template` too: it is what agents learn the engine from.

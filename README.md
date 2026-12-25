@@ -6,9 +6,9 @@ Early: see the [roadmap](TODO.md). Contributors, human or agent, start with [AGE
 
 ```sh
 tools/parallax.sh                  # the Parallax that the editor is built with
-cargo run -p locus-engine          # the engine in a window
-cargo run -p locus-editor          # the editor; it needs the engine built
-cargo run -p locus-mcp --bin locus -- new mygame
+cargo run --bin locus-engine       # the engine in a window
+cargo run --bin locus-editor       # the editor; it needs the engine built
+cargo run --bin locus -- new mygame
 ```
 
 ## Licences
