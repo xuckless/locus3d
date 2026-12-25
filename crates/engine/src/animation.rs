@@ -2,6 +2,7 @@
 //! follows from the files, the ticks and what `AnimationState` holds, never from what is loaded or drawn, so it is the same
 //! in every run. That is why this is not Bevy's animation player, whose state is spread over its own graph and the frames.
 
+pub mod matching;
 pub mod pose;
 pub mod posing;
 mod rig;
@@ -22,6 +23,7 @@ use bevy::prelude::*;
 use bevy::tasks::ComputeTaskPool;
 use bevy_transform_interpolation::prelude::{RotationInterpolation, TranslationInterpolation};
 use locus_protocol::{Animation as About, Components, Id};
+use matching::{Body, Fading, Matched, Shifts};
 use rig::Rig;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -116,6 +118,16 @@ pub struct Playing {
     pub speed: f32,
     pub looped: bool,
     pub root_motion: RootMotion,
+    /// Of a state with `matching`: which action and moment it is at.
+    pub matched: Option<Matched>,
+}
+
+impl AnimationState {
+    /// Whether a foot is on the ground, by its bone, if motion matching knows.
+    pub fn is_down(&self, foot: &str) -> Option<bool> {
+        let playing = self.layers.first()?.playing.first()?;
+        playing.matched.as_ref()?.down.get(foot).copied()
+    }
 }
 
 impl Playing {
@@ -173,8 +185,10 @@ pub fn check(templates: &Templates, project: &Path, components: &Components) -> 
     (given.as_object().into_iter().flatten())
         .try_for_each(|(name, _)| graph.check_parameter(name))?;
     (graph.actions()).try_for_each(|action| graph::known("animation", action, clips.clone()))?;
-    let mut bones = graph.layers.iter().flat_map(|layer| &layer.bones);
-    match bones.find(|bone| !templates.has_node(&model, model::key(bone))) {
+    match graph
+        .bones()
+        .find(|bone| !templates.has_node(&model, model::key(bone)))
+    {
         None => Ok(()),
         Some(bone) => {
             let names = templates.node_names(&model);
@@ -186,7 +200,7 @@ pub fn check(templates: &Templates, project: &Path, components: &Components) -> 
 /// An action as the file holds it.
 pub struct Clip {
     pub about: About,
-    tracks: Vec<Track>,
+    tracks: Vec<Arc<Track>>,
     /// What its file says happens in it.
     events: Vec<Event>,
     /// The topmost node it moves, and which tracks do.
@@ -319,14 +333,14 @@ pub fn read(
             if rows == 0 || values.len() != rows * wide {
                 return Err(format!("the animation {name:?} has keys without values"));
             }
-            tracks.push(Track {
+            tracks.push(Arc::new(Track {
                 node,
                 property: channel.target().property(),
                 form,
                 times,
                 values,
                 wide,
-            });
+            }));
         }
         let moved: BTreeSet<usize> = (animation.channels())
             .map(|channel| channel.target().node().index())
@@ -361,7 +375,7 @@ pub fn read(
         let seconds = ends.copied().fold(0.0, f32::max);
         let about = About { name, seconds };
         let root = root.and_then(&key);
-        let of_root = |(_, track): &(usize, &Track)| Some(track.node) == root;
+        let of_root = |(_, track): &(usize, &Arc<Track>)| Some(track.node) == root;
         Ok(Arc::new(Clip {
             about,
             root,
@@ -381,9 +395,15 @@ type Part = (Id, usize);
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Files<Graph>>()
+        .init_resource::<matching::Databases>()
         // Before the scripts, so that they find the pose of this tick and have the last word on it.
         .add_systems(FixedPreUpdate, play)
-        .add_systems(PreUpdate, data_file::refresh::<Graph>.before(execute::work))
+        .add_systems(
+            PreUpdate,
+            (data_file::refresh::<Graph>, matching::prepare)
+                .chain()
+                .before(execute::work),
+        )
         .add_observer(|gone: On<Remove<Animation>>, mut commands: Commands| {
             commands.entity(gone.entity).queue_silenced(end);
         })
@@ -470,14 +490,15 @@ struct Cast {
     over: f64,
     /// How much it counts in its layer.
     weight: f32,
-    /// Its root's way over the ground is taken out of the pose.
-    planted: bool,
+    /// Where its root bone is without its way over the ground, as the one above it sees it. None: that stays in the pose.
+    planted: Option<Transform>,
+    /// What is left in it of others that it came from by motion matching.
+    fading: Vec<Fading>,
 }
 
 /// Where a clip's root is, as the entity sees it.
 struct Root<'a> {
     clip: &'a Clip,
-    node: Id,
     /// Of what is above it.
     above: Affine3A,
     rest: Transform,
@@ -485,11 +506,15 @@ struct Root<'a> {
 
 impl Root<'_> {
     fn at(&self, over: f64) -> Affine3A {
+        self.place((over * f64::from(self.clip.about.seconds)) as f32)
+    }
+
+    fn place(&self, seconds: f32) -> Affine3A {
         let mut place = self.rest;
         let tracks = self.clip.root_tracks.iter();
         let tracks = tracks.map(|index| &self.clip.tracks[*index]);
         for track in tracks {
-            let value = track.at((over * f64::from(self.clip.about.seconds)) as f32);
+            let value = track.at(seconds);
             put(&mut place, track.property, &value);
         }
         self.above * place.compute_affine()
@@ -503,6 +528,12 @@ impl Root<'_> {
         let flat = |place: Affine3A| Vec3::from(place.translation).with_y(0.0);
         let turn = Quat::from_rotation_y(2.0 * turned.y.atan2(turned.w));
         Isometry3d::new(flat(now) - turn * flat(first), turn)
+    }
+
+    /// Where the bone is without its way, as the one above it sees it.
+    fn planted(&self, over: f64) -> Transform {
+        let place = Affine3A::from(self.way(over)).inverse() * self.at(over);
+        Transform::from_matrix((self.above.inverse() * place).into())
     }
 }
 
@@ -567,6 +598,8 @@ struct Done {
 
 /// Puts the nodes of every model that plays into its pose of this tick.
 pub fn play(world: &mut World) {
+    // For those that came in this tick.
+    matching::prepare(world);
     let mut playing =
         world.query_filtered::<(&SceneId, Entity), Or<(With<Animation>, With<AnimationGraph>)>>();
     let mut playing: Vec<(Id, Entity)> = (playing.iter(world))
@@ -655,11 +688,21 @@ impl Job {
             missing: Vec::new(),
             moves: None,
         };
+        let mut shifts = std::mem::take(&mut self.rig.shifts);
         let nodes = self.rig.nodes();
-        let casts = advance(world, self.entity, nodes, &file, &values, &mut done);
+        let casts = advance(
+            world,
+            self.entity,
+            nodes,
+            &file,
+            &values,
+            &mut shifts,
+            &mut done,
+        );
+        self.rig.shifts = shifts;
         let layers = graph.layers.iter().zip(&casts);
         let layers = layers.map(|(layer, casts)| (&layer.bones[..], &casts[..]));
-        self.rig.mix(world, self.entity, layers);
+        self.rig.mix(world, layers);
         self.done = Some(done);
     }
 
@@ -695,13 +738,19 @@ impl Job {
     }
 }
 
-/// The clips of a state with how much there is of each, those that the model has.
+/// The clips that a state plays with how much there is of each, those that the model has.
 fn clips(
     world: &World,
     file: &str,
     state: &State,
+    playing: &Playing,
     values: &BTreeMap<String, f32>,
 ) -> Vec<(Arc<Clip>, f32)> {
+    if let (Some(matching), Some(matched)) = (&state.matching, &playing.matched) {
+        let database = matching::find(world, file, matching);
+        let clip = database.and_then(|database| database.clip(&matched.now).cloned());
+        return clip.into_iter().map(|clip| (clip, 1.0)).collect();
+    }
     let templates = world.resource::<Templates>();
     let weights = state.actions.iter().zip(state.weights(values));
     let found = weights
@@ -714,6 +763,21 @@ fn clips(
     found.collect()
 }
 
+/// The events of a clip between two parts of the way, with how often it began again in between.
+fn passed(
+    clip: &Clip,
+    from: f64,
+    after: f64,
+    rounds: u32,
+) -> impl Iterator<Item = (String, String)> {
+    let passed = clip.events.iter().filter(move |event| {
+        let at = event.seconds / f64::from(clip.about.seconds);
+        let first = at >= from && (at < after || rounds > 0 || after == 1.0 && from < 1.0);
+        first || rounds > 0 && at < after || rounds > 1
+    });
+    passed.map(|event| (event.name.clone(), clip.about.name.clone()))
+}
+
 /// Goes on by one tick: moves what plays along its way, and the entity with it, and then takes the transitions. Gives what
 /// each layer shows now.
 fn advance(
@@ -722,6 +786,7 @@ fn advance(
     nodes: &BTreeMap<Id, Found>,
     file: &str,
     values: &BTreeMap<String, f32>,
+    shifts: &mut Shifts,
     done: &mut Done,
 ) -> Vec<Vec<Cast>> {
     /// Of a single pose, so that it ends too.
@@ -763,7 +828,7 @@ fn advance(
                 };
                 let much = left * cover;
                 left -= much;
-                let mut clips = clips(world, file, of(playing), values);
+                let mut clips = clips(world, file, of(playing), playing, values);
                 clips.iter_mut().for_each(|(_, weight)| *weight *= much);
                 clips
             });
@@ -776,7 +841,7 @@ fn advance(
         let clips_now = shown(playing);
         let mut rates: Vec<f64> = (playing.iter())
             .map(|playing| {
-                let clips = clips(world, file, of(playing), values);
+                let clips = clips(world, file, of(playing), playing, values);
                 let long = clips
                     .iter()
                     .map(|(clip, weight)| clip.about.seconds * weight);
@@ -794,7 +859,41 @@ fn advance(
         for index in (1..playing.len()).filter(|index| playing[index - 1].in_step) {
             rates[index] = rates[index - 1];
         }
+        // What matching moves goes on in full while it comes in, as nothing else steers the character then. One that fades
+        // out leaves that to what comes, or gives its part to root motion.
+        let newest = playing.first().map(|first| first.root_motion);
         for (index, playing) in playing.iter_mut().enumerate() {
+            if let Some(matching) = &of(playing).matching {
+                let Some(database) = matching::find(world, file, matching) else {
+                    continue;
+                };
+                let body = Body::of(world, entity);
+                let went = (playing.matched.as_mut()).and_then(|matched| {
+                    matched.go_on(matching, &database, shifts, &body, index == 0)
+                });
+                let Some(went) = went else {
+                    playing.matched = Some(Matched::begin(matching, &database, &body));
+                    continue;
+                };
+                let part = match newest {
+                    _ if index == 0 => 1.0,
+                    Some(RootMotion::Entity) => {
+                        clips_now[index].iter().map(|(_, weight)| weight).sum()
+                    }
+                    _ => 0.0,
+                };
+                if part > 0.0 && went.moves {
+                    moves = true;
+                    way += part * went.way;
+                    turn += part * went.turn;
+                }
+                if index == 0
+                    && let [(clip, _)] = &clips_now[0][..]
+                {
+                    heard.extend(passed(clip, went.from, went.after, went.rounds));
+                }
+                continue;
+            }
             let (from, to) = (playing.over, playing.over + step * rates[index]);
             playing.over = if playing.looped {
                 to.fract()
@@ -806,14 +905,7 @@ fn advance(
                 && let Some((clip, _)) =
                     (clips_now[0].iter()).max_by(|(_, one), (_, two)| one.total_cmp(two))
             {
-                let passed = clip.events.iter().filter(|event| {
-                    let at = event.seconds / f64::from(clip.about.seconds);
-                    let after = playing.over;
-                    let first =
-                        at >= from && (at < after || rounds > 0 || after == 1.0 && from < 1.0);
-                    first || rounds > 0 && at < after || rounds > 1
-                });
-                heard.extend(passed.map(|event| (event.name.clone(), clip.about.name.clone())));
+                heard.extend(passed(clip, from, playing.over, rounds));
             }
             if playing.root_motion == RootMotion::Mesh {
                 continue;
@@ -843,14 +935,14 @@ fn advance(
             }
         };
         if let Some((state, transition)) = begins {
-            let missing = (state.actions.iter()).filter(|point| {
+            let missing = state.names().filter(|action| {
                 let clips = world
                     .resource::<Templates>()
                     .clips(file)
                     .unwrap_or_default();
-                clips.iter().all(|clip| clip.about.name != point.action)
+                clips.iter().all(|clip| clip.about.name != *action)
             });
-            unknown.extend(missing.map(|point| point.action.clone()));
+            unknown.extend(missing.map(str::to_owned));
             let in_step = transition.is_some_and(|transition| transition.in_step);
             let mut next = Playing {
                 state: state.name.clone(),
@@ -863,18 +955,47 @@ fn advance(
                 ..default()
             };
             next.follow(state);
+            next.matched = state.matching.as_ref().and_then(|matching| {
+                let database = matching::find(world, file, matching)?;
+                Some(Matched::begin(
+                    matching,
+                    &database,
+                    &Body::of(world, entity),
+                ))
+            });
             playing.insert(0, next);
         }
-        let each = playing.iter().zip(shown(playing));
-        let each = each.flat_map(|(playing, clips)| {
-            clips.into_iter().map(|(clip, weight)| Cast {
-                clip,
-                over: playing.over,
-                weight,
-                planted: playing.root_motion != RootMotion::Mesh,
-            })
-        });
-        casts.push(each.filter(|cast| cast.weight > 0.0).collect());
+        let shown = shown(playing);
+        let mut each = Vec::new();
+        for (playing, clips) in playing.iter_mut().zip(shown) {
+            let matching = of(playing).matching.as_ref();
+            let matched = matching.zip(playing.matched.as_ref());
+            let matched = matched.and_then(|(matching, matched)| {
+                let database = matching::find(world, file, matching)?;
+                playing.over = matched.over(&database);
+                matched.show(matching, &database, shifts)
+            });
+            let (fading, mut planted) = match matched {
+                Some((fading, place)) => (fading, Some(place)),
+                None => (Vec::new(), None),
+            };
+            let mut fading = Some(fading);
+            each.extend(clips.into_iter().map(|(clip, weight)| {
+                if playing.root_motion != RootMotion::Mesh {
+                    let root = root(world, entity, nodes, &clip);
+                    planted = root.map(|root| root.planted(playing.over));
+                }
+                Cast {
+                    clip,
+                    over: playing.over,
+                    weight,
+                    planted,
+                    fading: fading.take().unwrap_or_default(),
+                }
+            }));
+        }
+        each.retain(|cast| cast.weight > 0.0);
+        casts.push(each);
     }
     let step = step as f32;
     let ways = place(world, entity).affine();
@@ -938,7 +1059,6 @@ fn root<'a>(
     };
     Some(Root {
         clip,
-        node,
         above,
         rest: live.transform(world)?,
     })

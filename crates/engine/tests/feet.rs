@@ -176,7 +176,10 @@ fn feet_go_where_the_ground_is() {
             );
             assert!(shin.z < (thigh.z + foot.z) / 2.0, "{what}: {shin}");
         }
-        // It is worked out anew in every tick: nothing adds up.
+        // It is worked out anew in every tick, in a loaded game too: nothing adds up.
+        for what in ["save_game", "load_game"] {
+            stage.engine.call(json!({"do": what, "name": "stands"}));
+        }
         stage.step(30);
         let later = stage.heights();
         assert!(

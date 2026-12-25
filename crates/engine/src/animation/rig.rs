@@ -7,11 +7,11 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use bevy::gltf::gltf::animation::Property;
-use bevy::math::Affine3A;
 use bevy::prelude::*;
 use locus_protocol::Id;
 
-use super::{Cast, Clip, PROPERTIES, Part, add, ease, part, put, put_weights, root, take};
+use super::matching::Shifts;
+use super::{Cast, Clip, PROPERTIES, Part, add, ease, part, put, put_weights, take};
 use crate::bones::{self, Found};
 use crate::model;
 
@@ -26,6 +26,7 @@ pub struct Rig {
     /// Those of the layers, in their order.
     masks: Vec<Mask>,
     numbers: Numbers,
+    pub shifts: Shifts,
 }
 
 /// Those of all slots after each other.
@@ -175,7 +176,6 @@ impl Rig {
     pub fn mix<'a>(
         &mut self,
         world: &World,
-        entity: Entity,
         layers: impl Iterator<Item = (&'a [String], &'a [Cast])> + Clone,
     ) {
         for slot in &mut self.slots {
@@ -184,7 +184,7 @@ impl Rig {
         // All slots first, as the masks are for all.
         for cast in layers.clone().flat_map(|(_, casts)| casts) {
             self.bind(&cast.clip);
-            if let Some(root) = cast.clip.root.filter(|_| cast.planted) {
+            if let Some(root) = cast.clip.root.filter(|_| cast.planted.is_some()) {
                 self.slot(part(root, Property::Translation), 3);
                 self.slot(part(root, Property::Rotation), 4);
             }
@@ -193,23 +193,18 @@ impl Rig {
             self.mask(world, layer, bones);
             self.numbers.sum.fill(0.0);
             for cast in casts {
-                self.add(world, entity, layer, cast);
+                self.add(layer, cast);
             }
             self.lay_over(world);
         }
     }
 
-    fn add(&mut self, world: &World, entity: Entity, layer: usize, cast: &Cast) {
-        let planted = (cast.planted)
-            .then(|| root(world, entity, &self.nodes, &cast.clip))
-            .flatten()
-            .map(|root| {
-                let place = Affine3A::from(root.way(cast.over)).inverse() * root.at(cast.over);
-                let place = Transform::from_matrix((root.above.inverse() * place).into());
-                let at = self.places[&(part(root.node, Property::Translation), 3)];
-                let turned = self.places[&(part(root.node, Property::Rotation), 4)];
-                (at, place.translation, turned, place.rotation)
-            });
+    fn add(&mut self, layer: usize, cast: &Cast) {
+        let planted = cast.clip.root.zip(cast.planted).map(|(root, place)| {
+            let at = self.places[&(part(root, Property::Translation), 3)];
+            let turned = self.places[&(part(root, Property::Rotation), 4)];
+            (at, place.translation, turned, place.rotation)
+        });
         let is_planted =
             |slot: usize| planted.is_some_and(|(at, _, turned, _)| slot == at || slot == turned);
         let bound = self.bound(&cast.clip).expect("bound before");
@@ -232,10 +227,14 @@ impl Rig {
         };
         let seconds = (cast.over * f64::from(cast.clip.about.seconds)) as f32;
         let mut value = Vec::new();
-        for (track, reader) in cast.clip.tracks.iter().zip(&mut clips[bound].tracks) {
+        let tracks = cast.clip.tracks.iter().zip(&mut clips[bound].tracks);
+        for (index, (track, reader)) in tracks.enumerate() {
             if masks[layer].moved[reader.slot] && !is_planted(reader.slot) {
                 value.resize(track.wide, 0.0);
                 track.read(seconds, &mut reader.next, &mut value);
+                for jump in &cast.fading {
+                    jump.change(index, track.property, &mut value);
+                }
                 add(reader.slot, &value);
             }
         }

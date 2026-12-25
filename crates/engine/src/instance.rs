@@ -188,6 +188,14 @@ pub struct Templates {
     stamps: BTreeMap<String, Stamp>,
 }
 
+/// A node as a model's file has it.
+pub struct FileNode {
+    pub name: String,
+    pub above: Option<Id>,
+    /// Seen from the one above.
+    pub place: Transform,
+}
+
 /// What reading a file takes.
 #[derive(Clone, Copy)]
 pub struct Source<'a> {
@@ -246,6 +254,20 @@ impl Templates {
             rotation: place.rotation,
             scale: place.scale,
         })
+    }
+
+    /// All nodes of a model's file, by their ids in it.
+    pub fn nodes(&self, file: &str) -> BTreeMap<Id, FileNode> {
+        let records = self.read.get(file).into_iter().flat_map(|of| &of.records);
+        let node = |(key, (record, ..)): (&Id, &(InFile, _, _))| {
+            let node = FileNode {
+                name: record.components.get("Name")?.as_str()?.to_owned(),
+                above: record.parent,
+                place: self.transform(file, *key)?,
+            };
+            Some((*key, node))
+        };
+        records.filter_map(node).collect()
     }
 
     /// How many nodes of a file have a component.

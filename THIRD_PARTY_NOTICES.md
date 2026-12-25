@@ -16,6 +16,18 @@ How the light is put on in `crates/engine/src/rays/light.wesl` is after `deferre
 
 Steps, the hold to the ground, the ride on platforms and the pushing in `crates/engine/src/character.rs` are after `src/kcc.rs` and `src/dynamics.rs` of https://github.com/janhohenheim/bevy_ahoy, by Jan Hohenheim. MIT or Apache-2.0, at your choice; taken under Apache-2.0. In every shipped game.
 
+### Motion-Matching 57b7250
+
+The numbers of a moment, the search by boxes, the springs, the fading of jumps and how the mesh is held near the character in `crates/engine/src/animation/matching.rs` are after `database.h`, `spring.h` and `controller.cpp` of https://github.com/orangeduck/Motion-Matching, under the MIT licence. Nothing of its data is here. In every shipped game.
+
+> Copyright (c) 2021 Daniel Holden
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ### Fira Sans
 
 `crates/engine/fonts`, regular and bold, as in `bevy_feathers` 0.20.1, from https://github.com/mozilla/Fira. SIL Open Font License 1.1, in [its directory](crates/engine/fonts/LICENSE). Copyright 2012-2015, The Mozilla Foundation and Telefonica S.A. In every shipped game.

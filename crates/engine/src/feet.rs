@@ -2,6 +2,8 @@
 //! lowest foot has to, and the legs bend until each foot is on its ground, turned to the slope. The pose that the animation
 //! gave comes back before the next one, so that nothing adds up, and `Footing` holds all that goes on from tick to tick.
 
+use std::collections::BTreeMap;
+
 use avian3d::prelude::{
     LinearVelocity, PhysicsSystems, RigidBody, Sensor, SpatialQuery, SpatialQueryFilter,
 };
@@ -11,7 +13,7 @@ use bevy::prelude::*;
 use locus_protocol::{Components, Id};
 use serde::Deserialize;
 
-use crate::animation::{ease, play};
+use crate::animation::{AnimationState, ease, play};
 use crate::bones::{self, Found};
 use crate::cameras::place;
 use crate::character::{self, Stance};
@@ -98,6 +100,8 @@ impl Default for Foothold {
 /// held there up to this far away, in metres.
 const STILL: f32 = 0.4;
 const HOLD: f32 = 0.1;
+/// The same for a foot of which motion matching knows that it is down: there the mesh goes its own way for longer.
+const LOCK: f32 = 0.2;
 
 /// How a foothold follows the ground: by this much of what is left, or at least as fast as this, in metres and radians a
 /// second. A foot that comes over an edge goes there and does not jump.
@@ -200,6 +204,40 @@ pub fn remember(world: &mut World, entity: Entity, bones: &[Entity]) {
     world.entity_mut(entity).insert(Unbent(kept));
 }
 
+/// By entity what `remember` was told of its bones: where, how turned and how large they were.
+pub type Kept = BTreeMap<Id, Vec<(Id, (Vec3, Quat, Vec3))>>;
+
+/// For a saved game, whose bones are saved as they are shown. A loaded one would else add to that.
+pub fn keep(world: &mut World) -> Kept {
+    let mut bent = world.query::<(&SceneId, &Unbent)>();
+    let id = |entity| world.get::<SceneId>(entity).map(|id| id.0);
+    let keep = |(bone, place): &(Entity, Transform)| {
+        Some((id(*bone)?, (place.translation, place.rotation, place.scale)))
+    };
+    (bent.iter(world))
+        .map(|(id, Unbent(bones))| (id.0, bones.iter().filter_map(keep).collect()))
+        .collect()
+}
+
+pub fn go_on(world: &mut World, kept: Kept) {
+    for (id, bones) in kept {
+        let bones = bones
+            .into_iter()
+            .filter_map(|(bone, (translation, rotation, scale))| {
+                let place = Transform {
+                    translation,
+                    rotation,
+                    scale,
+                };
+                Some((bones::wake(world, bone)?, place))
+            });
+        let bones = Unbent(bones.collect());
+        if let Some(entity) = world.resource::<Ids>().whole(id) {
+            world.entity_mut(entity).insert(bones);
+        }
+    }
+}
+
 fn straighten(world: &mut World) {
     let mut bent = world.query_filtered::<Entity, With<Unbent>>();
     let bent: Vec<Entity> = bent.iter(world).collect();
@@ -223,6 +261,9 @@ pub fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
         let nodes = model::live_nodes(world, id, entity);
         let node = |name: &String| nodes.get(&model::key(name)).copied();
         let legs = legs(&feet, |bone| nodes.contains_key(&model::key(bone)));
+        let state = world.get::<AnimationState>(entity);
+        let down = legs.iter().map(|leg| state?.is_down(&leg.foot));
+        let down: Vec<Option<bool>> = down.collect();
         let legs = legs.iter().map(|leg| {
             let [thigh, shin, foot] = leg.bones().map(node);
             Some([thigh?, shin?, foot?])
@@ -263,10 +304,10 @@ pub fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
         // Farther than that it was put somewhere else.
         let rise = if rise.abs() < feet.reach { rise } else { 0.0 };
         hips = (hips - rise).clamp(-feet.reach, feet.reach);
-        for (foothold, [.., foot]) in footing.iter_mut().zip(&legs) {
+        for ((foothold, [.., foot]), down) in footing.iter_mut().zip(&legs).zip(down) {
             foothold.height = (foothold.height - rise).clamp(-feet.reach, feet.reach);
             let ankle = place(world, *foot).translation().xz();
-            foothold.hold(ankle, rides.xz(), step, stands);
+            foothold.hold(ankle, rides.xz(), step, stands, down);
             let ground = match stands {
                 true => ground(world, space, entity, &feet, base, *foot, foothold.held),
                 false => Foothold::default(),
@@ -318,11 +359,17 @@ pub fn plant(world: &mut World, space: &mut SystemState<SpatialQuery>) {
 }
 
 impl Foothold {
-    fn hold(&mut self, place: Vec2, rides: Vec2, seconds: f32, stands: bool) {
+    /// `down` is what is known of the foot. Else how fast it goes tells whether it is down.
+    fn hold(&mut self, place: Vec2, rides: Vec2, seconds: f32, stands: bool, down: Option<bool>) {
         let went = place - self.place - rides;
         self.place = place;
-        self.held = match stands && went.length() < STILL * seconds {
-            true => (self.held - went).clamp_length_max(HOLD),
+        let (is_down, most) = match down {
+            // One that goes farther in a tick was put somewhere else.
+            Some(down) => (down && went.length() < LOCK, LOCK),
+            None => (went.length() < STILL * seconds, HOLD),
+        };
+        self.held = match stands && is_down {
+            true => (self.held - went).clamp_length_max(most),
             false => self.held * (1.0 - SHARE),
         };
     }

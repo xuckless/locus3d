@@ -71,7 +71,8 @@ pub const PERSON: [(&str, &str, [f32; 3], [f32; 3]); 11] = [
     ),
 ];
 
-pub fn person() -> Vec<u8> {
+/// Each bone with the name of the one above it, where it is and how it is turned in the model; those above come first.
+pub fn bones() -> Vec<(String, String, Vec3, Quat)> {
     let mut bones: Vec<(String, String, Vec3, Quat)> = Vec::new();
     for (side, way) in [(".L", 1.0), (".R", -1.0)] {
         for (name, above, at, along) in PERSON {
@@ -84,7 +85,11 @@ pub fn person() -> Vec<u8> {
             }
         }
     }
-    let nodes: Vec<Value> = (bones.iter())
+    bones
+}
+
+pub fn nodes(bones: &[(String, String, Vec3, Quat)]) -> Value {
+    let nodes = (bones.iter())
         .map(|(name, above, at, turn)| {
             let up = bones.iter().find(|bone| bone.0 == *above);
             let (from, base) = up.map_or((Vec3::ZERO, Quat::IDENTITY), |up| (up.2, up.3));
@@ -98,6 +103,13 @@ pub fn person() -> Vec<u8> {
             })
         })
         .collect();
-    let joints: Vec<usize> = (0..nodes.len()).collect();
-    glb(json!(nodes), json!({"skins": [{"joints": joints}]}))
+    Value::Array(nodes)
+}
+
+// Not every test takes it without actions.
+#[allow(dead_code)]
+pub fn person() -> Vec<u8> {
+    let bones = bones();
+    let joints: Vec<usize> = (0..bones.len()).collect();
+    glb(nodes(&bones), json!({"skins": [{"joints": joints}]}))
 }

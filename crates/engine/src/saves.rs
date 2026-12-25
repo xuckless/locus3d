@@ -24,7 +24,7 @@ use crate::mode::{self, Game, Order};
 use crate::scene::{self, SceneFile, file_error, write_whole};
 use crate::script::{self, Project, own_files};
 use crate::signal::{self, Call};
-use crate::{action, effect, instance, mind, server, sound};
+use crate::{action, effect, feet, instance, mind, server, sound};
 
 /// Of the format. It grows when an older engine can't read what this one writes. That a component got a field, or is gone,
 /// is no reason: each is checked as one from a command is.
@@ -91,6 +91,9 @@ struct Save {
     /// Those that a language model has not answered yet, by whom it speaks for.
     questions: BTreeMap<Id, Question>,
     sounds: sound::Kept,
+    /// Bones as they were before feet and the like moved them.
+    #[serde(default)]
+    unbent: feet::Kept,
     /// What scripts gave, by entity.
     scripts: BTreeMap<Id, Value>,
 }
@@ -399,6 +402,7 @@ pub fn save(world: &mut World, name: &str, about: Value) -> Result<(), CommandEr
         }
     }
     let [before, now] = differing(world).map_err(CommandError::File)?;
+    let unbent = feet::keep(world);
     let ids = world.resource::<Ids>();
     let made = world.resource::<instance::Templates>().place(
         &edit::read_all(world),
@@ -423,6 +427,7 @@ pub fn save(world: &mut World, name: &str, about: Value) -> Result<(), CommandEr
         calls: signal::to_come(world),
         questions: mind::open(world),
         sounds: sound::keep(world),
+        unbent,
         scripts,
     };
     let game = serde_json::to_vec(&save).map_err(|error| CommandError::File(error.to_string()))?;
@@ -489,6 +494,7 @@ pub fn load(world: &mut World, name: &str) -> Result<(), CommandError> {
     signal::resume(world, save.touching, save.calls);
     mind::ask_again(world, save.questions);
     sound::go_on(world, save.sounds);
+    feet::go_on(world, save.unbent);
     world.resource_mut::<Kept>().0 = save.scripts;
     Ok(())
 }
