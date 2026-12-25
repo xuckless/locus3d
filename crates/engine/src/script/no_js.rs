@@ -16,10 +16,10 @@ pub enum JsProgram {}
 
 impl JsProgram {
     pub fn start(_: &Path, _: &str, _: &str, _: &mut Sources) -> Result<Self, Failure> {
-        Err(unplaced(
-            "TypeScript and JavaScript do not run on Android yet; a script in Rust does",
+        Err(
+            unplaced("TypeScript and JavaScript do not run on Android yet; a script in Rust does")
+                .into(),
         )
-        .into())
     }
 }
 

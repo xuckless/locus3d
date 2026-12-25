@@ -269,9 +269,7 @@ impl JsProgram {
                     library.evaluate(scope)?;
                     let pass = export(scope, library, "__pass")?;
                     let mut modules = Modules::default();
-                    modules
-                        .0
-                        .push((MODULE.into(), Global::new(scope, library)));
+                    modules.0.push((MODULE.into(), Global::new(scope, library)));
 
                     let module = compile(scope, path, source)?;
                     modules.0.push((path.into(), Global::new(scope, module)));

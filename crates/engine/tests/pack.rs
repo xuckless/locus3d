@@ -18,8 +18,8 @@ use locus_engine::pack::{cook, pack};
 use locus_engine::player::Game;
 use locus_engine::script::Project;
 use locus_engine::{Screen, pack};
-use model::{glb, put};
 use locus_protocol::{Reply, ScriptState};
+use model::{glb, put};
 use serde_json::{Value, json};
 
 fn open(files: &Path) -> Engine {

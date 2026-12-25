@@ -8,9 +8,9 @@ use locus_protocol::{Level, ScriptError};
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Config, Engine, Store, Trap, WasmBacktrace, WasmBacktraceDetails};
 
-use super::{Failure, Program};
 use super::host::{Host, Script};
 use super::watchdog::{BUDGET, Watchdog};
+use super::{Failure, Program};
 use crate::signal::Call;
 use serde_json::Value;
 

@@ -6,11 +6,11 @@ use std::path::Path;
 use locus_protocol::ScriptError;
 use wasmtime::component::Component;
 
-use super::{Failure, Program, Sources};
 #[cfg(feature = "tools")]
 use super::compile;
 use super::js::JsProgram;
 use super::wasm::{self, Wasm, WasmProgram};
+use super::{Failure, Program, Sources};
 
 /// A compiled script, ready to start as often as needed.
 pub enum Artifact {

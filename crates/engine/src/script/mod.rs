@@ -370,7 +370,9 @@ fn refresh(world: &mut World) {
             // Comparing whole files is exact, and cheap for the few and small ones that scripts are.
             if let Build::Done(_) = file.build {
                 let now = file.source.keys();
-                let now: Sources = now.map(|used| (used.clone(), read(&project, used))).collect();
+                let now: Sources = now
+                    .map(|used| (used.clone(), read(&project, used)))
+                    .collect();
                 if now != file.seen.0 {
                     file.seen = (now, frame);
                 } else if now != file.source && frame != file.seen.1 {

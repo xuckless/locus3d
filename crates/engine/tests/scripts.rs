@@ -561,7 +561,12 @@ export function tick(mine: Id[]): void {
             (2, 14),
             "",
         ),
-        ("data/pace.json", "{\n  \"step\": }", (2, 11), "expected value"),
+        (
+            "data/pace.json",
+            "{\n  \"step\": }",
+            (2, 11),
+            "expected value",
+        ),
     ];
     for (file, broken, (line, column), part) in rows {
         game.write("scripts/shared/rules.ts", &rules(1));
