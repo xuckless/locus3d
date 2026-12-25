@@ -50,6 +50,12 @@ const SIGHT: f32 = 12.0;
 const SAME: f32 = 0.5;
 /// One that is pushed so far from where it arrived goes back. In metres.
 const AWAY: f32 = 1.0;
+/// Slower than this, in metres a second, one that has nowhere to go stands.
+const STILL: f32 = 0.1;
+/// Between a walker and one that stands, as it goes round. In metres.
+const BESIDE: f32 = 0.05;
+/// So near one that stands where nobody gets by, it waits. In metres.
+const BEFORE: f32 = 0.3;
 /// Ticks between two searches for one goal that moves.
 pub const PATIENCE: u64 = 15;
 /// Ticks between two looks for a shorter way nearby.
@@ -70,7 +76,7 @@ const TOO_LONG: u64 = 600;
 
 /// Walks by itself: finds its way over a `Navmesh` that fits its size, and goes around others. It sets the `Steer` of its
 /// `Character` while it has a goal. Its signals: "arrived"; "lost", when no way leads there and it stands as near as one
-/// gets; "blocked", when something holds it up.
+/// gets; "blocked", when something holds it up, and when it waits for one that stands, whom its `Route` names.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
 #[type_path = "locus"]
@@ -117,6 +123,8 @@ pub struct Route {
     pub metres: f32,
     /// The entity with the `NavLink` that it is on or waits at.
     pub link: Option<u64>,
+    /// Who stands where it wants to go, or where there is no way round, so that it waits.
+    pub blocked: Option<u64>,
 }
 
 #[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -236,6 +244,8 @@ struct Body {
     height: f32,
     speed: f32,
     stands: bool,
+    /// It stays where it is: others go round it, as it does not make room.
+    still: bool,
     /// The goal at which it has arrived.
     rests: Option<Vec3>,
     waits: Option<Wait>,
@@ -386,6 +396,11 @@ fn gather(world: &mut World, crowd: &mut Crowd, all: &Navmeshes, zero: &Origin) 
                 false => character.speed,
             },
             stands: stance.ground.is_some(),
+            still: stance.velocity.with_y(0.0).length() < STILL
+                && route.is_none_or(|route| {
+                    use RouteState::*;
+                    matches!(route.state, Idle | Arrived | Lost) || route.blocked.is_some()
+                }),
             rests: in_state(&[RouteState::Arrived]).and_then(|memory| {
                 let made = all.all.get(&memory.mesh)?;
                 Some(memory.goal + made.offset(zero))
@@ -704,6 +719,7 @@ impl<'a> Mind<'a> {
         let Some(mut memory) = job.memory.take() else {
             return;
         };
+        let waited = job.route.blocked.take();
         // One that comes down from a link walks on in this very tick.
         if matches!(job.route.state, RouteState::Walking | RouteState::Crossing) {
             self.see(job, bodies, by_x);
@@ -719,6 +735,9 @@ impl<'a> Mind<'a> {
             Vec3::ZERO
         });
         memory.wanted = wanted;
+        if waited.is_none() && job.route.blocked.is_some() {
+            job.tells.push("blocked");
+        }
         if job.route.state == RouteState::Walking && body.stands && job.steer == Order::Go {
             job.velocity = self.avoid(&memory, &body, wanted).unwrap_or(wanted);
         } else {
@@ -920,6 +939,14 @@ impl<'a> Mind<'a> {
         let mut wanted = ahead.normalize_or_zero() * speed * part;
         if !self.near.is_empty() {
             wanted = self.keep_apart(body, wanted, speed);
+            wanted = match self.round(job, body, made, wanted) {
+                Ok(velocity) => velocity,
+                Err(who) => {
+                    job.route.blocked = Some(who.0);
+                    memory.mark = (body.feet, now);
+                    Vec3::ZERO
+                }
+            };
             let moved = Vec3::from(memory.walls.center()).distance_squared(at);
             let range = body.radius * SIGHT / 2.0;
             // Before the first time its middle is as far away as numbers go.
@@ -930,6 +957,62 @@ impl<'a> Mind<'a> {
             }
         }
         Ok(wanted)
+    }
+
+    /// Past one that stands in the way: along the tangent, on the side where there is ground. The id of that one if it
+    /// can't get by and is at it.
+    fn round(&self, job: &Job, body: &Body, made: &Made, wanted: Vec3) -> Result<Vec3, Id> {
+        let way = wanted.normalize_or_zero();
+        let to_next = job
+            .next
+            .map_or(0.0, |next| next.xz().distance(body.feet.xz()));
+        let goal = job.goal().map_or(body.feet, |(goal, _)| goal);
+        let near = job.goal().map_or(0.0, |(_, near)| near);
+        // One that it follows, or that has arrived where it goes, is not in the way.
+        let stands = |other: &Body| {
+            other.still
+                && job.navigator.goal != Goal::Entity(other.id.0)
+                && other.rests.is_none_or(|rests| rests.distance(goal) >= SAME)
+        };
+        let clear = |other: &Body| other.radius + body.radius + BESIDE;
+        let in_the_way = self.near.iter().find(|(_, other)| {
+            let to = (other.feet - body.feet).with_y(0.0);
+            let along = to.dot(way);
+            let beside = to.cross(way).y.abs();
+            stands(other) && along > 0.0 && along < to_next + clear(other) && beside < clear(other)
+        });
+        let Some((_, other)) = in_the_way else {
+            return Ok(wanted);
+        };
+        let to = (other.feet - body.feet).with_y(0.0);
+        let far = to.length();
+        let toward = to.normalize_or(way);
+        let left = Vec3::new(toward.z, 0.0, -toward.x);
+        // The side that it is on already, and the left one when it comes straight at it.
+        let first = if way.dot(left) < -0.01 { -1.0 } else { 1.0 };
+        let room = |side: &f32| {
+            let beside = other.feet + left * *side * clear(other);
+            let free = |third: &(f32, Body)| {
+                let third = &third.1;
+                third.id == other.id
+                    || !stands(third)
+                    || third.feet.xz().distance(beside.xz()) >= clear(third)
+            };
+            let ground = self.all.near(made, beside);
+            ground.is_some_and(|(_, on)| Vec3::from(on).xz().distance(beside.xz()) < BESIDE)
+                && self.near.iter().all(free)
+        };
+        // Where the goal is taken, going round leads nowhere.
+        let taken = goal.xz().distance(other.feet.xz()) + near < other.radius + body.radius;
+        match [first, -first].into_iter().find(room) {
+            Some(side) if !taken => {
+                // At least a quarter turn when they touch.
+                let turn = (clear(other) / far.max(clear(other))).asin();
+                Ok(Quat::from_rotation_y(side * turn) * toward * wanted.length())
+            }
+            _ if far < clear(other) + BEFORE => Err(other.id),
+            _ => Ok(wanted),
+        }
     }
 
     /// At the beginning of a link.
@@ -967,7 +1050,7 @@ impl<'a> Mind<'a> {
         let away = self
             .near
             .iter()
-            .filter(|(far, _)| *far > 1e-5)
+            .filter(|(far, other)| !other.still && *far > 1e-5)
             .map(|(far, other)| {
                 let part = 1.0 - far / (range * range);
                 (body.feet - other.feet).with_y(0.0) * WEIGHT * part / far.sqrt()
@@ -978,11 +1061,13 @@ impl<'a> Mind<'a> {
 
     /// The velocity nearest to the wanted one that runs into nobody.
     fn avoid(&mut self, memory: &Memory, body: &Body, wanted: Vec3) -> Result<Vec3, Error> {
-        if self.near.is_empty() || wanted == Vec3::ZERO {
+        // Those that stand are gone round, not sampled for: among walls that leaves nothing but to crawl.
+        let moving = || self.near.iter().filter(|(_, other)| !other.still);
+        if moving().next().is_none() || wanted == Vec3::ZERO {
             return Ok(wanted);
         }
         self.avoidance.reset();
-        for (_, other) in &self.near {
+        for (_, other) in moving() {
             (self.avoidance).add_circle(
                 other.feet.into(),
                 other.radius,

@@ -251,6 +251,10 @@ impl Plan {
         config.walkable_height = height;
         config.walkable_radius = radius;
         config.walkable_climb = step_height.max(fine);
+        // Recast's filter of ledges also refuses ground whose neighbors are more than one climb from each other, as the steps
+        // before and behind one are: stairs would need twice the step_height. No way leads down a ledge without it either,
+        // as squares join only within the climb, and the radius keeps walkers off the edge.
+        config.filter_ledge = false;
         config
     }
 

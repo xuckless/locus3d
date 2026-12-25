@@ -135,6 +135,67 @@ fn it_walks_around_what_is_in_the_way() {
 }
 
 #[test]
+fn it_goes_round_one_that_stands_or_waits_for_it() {
+    // Where the other stands, half the width of a corridor around the way or 0 for open ground, and whether one gets by.
+    let rows = [
+        ([0.0, 3.0], 0.0, true),
+        ([0.0, 3.5], 0.0, true),
+        ([0.0, 3.0], 1.2, true),
+        ([0.0, 3.3], 0.9, true),
+        // Beside the goal, which leaves room.
+        ([6.0, 3.7], 0.0, true),
+        ([0.0, 3.0], 0.9, false),
+        ([0.0, 3.0], 0.75, false),
+        // On the goal.
+        ([6.0, 3.0], 0.0, false),
+    ];
+    for ([x, z], half, passes) in rows {
+        let what = format!("{x} {z} {half}");
+        let mut stage = Stage::new();
+        if half > 0.0 {
+            for side in [-1.0, 1.0] {
+                let wall = [0.0, 1.5, 3.0 + side * (half + 0.2)];
+                stage.engine.spawn(slab([10.0, 3.0, 0.4], wall));
+            }
+        }
+        let other = stage.engine.spawn(json!({
+            "Character": {},
+            "Solid": {"Of": {"Capsule": {"radius": 0.3, "length": 1.2}}},
+            "Transform": {"translation": [x, FEET, z]},
+        }));
+        let who = stage.walker([-6.0, 0.0, 3.0], json!({"Place": [6.0, 0.0, 3.0]}));
+        stage.engine.call(json!({"do": "pause"}));
+        stage.step(10);
+        let mut last = stage.feet(who);
+        // Ten ticks at a time, so long as it walks on at no less than 2 metres a second.
+        for _ in 0..30 {
+            stage.step(10);
+            let now = stage.feet(who);
+            if far(now, last) < 2.0 / 6.0 {
+                break;
+            }
+            last = now;
+        }
+        stage.step(120);
+        let route = stage.engine.get(who).components["Route"].clone();
+        let heard = stage.heard();
+        if passes {
+            assert_eq!(route["state"], "Arrived", "{what}: {:?}", stage.feet(who));
+            assert!(!heard.contains("blocked"), "{what}: {heard}");
+            continue;
+        }
+        assert_eq!(route["blocked"], json!(other.0), "{what}: {route}");
+        assert_eq!(heard.matches("blocked").count(), 1, "{what}: {heard}");
+        let stands = stage.feet(who);
+        stage.step(30);
+        assert_eq!(stage.feet(who), stands, "{what}");
+        stage.set(other, "Transform", "translation.z", json!(8));
+        stage.set(other, "Transform", "translation.x", json!(-9));
+        stage.until(who, "Arrived");
+    }
+}
+
+#[test]
 fn it_goes_as_near_as_it_gets() {
     let mut stage = Stage::new();
     // On the other side of the gap.
@@ -411,8 +472,8 @@ fn it_goes_on_when_the_zero_moves() {
             .resource::<locus_engine::origin::Origin>()
             .0;
         assert!(origin.x > 0.0, "it did move");
-        // Three on the way around the wall, and the goal, each the same to the last digit from both zeros.
-        assert_eq!(next.len(), 4, "{next:?}");
+        // Four on the way around the wall, and the goal, each the same to the last digit from both zeros.
+        assert_eq!(next.len(), 5, "{next:?}");
         all
     };
     assert!(run() == run(), "it repeats");

@@ -12,6 +12,7 @@ use bevy::core_pipeline::prepass::{
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::image::ImageSampler;
 use bevy::light::atmosphere::ScatteringMedium;
+use bevy::light::cluster::GlobalClusterSettings;
 use bevy::light::{
     Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfigBuilder,
     DirectionalLightShadowMap, EnvironmentMapLight, GeneratedEnvironmentMapLight,
@@ -282,7 +283,24 @@ struct Dome {
     halves: [Vec3; 2],
 }
 
+/// Room in the two lists that say which lights reach which part of a view. What has no room is dark there, in rectangles
+/// with hard edges, until Bevy has grown the list some frames later, and every new camera, as that of a screenshot, begins
+/// over. Bevy's own 1024 and 65536 are full with 40 lamps of the default range in a corridor; these hold some 400, at 8 MB
+/// of video memory a view, and Bevy says in the log when even they are too small.
+const LIGHT_SLICES: usize = 1 << 14;
+const LIGHT_INDICES: usize = 1 << 21;
+
+fn make_room_for_lights(settings: Option<ResMut<GlobalClusterSettings>>) {
+    if let Some(mut settings) = settings
+        && let Some(lists) = &mut settings.gpu_clustering
+    {
+        lists.initial_z_slice_list_capacity = LIGHT_SLICES;
+        lists.initial_index_list_capacity = LIGHT_INDICES;
+    }
+}
+
 pub fn plugin(app: &mut App) {
+    app.add_systems(Startup, make_room_for_lights);
     // The sky is the light from all sides.
     app.insert_resource(GlobalAmbientLight::NONE)
         .insert_resource(DirectionalLightShadowMap {
