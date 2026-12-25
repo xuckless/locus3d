@@ -8,9 +8,9 @@ use locus_protocol::{Level, ScriptError};
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Config, Engine, Store, Trap, WasmBacktrace, WasmBacktraceDetails};
 
-use super::Program;
 use super::host::{Host, Script};
 use super::watchdog::{BUDGET, Watchdog};
+use super::{Failure, Program};
 use crate::signal::Call;
 use serde_json::Value;
 
@@ -114,7 +114,7 @@ impl WasmProgram {
         &mut self,
         world: &mut World,
         call: impl FnOnce(&Script, &mut Store<Host>) -> wasmtime::Result<T>,
-    ) -> Result<T, ScriptError> {
+    ) -> Result<T, Failure> {
         self.store.data_mut().enter(world);
         let result = watched(&self.watchdog, &mut self.store, |store| {
             call(&self.script, store)
@@ -127,13 +127,13 @@ impl WasmProgram {
             let last = host
                 .said
                 .pop_if(|(level, _)| panic && *level == Level::Error);
-            described(&self.path, &error, last.map(|(_, text)| text))
+            described(&self.path, &error, last.map(|(_, text)| text)).into()
         })
     }
 }
 
 impl Program for WasmProgram {
-    fn tick(&mut self, world: &mut World, mine: &[u64], dt: f32) -> Result<(), ScriptError> {
+    fn tick(&mut self, world: &mut World, mine: &[u64], dt: f32) -> Result<(), Failure> {
         self.run(world, |script, store| script.call_tick(store, mine, dt))
     }
 
@@ -141,7 +141,7 @@ impl Program for WasmProgram {
         &self.functions
     }
 
-    fn receive(&mut self, world: &mut World, call: &Call) -> Result<Value, ScriptError> {
+    fn receive(&mut self, world: &mut World, call: &Call) -> Result<Value, Failure> {
         let answer = self.run(world, |script, store| {
             let (target, from) = (call.target.0, call.from.0);
             script.call_receive(store, &call.function, target, &call.data, from)

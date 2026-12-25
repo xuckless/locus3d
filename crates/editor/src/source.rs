@@ -9,7 +9,7 @@ use std::{
     thread,
 };
 
-use locus_protocol::{Log, ScriptError};
+use locus_protocol::{Level, Log, ScriptError};
 
 use crate::files::Kind;
 
@@ -74,8 +74,13 @@ impl Spot {
         ) {
             return None;
         }
-        let place = (log.text.strip_prefix(&log.from))
-            .and_then(|rest| rest.strip_prefix(':'))
+        // That of a file which a script imports names it, and not the script.
+        let named = (log.text.split_once(':')).map(|(word, _)| PathBuf::from(word));
+        let named =
+            named.filter(|named| log.level == Level::Error && Kind::of(named) == Kind::Script);
+        let file = named.unwrap_or(file);
+        let place = (file.to_str())
+            .and_then(|from| log.text.strip_prefix(from)?.strip_prefix(':'))
             .unwrap_or_default();
         let mut numbers = place.split(':').map_while(|word| word.parse().ok());
         Some(Self {
@@ -144,7 +149,6 @@ pub fn open(project: &Path, place: &Spot) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use locus_protocol::Level;
 
     #[test]
     fn a_line_of_the_log_names_its_place() {

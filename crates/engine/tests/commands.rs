@@ -1592,3 +1592,24 @@ fn a_click_chooses_and_a_drag_of_the_gizmo_is_one_edit() {
     engine.button(ButtonState::Released);
     assert_eq!(engine.status().selected, []);
 }
+
+#[test]
+fn save_makes_the_directories_that_are_missing_in_the_project_only() {
+    let (project, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut engine = furnished();
+    engine.0.insert_resource(Project(project.path().into()));
+    let rows = [
+        (project.path().join("scenes/rooms/x.bsn"), true),
+        (elsewhere.path().join("new/x.bsn"), false),
+        (project.path().join("../outside_the_project/x.bsn"), false),
+    ];
+    for (path, saves) in rows {
+        let save = json!({"do": "save", "path": path});
+        if saves {
+            engine.call(save);
+        } else {
+            engine.refused(save);
+        }
+        assert_eq!(path.exists(), saves, "{path:?}");
+    }
+}

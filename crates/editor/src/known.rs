@@ -275,7 +275,7 @@ impl Known {
         let scripts = self.scripts.iter().filter_map(|script| {
             Some(Wrong {
                 component: "Script",
-                file: script.file.clone(),
+                file: script.at.as_ref().unwrap_or(&script.file).clone(),
                 entities: &script.entities,
                 error: script.error.as_ref()?,
                 runs: script.state == ScriptState::Running,
