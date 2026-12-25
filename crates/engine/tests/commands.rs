@@ -145,6 +145,10 @@ fn every_command_in_every_mode() {
         (json!({"do": "play"}), ALWAYS),
         (json!({"do": "pause"}), ALWAYS),
         (json!({"do": "step", "ticks": 1}), [false, false, true]),
+        (
+            json!({"do": "film", "id": 0, "path": dir.path().join("film"), "ticks": 1, "views": []}),
+            [false, false, true],
+        ),
         (json!({"do": "hold", "keys": ["KeyW"]}), ALWAYS),
         (json!({"do": "actions"}), ALWAYS),
         (

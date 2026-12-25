@@ -95,6 +95,7 @@ pub fn absolute(mut command: Command) -> Result<Command, String> {
     let path = match &mut command {
         Command::Open { path }
         | Command::Screenshot { path, .. }
+        | Command::Film { path, .. }
         | Command::Record { path }
         | Command::Replay { path, .. } => Some(path),
         Command::Save { path } => path.as_mut(),
@@ -133,6 +134,10 @@ mod tests {
             (
                 json!({"do": "screenshot", "path": "s.png"}),
                 json!(here.join("s.png")),
+            ),
+            (
+                json!({"do": "film", "id": 1, "path": "walk", "ticks": 60}),
+                json!(here.join("walk")),
             ),
             // A field's path inside a component is not a file.
             (

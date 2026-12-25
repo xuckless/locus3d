@@ -35,6 +35,10 @@ const PER_TICK: Duration = Duration::from_millis(100);
 fn limit(command: &Command) -> Duration {
     match command {
         Command::Step { ticks } => ANSWER + PER_TICK * *ticks,
+        // Each picture is a frame or two.
+        Command::Film { ticks, views, .. } => {
+            ANSWER + PER_TICK * ticks.saturating_mul(1 + views.len() as u32)
+        }
         // It says only in its file how long it is: up to an hour of the game.
         Command::Replay { watch: false, .. } => ANSWER + PER_TICK * 216_000,
         _ => ANSWER,

@@ -80,7 +80,7 @@ impl Sight {
         }
     }
 
-    fn clip_from_world(&self) -> Mat4 {
+    pub fn clip_from_world(&self) -> Mat4 {
         self.projection.get_clip_from_view() * self.pose.compute_affine().inverse()
     }
 
@@ -150,7 +150,7 @@ fn corners(aabb: &Aabb, place: &Affine3A) -> [Vec3; 8] {
 }
 
 /// The least and the greatest of the points' coordinates.
-fn span(points: &[Vec3]) -> (Vec3, Vec3) {
+pub fn span(points: &[Vec3]) -> (Vec3, Vec3) {
     (points.iter()).fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(min, max), point| {
         (min.min(*point), max.max(*point))
     })

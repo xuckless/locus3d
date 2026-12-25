@@ -7,7 +7,7 @@
 //! |---|---|---|---|
 //! | Play | starts the game | nothing | goes on |
 //! | Pause | starts the game, held before its first tick | holds it | nothing |
-//! | Step | refused | refused | runs the ticks |
+//! | Step, Film | refused | refused | runs the ticks |
 //! | Stop | nothing | ends the game, scene back | ends the game, scene back |
 //! | Undo, Redo, NewScene, Open, Pose, Seek, Key, Sculpt, SetMaterial | yes | refused | refused |
 //! | edits | history | not history, gone at Stop | not history, gone at Stop |
