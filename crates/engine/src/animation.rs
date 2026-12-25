@@ -592,6 +592,8 @@ struct Done {
     heard: Vec<(String, String)>,
     /// Actions that the model does not have.
     missing: Vec<String>,
+    /// Those that move the mesh away from a Character that walks by itself.
+    astray: Vec<String>,
     /// How its root motion moves and turns the entity.
     moves: Option<(Vec3, f32)>,
 }
@@ -686,6 +688,7 @@ impl Job {
             graph: graph.clone(),
             heard: Vec::new(),
             missing: Vec::new(),
+            astray: Vec::new(),
             moves: None,
         };
         let mut shifts = std::mem::take(&mut self.rig.shifts);
@@ -719,6 +722,12 @@ impl Job {
         };
         for action in done.missing {
             error!("the model of entity {} has no animation {action:?}", id.0);
+        }
+        for action in done.astray {
+            error!(
+                "the animation {action:?} of entity {} gets on by itself, and so does the Character that it is on: the body runs ahead and jumps back each time it begins again. Give its state \"root_motion\": \"Told\", or \"Entity\" for the animation to walk the Character",
+                id.0
+            );
         }
         if let Some((way, turn)) = done.moves {
             go(world, entity, &done.state, way, turn);
@@ -799,6 +808,7 @@ fn advance(
         graph,
         heard,
         missing: unknown,
+        astray,
         moves: goes,
     } = done;
     now.layers
@@ -943,6 +953,22 @@ fn advance(
                 clips.iter().all(|clip| clip.about.name != *action)
             });
             unknown.extend(missing.map(str::to_owned));
+            if state.root_motion == RootMotion::Mesh
+                && state.looped
+                && character::above(world, entity).is_some()
+            {
+                /// In metres: more than a body sways on the spot.
+                const FAR: f32 = 0.3;
+                let clips = world.resource::<Templates>().clips(file);
+                let clips = clips.into_iter().flatten();
+                let far = clips
+                    .filter(|clip| state.names().any(|action| action == clip.about.name))
+                    .filter(|clip| {
+                        let root = root(world, entity, nodes, clip);
+                        root.is_some_and(|root| root.way(1.0).translation.xz().length() > FAR)
+                    });
+                astray.extend(far.map(|clip| clip.about.name.clone()));
+            }
             let in_step = transition.is_some_and(|transition| transition.in_step);
             let mut next = Playing {
                 state: state.name.clone(),

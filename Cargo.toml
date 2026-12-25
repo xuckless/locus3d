@@ -100,10 +100,14 @@ codegen-units = 1
 lto = "thin"
 strip = true
 
+# What a debugger needs made each program 3.7 GB, and there is one for every test: linking a few at once kept the disk busy for
+# a quarter of an hour. Lines of our own code are enough for a panic to say where it was.
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
 
 [patch.crates-io]
 # For Firewheel: the crate of this name is MPL-2.0.

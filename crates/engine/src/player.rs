@@ -127,6 +127,24 @@ fn order(inbox: &Inbox, command: Command) {
     inbox.push(ENGINE, command, None, answer);
 }
 
+/// With `LOCUS_FRAMES=1`: says each second how many frames there were, how long the longest took, and how many ticks ran. A
+/// game that stutters shows it in the longest, not in the count.
+pub fn count_frames(
+    time: Res<Time<Real>>,
+    game: Res<Running>,
+    mut seen: Local<(u32, Duration, Duration, u64)>,
+) {
+    let (frames, longest, since, tick) = &mut *seen;
+    *frames += 1;
+    *longest = time.delta().max(*longest);
+    *since += time.delta();
+    if *since >= Duration::from_secs(1) {
+        let ticks = game.tick().saturating_sub(*tick);
+        info!("{frames} frames, the longest {:.1} ms; {ticks} ticks", longest.as_secs_f32() * 1000.0);
+        *seen = (0, Duration::ZERO, Duration::ZERO, game.tick());
+    }
+}
+
 /// For a scene that is edited in a window: how to play it.
 pub fn offer(app: &mut App) {
     app.add_systems(Update, (tell_mode, begin_by_key));

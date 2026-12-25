@@ -10,7 +10,11 @@ shift
 if grep -qs locus3d.slice /proc/self/cgroup || ! [ -S "${XDG_RUNTIME_DIR:-}/systemd/private" ] || ! command -v systemd-run >/dev/null; then
   exec "$@"
 fi
+# A game that a person plays or edits goes before all else that we run, and is not in the way of the limit for that.
+if [ "${LOCUS_FIRST:-}" = yes ]; then
+  exec systemd-run --user --scope --quiet --collect --slice=locus3dgame.slice -p CPUWeight=1000 -p IOWeight=1000 -p "MemoryMax=${most}G" -p MemorySwapMax=0 "$@"
+fi
 # What everything else on the machine keeps: 9 GB, or half of a small one.
 total=$(awk '/^MemTotal/ { gb = int($2 / 1048576); print (gb > 18 ? gb - 9 : int((gb + 1) / 2)) }' /proc/meminfo)
-systemctl --user set-property --runtime locus3d.slice "MemoryMax=${total}G" MemorySwapMax=0
+systemctl --user set-property --runtime locus3d.slice "MemoryMax=${total}G" MemorySwapMax=0 CPUWeight=20 IOWeight=20
 exec systemd-run --user --scope --quiet --collect --slice=locus3d.slice -p "MemoryMax=${most}G" -p MemorySwapMax=0 "$@"

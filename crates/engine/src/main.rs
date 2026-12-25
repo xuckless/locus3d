@@ -129,6 +129,10 @@ fn cap() {
         return;
     };
     let most = std::env::var("LOCUS_ENGINE_GB").unwrap_or(GB.into());
+    // Somebody sits before it, unless it is one of those without a window.
+    let first = std::env::args().nth(1);
+    let is_seen = first
+        .is_none_or(|arg| !arg.starts_with("--") || ["--play", "--view"].contains(&arg.as_str()));
     let error = process::Command::new("sh")
         .args([
             "-c",
@@ -139,6 +143,7 @@ fn cap() {
         .arg(own)
         .args(std::env::args_os().skip(1))
         .env(DONE, "1")
+        .env("LOCUS_FIRST", if is_seen { "yes" } else { "no" })
         .exec();
     eprintln!("the engine runs without a limit of memory: {error}");
 }
@@ -272,6 +277,9 @@ fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
     if let Run::Preview(path, file) = run {
         preview::draw(&mut app, path, &file);
         return Ok(app);
+    }
+    if std::env::var_os("LOCUS_FRAMES").is_some() {
+        app.add_systems(Update, player::count_frames);
     }
     let inbox = app.world().resource::<Inbox>().clone();
     if let Run::Window = run {
