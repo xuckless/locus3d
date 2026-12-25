@@ -145,7 +145,7 @@ impl Figure {
 }
 
 /// The name that a bone on the other side has: "DEF-hand.L" and "DEF-hand.R", "LeftArm" and "RightArm".
-fn other_side(name: &str) -> String {
+pub fn other_side(name: &str) -> String {
     const SIDES: [(&str, &str); 4] = [("L", "R"), ("l", "r"), ("Left", "Right"), ("left", "right")];
     let swapped = |word: &str| {
         for (left, right) in SIDES {

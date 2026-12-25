@@ -89,6 +89,16 @@ impl Default for Character {
     }
 }
 
+impl Character {
+    /// How fast it goes over the ground at most, in metres a second.
+    pub fn pace(&self, stance: &Stance) -> f32 {
+        match stance.crouching {
+            true => self.crouch_speed,
+            false => self.speed,
+        }
+    }
+}
+
 /// What a `Character` is to do. It stays until it is changed, but for the jump.
 #[derive(Component, Reflect, Clone, Debug, Default)]
 #[reflect(Component, Default)]
@@ -104,6 +114,14 @@ pub struct Steer {
     pub crouch: bool,
     /// On the ground this goes before `go`, for one tick: how the root motion of an animation, or a script, moves it.
     pub drive: Option<Drive>,
+}
+
+impl Steer {
+    /// Which way it is to go in the world, 1 long at full speed.
+    pub fn wish(&self) -> Vec3 {
+        Quat::from_rotation_y(self.heading.to_radians())
+            * vec3(self.go.x, 0.0, -self.go.y).clamp_length_max(1.0)
+    }
 }
 
 /// A way that is given, and not one that it gets to by its own speed.
@@ -424,8 +442,6 @@ struct Contact {
 impl Walker<'_, '_, '_> {
     fn tick(&self, entity: Entity) -> Option<Went> {
         let Character {
-            speed,
-            crouch_speed,
             air_speed,
             acceleration,
             air_acceleration,
@@ -442,8 +458,7 @@ impl Walker<'_, '_, '_> {
         let gravity = -self.world.resource::<Gravity>().0.y;
         let mut place = place(self.world, entity).compute_transform();
         let start = place.translation;
-        let wish = Quat::from_rotation_y(steer.heading.to_radians())
-            * vec3(steer.go.x, 0.0, -steer.go.y).clamp_length_max(1.0);
+        let wish = steer.wish();
 
         let mut at = self.out_of_others(start);
         let ground = stance.ground.take();
@@ -467,11 +482,7 @@ impl Walker<'_, '_, '_> {
         let pushing;
         let footing = match ground {
             Some(ground) if !jumps => {
-                let speed = if stance.crouching {
-                    crouch_speed
-                } else {
-                    speed
-                };
+                let speed = self.settings.pace(&stance);
                 velocity = match drive {
                     Some(drive) => drive.velocity.with_y(0.0),
                     None => (velocity.with_y(0.0)).move_towards(wish * speed, acceleration * TICK),

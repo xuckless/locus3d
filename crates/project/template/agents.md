@@ -204,6 +204,37 @@ The controller is on one entity, `{"Character": {}, "Solid": {"Of": {"Capsule": 
 }
 ```
 
+With captured actions a state can have `matching` in place of `actions`: motion matching. A few times a second the engine looks through every moment of these actions for the one that goes on best from this pose to where the character is about to go, by its `Steer`, and goes on from there. It starts, stops, turns and changes its speed without a transition for it:
+
+```json
+{
+  "parameters": {"air": 0},
+  "character": {"air": "Airborne"},
+  "layers": [{
+    "states": [
+      {"name": "Move", "matching": {
+        "actions": ["Idle", "Walk", "Jog", "Start", "Stop", "TurnLeft"],
+        "loops": ["Idle", "Walk", "Jog"],
+        "mirrored": true,
+        "feet": ["DEF-foot.L", "DEF-foot.R"],
+        "hip": "DEF-spine"
+      }},
+      {"name": "Air", "actions": [{"action": "Fall"}]}
+    ],
+    "transitions": [
+      {"to": "Air", "when": {"air": {"above": 0}}},
+      {"from": "Air", "to": "Move", "when": {"air": {"below": 1}}}
+    ]
+  }]
+}
+```
+
+- Its actions walk away from their place, as they were captured: long ones in which much happens are best. Name those that end as they begin in `loops`. Give it standing, every speed that the character has, starts, stops and turns; what is not there it can't do. With `mirrored` a turn to the left is also one to the right, by the names of the bones (.L and .R, Left and Right). `feet` and `hip` are those of Rigify if they are not given.
+- `goes` says who moves the character. `"Held"`, if nothing is said: its `Steer`, softly, while the mesh goes the way of the actions, at most `leash` (0.15) metres and `leash_angle` (45) degrees from it. `"Steered"`: the same, with the mesh right on it, for a game that has to be exact. `"Animated"`: the actions, as root motion does, which looks best and obeys least. Walls and steps count in all of them. `acceleration` of the `Character` does not: `velocity_halflife` and `turn_halflife` (0.27) are the seconds until half of a new speed or turn is there.
+- It never goes much faster than the fastest action, whatever `speed` says: an action plays up to `stretch` (0.15) faster or slower to keep up. Set the character's `speed` to that of your fastest action. With `"turn_speed": 0` it goes sideways and backwards and looks where a script turns it, if there are actions for that.
+- Put `Feet` beside it: a foot that an action has on the ground is held there until it lifts.
+- What it does: `layers[0].playing[0].matched` in `AnimationState`. `now` is the action, whether it is mirrored, and at how many seconds; `jumps` how often it went elsewhere, `down` which feet stand. Many jumps while nothing changes, or a wrong action, mean that a better one is missing, or other `weights`: `foot_places` (0.75), `foot_speeds` (1) and `hip_speed` (1) for how well the pose goes on, `places` (1) and `facings` (1.5) for how well it gets where it is to go. `search_every` (10) are the ticks between two searches, `blend` (0.1) the seconds until half of a jump is gone.
+
 Give `at` the speed that each action was made for, or the feet slide. An action with `"root_motion": "Entity"` walks the character while it stands on the ground, before what `go` says; walls and steps count as ever. A script does the same with `drive` in the `Steer`: `{"velocity": [0, 0, -3], "turn": 0}`, for one tick, along the axes of the world.
 
 ### Being hit, falling and getting up

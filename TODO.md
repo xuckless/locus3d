@@ -70,7 +70,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [ ] A knee goes up to 24 degrees past its end when the body lies on it
 - [x] What 12 substeps cost: 0.1 ms a tick without, 1 ms with 20 ragdolls; only while one is awake
 - [ ] A `Character` on one box of 5 km loses the ground for single ticks, near the middle too; it rises 1 mm and stands again. The normal that comes back wobbles by up to 1.5 degrees, once by 19. On a box of 400 m it does not; it is the shape cast against a very large form (parry), not the moving zero
-- [ ] Motion matching
+- [x] Motion matching (`crates/engine/src/animation/matching.rs`): a state of a graph goes by any moment of its actions, with inertialization at every jump, the mesh held near the character, and feet that stay where they are
 
 ## Phase 4: World and look
 

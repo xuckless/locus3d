@@ -10,6 +10,7 @@ use locus_protocol::{Components, Id, ScriptError};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::animation::matching::Matching;
 use crate::animation::{self, RootMotion};
 use crate::character::Stance;
 use crate::data_file::{DataFile, get, is_path};
@@ -95,6 +96,8 @@ pub struct State {
     pub speed: f32,
     pub looped: bool,
     pub root_motion: RootMotion,
+    /// In place of `actions`: goes from any moment of these to any other by what the character is to do.
+    pub matching: Option<Matching>,
 }
 
 impl Default for State {
@@ -106,6 +109,7 @@ impl Default for State {
             speed: 1.0,
             looped: true,
             root_motion: RootMotion::default(),
+            matching: None,
         }
     }
 }
@@ -221,6 +225,20 @@ impl Graph {
                 return wrong("a speed is 0 or more");
             } else if !first && state.root_motion != RootMotion::Mesh {
                 return wrong("only the first layer has root motion");
+            } else if let Some(matching) = &state.matching {
+                if !first {
+                    return wrong("only the first layer has matching");
+                }
+                let is_plain = state.actions.is_empty()
+                    && state.speed == 1.0
+                    && state.looped
+                    && state.root_motion == RootMotion::Mesh;
+                if !is_plain {
+                    return wrong(
+                        "matching stands in place of actions, speed, looped and root_motion",
+                    );
+                }
+                matching.check().or_else(wrong)?;
             }
         }
         for transition in &layer.transitions {
@@ -254,7 +272,15 @@ impl Graph {
     /// The names of all the actions it plays.
     pub fn actions(&self) -> impl Iterator<Item = &str> {
         let states = self.layers.iter().flat_map(|layer| &layer.states);
-        states.flat_map(|state| state.actions.iter().map(|point| point.action.as_str()))
+        states.flat_map(State::names)
+    }
+
+    /// The names of all the bones it speaks of.
+    pub fn bones(&self) -> impl Iterator<Item = &String> {
+        let states = self.layers.iter().flat_map(|layer| &layer.states);
+        let matched = states.filter_map(|state| state.matching.as_ref());
+        let layers = self.layers.iter().flat_map(|layer| &layer.bones);
+        layers.chain(matched.flat_map(Matching::bones))
     }
 
     /// The parameters with the values given in place of those in the file.
@@ -298,6 +324,13 @@ impl Layer {
 }
 
 impl State {
+    /// The actions that it plays.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        let matched = self.matching.iter().flat_map(|matching| &matching.actions);
+        let mixed = self.actions.iter().map(|point| &point.action);
+        mixed.chain(matched).map(String::as_str)
+    }
+
     /// How much there is of each action; together 1. "Gradient band interpolation", from Rune Skovbo Johansen's thesis
     /// "Automated Semi-Procedural Animation for Character Locomotion" (2009): an action fades out on the way to every
     /// other. Along one parameter that is the straight line between the two next to it.
