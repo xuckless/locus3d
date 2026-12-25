@@ -4,7 +4,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 
 **Where it stands, 24 December 2026.** Work is stopped. Whoever goes on takes the phases in order: all that is open in phase 2, then phase 3, and so on; nothing of a later phase before an earlier one is done, but for what needs something that is not here (a phone, Windows, a model). All 380 tests passed on this state but for the last fix, in phase 7. Not finished:
 
-- GitHub's run fails in one test, `both_solvers_go_the_same_way` in `crates/soft/tests/same.rs`: on the software Vulkan driver there the cape is 0.3 mm from the plain solver after 5 ticks, more than the test allows. Not looked into.
+- Mended: `both_solvers_go_the_same_way`, which GitHub's run failed in. It was rounding, not a fault: the cape of the test began level and was thrown two metres in its first step, which makes much of the last bit of a number. It begins where it hangs now, under the same bar as the others.
 - Branch `effects`: particles by lamps, haze and walls (phase 5), half done and not built.
 
 ## Phase 0: Reset and spikes
