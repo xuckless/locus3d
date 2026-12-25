@@ -4,3 +4,4 @@ dist/
 ref/
 *.log
 .DS_Store
+__pycache__/
