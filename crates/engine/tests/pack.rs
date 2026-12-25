@@ -19,6 +19,7 @@ use locus_engine::player::Game;
 use locus_engine::script::Project;
 use locus_engine::{Screen, pack};
 use model::{glb, put};
+use locus_protocol::{Reply, ScriptState};
 use serde_json::{Value, json};
 
 fn open(files: &Path) -> Engine {
@@ -44,6 +45,10 @@ fn play(files: &Path) -> (Value, Vec<TextureFormat>, Vec<String>) {
     engine.call(json!({"do": "pause"}));
     engine.call(json!({"do": "step", "ticks": 60}));
     let scene = json!(engine.scene());
+    match engine.call(json!({"do": "scripts"})) {
+        Reply::Scripts(all) => assert_eq!(all[0].state, ScriptState::Running, "{all:?}"),
+        other => panic!("{other:?}"),
+    }
     // What is far away, and what is cooked, comes when it is made.
     let mut last = default();
     for _ in 0..5000 {
@@ -100,8 +105,13 @@ fn a_packed_game_is_the_same_without_its_project() {
         brick.to_string().as_bytes(),
     );
     fs::create_dir_all(project.join("scripts")).unwrap();
-    let script = "import { type Id, setVelocity } from \"locus\";\nexport function tick(mine: Id[]) { for (const id of mine) setVelocity(id, [1, 0, 0]); }";
+    // It takes a module and data from another directory along.
+    let script = "import { type Id, setVelocity } from \"locus\";\nimport { way } from \"../data/way.ts\";\nexport function tick(mine: Id[]) { for (const id of mine) setVelocity(id, way()); }";
     fs::write(project.join("scripts/go.ts"), script).unwrap();
+    let way = "import pace from \"./pace.json\";\nexport const way = (): [number, number, number] => [pace.speed, 0, 0];";
+    fs::create_dir_all(project.join("data")).unwrap();
+    fs::write(project.join("data/way.ts"), way).unwrap();
+    fs::write(project.join("data/pace.json"), r#"{"speed": 1}"#).unwrap();
 
     let mut engine = open(&project);
     engine.call(json!({"do": "new_scene"}));

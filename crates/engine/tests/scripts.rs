@@ -493,6 +493,95 @@ fn a_changed_file_takes_over_while_playing_and_while_paused() {
     }
 }
 
+/// What a script imports is part of it: a change of any of it takes over, and a mistake is placed where it is.
+#[test]
+fn a_script_imports_files_of_the_project() {
+    let mut game = Game::new();
+    for directory in ["scripts/shared", "data"] {
+        fs::create_dir_all(game.project.join(directory)).unwrap();
+    }
+    let script = r#"import { get, set, type Id } from "locus";
+import type { Step } from "./shared/rules.ts";
+import { step } from "./shared/rules.ts";
+export function tick(mine: Id[]): void {
+  const by: Step = step();
+  for (const id of mine) {
+    const [x, y, z] = get(id, "Transform")!.translation;
+    set(id, "Transform", { translation: [x + by, y, z] });
+  }
+}
+"#;
+    // They import each other, which must end.
+    let rules = |times: i32| {
+        format!(
+            "import pace from \"../../data/pace.json\";\nimport {{ TIMES }} from \"./times.js\";\nexport type Step = number;\nexport const step = (): Step => pace.step * TIMES * {times};\n"
+        )
+    };
+    game.write("scripts/uses.ts", script);
+    game.write("scripts/shared/rules.ts", &rules(1));
+    game.write(
+        "scripts/shared/times.js",
+        "import { step } from \"./rules.ts\";\nexport const TIMES = 1;\n",
+    );
+    game.write("data/pace.json", r#"{"step": 1}"#);
+    let id = game
+        .engine
+        .spawn(json!({"Script": {"file": "scripts/uses.ts"}}));
+    game.call(json!({"do": "pause"}));
+    game.step(2);
+    assert_eq!(game.x(id), 2.0, "{:?}", game.scripts());
+    game.call(json!({"do": "play"}));
+
+    for (file, text, way) in [
+        ("data/pace.json", r#"{"step": -1000}"#.to_owned(), -1.0),
+        ("scripts/shared/rules.ts", rules(-1), 1.0),
+    ] {
+        game.write(file, &text);
+        let start = Instant::now();
+        loop {
+            let before = game.x(id);
+            if (game.x(id) - before) * way > 500.0 {
+                break;
+            }
+            assert!(start.elapsed() < PATIENCE, "{file} never took over");
+        }
+    }
+    game.call(json!({"do": "stop"}));
+
+    let rows = [
+        (
+            "scripts/shared/rules.ts",
+            "export const step = () => {\n  throw new Error('boom');\n};\n",
+            (2, 3),
+            "boom",
+        ),
+        (
+            "scripts/shared/rules.ts",
+            "\nexport const = 1;\n",
+            (2, 14),
+            "",
+        ),
+        ("data/pace.json", "{\n  \"step\": }", (2, 11), "expected value"),
+    ];
+    for (file, broken, (line, column), part) in rows {
+        game.write("scripts/shared/rules.ts", &rules(1));
+        game.write("data/pace.json", r#"{"step": 1}"#);
+        game.write(file, broken);
+        game.call(json!({"do": "pause"}));
+        game.step(1);
+        let found = game.scripts().remove(0);
+        let error = found.error.as_ref().expect(file);
+        assert_eq!(found.at.as_deref(), Some(file), "{error:?}");
+        assert_eq!(
+            (error.line, error.column),
+            (Some(line), Some(column)),
+            "{error:?}"
+        );
+        assert!(error.text.contains(part), "{error:?}");
+        game.call(json!({"do": "stop"}));
+    }
+}
+
 #[test]
 fn a_behaviour_asks_functions_in_both_languages() {
     let sources = [
@@ -585,7 +674,10 @@ fn a_broken_script_is_reported_and_the_engine_runs_on() {
         ("enum", "ts", "\nenum A { B }\nexport function tick() {}".into(), Checked, Some(2), Some(1), "enum"),
         ("no_tick", "ts", "export const tock = 1;".into(), Checked, None, None, "exports no function `tick`"),
         ("top_throw", "ts", "const a = 1;\nthrow new Error('boom');\nexport function tick() {}".into(), Checked, Some(2), Some(7), "boom"),
-        ("import", "ts", "import './other.ts';\nexport function tick() {}".into(), Checked, None, None, "a script is one file"),
+        ("import", "ts", "\nimport './other.ts';\nexport function tick() {}".into(), Checked, Some(2), Some(8), "scripts/other.ts can't be read"),
+        ("outside", "ts", "import '../../up.ts';\nexport function tick() {}".into(), Checked, Some(1), Some(8), "leads out of the project"),
+        ("bare", "ts", "import 'lodash';\nexport function tick() {}".into(), Checked, Some(1), Some(8), "a script imports \"locus\""),
+        ("short", "ts", "import './other';\nexport function tick() {}".into(), Checked, Some(1), Some(8), "write the whole name"),
         ("too_early", "ts", using("query();\nexport function tick() {}"), Checked, Some(2), Some(1), "only be called inside tick"),
         ("endless_load", "ts", "for (;;) {}\nexport function tick() {}".into(), Checked, Some(1), None, "ran for more than"),
         ("throw", "ts", "export function tick() {\n  throw new Error('boom');\n}".into(), Ticking, Some(2), Some(3), "boom"),

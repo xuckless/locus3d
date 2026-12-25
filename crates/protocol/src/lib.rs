@@ -1227,6 +1227,9 @@ pub struct ScriptError {
 pub struct Script {
     /// By its path in the project.
     pub file: String,
+    /// The file that `error` is in, when it is not this one but one that it imports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     /// Those whose Script component names it.
     pub entities: Vec<Id>,
     pub state: ScriptState,

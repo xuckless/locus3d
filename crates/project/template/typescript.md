@@ -1,4 +1,4 @@
-A script is one `.ts` file that imports only from `"locus"`; `locus.d.ts` describes it all. It runs for the entities whose `Script` component names it, 60 times a second, and a saved change takes over while the game runs. Every function once:
+A script is a `.ts` file that imports from `"locus"`, which `locus.d.ts` describes, and from other files of the project by their way from it: `import { rules } from "./shared/rules.ts"`, `import pace from "../data/pace.json"`. Write the whole name, ending in `.ts`, `.js` or `.json`, and `import type` for what is only a type. A changed file takes over in every script that imports it, `locus package` takes them all along, and `scripts` says in `at` which file an error is in. Each script has its own copy of what it imports: what two share goes through components or signals. It runs for the entities whose `Script` component names it, 60 times a second, and a saved change takes over while the game runs. Every function once:
 
 ```ts
 import {

@@ -64,13 +64,29 @@ pub fn own_files(world: &World) -> &Path {
     own.unwrap_or(&world.resource::<Project>().0)
 }
 
+/// What went wrong, and in which file when that is not the script's own but one that it imports.
+#[derive(Clone, Debug)]
+pub struct Failure {
+    pub at: Option<String>,
+    pub error: ScriptError,
+}
+
+impl From<ScriptError> for Failure {
+    fn from(error: ScriptError) -> Self {
+        Self { at: None, error }
+    }
+}
+
+/// The files a script is made of, by path, each with what it held or why it can't be read.
+pub type Sources = BTreeMap<String, Result<Vec<u8>, String>>;
+
 /// A started script, whatever runs it.
 trait Program {
-    fn tick(&mut self, world: &mut World, mine: &[u64], dt: f32) -> Result<(), ScriptError>;
+    fn tick(&mut self, world: &mut World, mine: &[u64], dt: f32) -> Result<(), Failure>;
     /// The functions that signals can call.
     fn functions(&self) -> &[String];
     /// Calls one of them and gives its answer.
-    fn receive(&mut self, world: &mut World, call: &Call) -> Result<Value, ScriptError>;
+    fn receive(&mut self, world: &mut World, call: &Call) -> Result<Value, Failure>;
     /// Takes what it said since the last time.
     fn said(&mut self) -> Vec<(Level, String)>;
 }
@@ -78,7 +94,7 @@ trait Program {
 enum Build {
     Going(Receiver<Result<Artifact, ScriptError>>),
     /// With the functions that signals can call.
-    Done(Result<(Artifact, Vec<String>), ScriptError>),
+    Done(Result<(Artifact, Vec<String>), Failure>),
 }
 
 enum Run {
@@ -86,15 +102,15 @@ enum Run {
     Never,
     Running(Box<dyn Program>),
     /// A tick failed. A component that trapped must not be entered again, so both hosts wait for a new version.
-    Failed(ScriptError),
+    Failed(Failure),
 }
 
 struct File {
-    /// What it held when the last build began, or why it can't be read.
-    source: Result<Vec<u8>, String>,
-    /// The file at the last look, and the frame that first found it so. A change counts when it is still there in a later
-    /// frame: some editors empty a file and then write it.
-    seen: (Result<Vec<u8>, String>, u32),
+    /// What the files of the last build held: the script itself, and all that it imports.
+    source: Sources,
+    /// The files at the last look, and the frame that first found them so. A change counts when it is still there in a
+    /// later frame: some editors empty a file and then write it.
+    seen: (Sources, u32),
     build: Build,
     run: Run,
 }
@@ -173,9 +189,9 @@ fn with<T>(world: &mut World, run: impl FnOnce(&mut World, &mut Scripts) -> T) -
 impl File {
     fn new(project: &Path, file: &str, engine: &wasmtime::Engine, is_trusted: bool) -> Self {
         let mut new = Self {
-            source: Ok(Vec::new()),
-            seen: (Ok(Vec::new()), 0),
-            build: Build::Done(Err(unplaced("not built yet"))),
+            source: Sources::new(),
+            seen: (Sources::new(), 0),
+            build: Build::Done(Err(unplaced("not built yet").into())),
             run: Run::Never,
         };
         new.rebuild(project, file, read(project, file), engine, is_trusted);
@@ -190,8 +206,8 @@ impl File {
         engine: &wasmtime::Engine,
         is_trusted: bool,
     ) {
-        self.source = source.clone();
-        self.seen.0 = source.clone();
+        self.source = Sources::from([(file.to_owned(), source.clone())]);
+        self.seen.0 = self.source.clone();
         let (done, result) = channel();
         match source {
             Err(error) => {
@@ -230,10 +246,12 @@ impl File {
             Err(TryRecvError::Disconnected) => Err(unplaced("the compiler crashed on this file")),
             Ok(result) => result,
         };
-        let started = result.and_then(|artifact| {
-            let program = artifact.start(project, file, wasm)?;
+        let started = result.map_err(Failure::from).and_then(|artifact| {
+            let program = artifact.start(project, file, wasm, &mut self.source)?;
             Ok((artifact, program))
         });
+        // Starting it read what it imports.
+        self.seen.0 = self.source.clone();
         let mut said = Vec::new();
         self.build = Build::Done(match started {
             Ok((artifact, mut program)) => {
@@ -248,9 +266,9 @@ impl File {
                 }
                 Ok((artifact, functions))
             }
-            Err(error) => {
-                said.push((Level::Error, placed(file, &error)));
-                Err(error)
+            Err(failure) => {
+                said.push((Level::Error, failure.placed(file)));
+                Err(failure)
             }
         });
         said
@@ -282,15 +300,15 @@ impl File {
         world: &mut World,
         name: &str,
         wasm: &Wasm,
-        run: impl FnOnce(&mut dyn Program, &mut World) -> Result<(), ScriptError>,
+        run: impl FnOnce(&mut dyn Program, &mut World) -> Result<(), Failure>,
     ) {
         if let (Run::Never, Build::Done(Ok((artifact, _)))) = (&self.run, &self.build) {
             let Project(project) = world.resource();
-            self.run = match artifact.start(project, name, wasm) {
+            self.run = match artifact.start(project, name, wasm, &mut self.source) {
                 Ok(program) => Run::Running(program),
-                Err(error) => {
-                    say(world, name, vec![(Level::Error, placed(name, &error))]);
-                    Run::Failed(error)
+                Err(failure) => {
+                    say(world, name, vec![(Level::Error, failure.placed(name))]);
+                    Run::Failed(failure)
                 }
             };
         }
@@ -299,9 +317,9 @@ impl File {
         };
         let result = run(&mut **program, world);
         let mut said = program.said();
-        if let Err(error) = result {
-            said.push((Level::Error, placed(name, &error)));
-            self.run = Run::Failed(error);
+        if let Err(failure) = result {
+            said.push((Level::Error, failure.placed(name)));
+            self.run = Run::Failed(failure);
         }
         say(world, name, said);
     }
@@ -314,7 +332,13 @@ pub fn placed(file: &str, error: &ScriptError) -> String {
     format!("{file}{place}: {}", error.text)
 }
 
-fn read(project: &Path, file: &str) -> Result<Vec<u8>, String> {
+impl Failure {
+    fn placed(&self, script: &str) -> String {
+        placed(self.at.as_deref().unwrap_or(script), &self.error)
+    }
+}
+
+pub fn read(project: &Path, file: &str) -> Result<Vec<u8>, String> {
     fs::read(project.join(file)).map_err(|error| format!("can't be read: {error}"))
 }
 
@@ -345,11 +369,13 @@ fn refresh(world: &mut World) {
             say(world, name, file.finish(&project, name, wasm, mode));
             // Comparing whole files is exact, and cheap for the few and small ones that scripts are.
             if let Build::Done(_) = file.build {
-                let source = read(&project, name);
-                if source != file.seen.0 {
-                    file.seen = (source, frame);
-                } else if source != file.source && frame != file.seen.1 {
-                    file.rebuild(&project, name, source, &wasm.engine, is_trusted);
+                let now = file.source.keys();
+                let now: Sources = now.map(|used| (used.clone(), read(&project, used))).collect();
+                if now != file.seen.0 {
+                    file.seen = (now, frame);
+                } else if now != file.source && frame != file.seen.1 {
+                    let own = now[name].clone();
+                    file.rebuild(&project, name, own, &wasm.engine, is_trusted);
                 }
             }
         }
@@ -392,17 +418,18 @@ pub fn list(world: &mut World) -> Vec<Listed> {
             Build::Done(Err(error)) => Some(error),
             _ => None,
         };
-        let (state, error) = match (run, newest) {
-            (Run::Running(_), error) => (ScriptState::Running, error),
-            (Run::Failed(error), newest) => (ScriptState::Failed, newest.or(Some(error))),
-            (Run::Never, Some(error)) => (ScriptState::Failed, Some(error)),
+        let (state, failure) = match (run, newest) {
+            (Run::Running(_), newest) => (ScriptState::Running, newest),
+            (Run::Failed(failure), newest) => (ScriptState::Failed, newest.or(Some(failure))),
+            (Run::Never, Some(failure)) => (ScriptState::Failed, Some(failure)),
             (Run::Never, None) => (ScriptState::Ready, None),
         };
         Listed {
             file,
             entities,
             state,
-            error: error.cloned(),
+            error: failure.map(|failure| failure.error.clone()),
+            at: failure.and_then(|failure| failure.at.clone()),
         }
     };
     used.into_iter().map(row).collect()

@@ -6,8 +6,11 @@
     "moduleResolution": "bundler",
     "noEmit": true,
     "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
     "lib": ["esnext"],
     "types": []
   },
-  "include": ["locus.d.ts", "scripts/**/*.ts"]
+  "include": ["locus.d.ts", "**/*.ts"]
 }
