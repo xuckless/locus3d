@@ -62,9 +62,9 @@ fn a_way_goes_around_a_wall_and_follows_every_edit() {
 
     let all = listed(&mut engine);
     assert_eq!((all.len(), all[0].id, &all[0].error), (1, mesh, &None));
-    // The floor without its rim, and without the wall and the ground beside it. Nothing inside or on top of the wall but a
-    // strip that is too narrow.
-    near(all[0].area, 18.8 * 18.8 - 16.0 * 2.0, 8.0, "ground");
+    // The floor without what is nearer to its edge than the radius, and without the wall and the ground beside it. Nothing
+    // inside or on top of the wall but a strip that is too narrow.
+    near(all[0].area, 19.2 * 19.2 - 16.0 * 2.0, 8.0, "ground");
 
     engine.call(json!({"do": "set", "id": wall, "component": "Transform", "path": "translation.y", "value": 20}));
     near(
@@ -120,6 +120,36 @@ fn it_depends_on_the_size_of_the_walker() {
         }
         let way = path(&mut engine, BEHIND, BEFORE);
         assert_eq!(way.arrives, fits, "{walker}: {way:?}");
+    }
+}
+
+#[test]
+fn stairs_join_where_no_step_is_above_the_step_height() {
+    // The rise of each step, and the step_height and cell of the walker.
+    let rows = [
+        (0.18, 0.25, 0.2, true),
+        (0.18, 0.2, 0.2, true),
+        (0.18, 0.45, 0.2, true),
+        (0.24, 0.25, 0.2, true),
+        (0.18, 0.1, 0.2, false),
+        (0.4, 0.25, 0.2, false),
+    ];
+    for (rise, step_height, cell, fits) in rows {
+        let mut engine = Engine::new();
+        engine.call(json!({"do": "new_scene"}));
+        engine.spawn(cuboid([10.0, 1.0, 10.0], [0.0, -0.5, 0.0]));
+        // Ten steps of 0.3 m, and a floor on top of them.
+        for number in 1..=10 {
+            let (height, z) = (rise * number as f32, -0.3 * number as f32);
+            engine.spawn(cuboid([3.0, height, 0.3], [0.0, height / 2.0, z]));
+        }
+        let top = rise * 10.0;
+        engine.spawn(cuboid([3.0, top, 3.0], [0.0, top / 2.0, -4.65]));
+        engine.spawn(
+            json!({"Navmesh": {"size": [12, 10, 12], "step_height": step_height, "cell": cell}}),
+        );
+        let way = path(&mut engine, [0.0, 0.0, 3.0], [0.0, top, -5.0]);
+        assert_eq!(way.arrives, fits, "{rise} {step_height} {cell}: {way:?}");
     }
 }
 
