@@ -558,6 +558,39 @@ pub enum Command {
         #[serde(default)]
         camera: Option<Id>,
     },
+    /// See how something moves: run the paused game on, as `step` does, and film one entity with all below it, such as a
+    /// character with its clothes and hair, from places that stand still. Writes a directory:
+    ///
+    /// - `side/0000.png` and so on for each view: the figure alone, on nothing (alpha 0), in the light of the scene, as it is
+    ///   at the end of each `every`th tick; and `side/scene.png`, the scene from there without it.
+    /// - `film.json`: for each of these pictures the tick, and where the entity and every bone below it are in the world,
+    ///   as [x, y, z, then the rotation x, y, z, w]; and for each view `clip_from_world`, to find a place in a picture.
+    /// - `bones.json`: the same for every tick, without pictures, to measure what a picture is too rare for: whether a
+    ///   foot that stands on the ground slides.
+    ///
+    /// `with` plays meanwhile, so one command films a walk with a turn:
+    /// {"do": "film", "id": 7, "path": "films/turn", "ticks": 120, "with": [{"ticks": 60, "actions": {"move": [0, 1]}},
+    /// {"ticks": 60, "actions": {"move": [0, -1]}}]}. With `views` [] it writes only where the bones are, for which no GPU
+    /// is needed. `pause` first; the game stays paused after it.
+    Film {
+        id: Id,
+        /// The directory. What an earlier film left there is replaced.
+        path: PathBuf,
+        ticks: u32,
+        /// A picture after so many ticks: 4 makes 15 a second.
+        #[serde(default = "four")]
+        every: u32,
+        /// "side", "front", "back", "top" or "three_quarter", as the figure looks when it begins; these are drawn without
+        /// perspective, just wide enough for the whole way. Or an eye and what it looks at.
+        #[serde(default = "side_and_front")]
+        views: Vec<View>,
+        /// Of the pictures, in pixels.
+        #[serde(default = "small")]
+        size: [u32; 2],
+        /// What is held meanwhile, one after the other, in place of the last `hold`; after these nothing is.
+        #[serde(default)]
+        with: Vec<Span>,
+    },
     /// Have a small picture made of a file of the project, a scene, a model or a material, to see what is in it. A material
     /// is drawn on a sphere a metre wide. The open scene is not touched: a process of its own draws it, one after the
     /// other, which takes a few seconds. Answers with the path of the PNG, which is kept in the project's .locus until the
@@ -572,6 +605,18 @@ pub enum Command {
 
 fn up() -> [f32; 3] {
     [0.0, 1.0, 0.0]
+}
+
+fn four() -> u32 {
+    4
+}
+
+fn side_and_front() -> Vec<View> {
+    vec![View::Named(Side::Side), View::Named(Side::Front)]
+}
+
+fn small() -> [u32; 2] {
+    [640, 360]
 }
 
 /// What the engine is doing. The transitions are the table in the engine's `mode` module.
@@ -745,6 +790,38 @@ pub struct Viewpoint {
     pub eye: [f32; 3],
     /// The point in the middle of the picture.
     pub at: [f32; 3],
+}
+
+/// From where a film is taken.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum View {
+    Named(Side),
+    From(Viewpoint),
+}
+
+/// The side of a figure that is seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    /// Its right one, so that it looks to the right of the picture.
+    Side,
+    Front,
+    Back,
+    /// It looks up in the picture.
+    Top,
+    /// Its front and its right side, a little from above.
+    ThreeQuarter,
+}
+
+/// Actions that are held for some ticks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Span {
+    pub ticks: u32,
+    /// As in `hold`: {"move": [0, 1]}.
+    #[serde(default)]
+    pub actions: BTreeMap<String, Amount>,
 }
 
 /// An animation in a model's file.

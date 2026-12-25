@@ -21,6 +21,16 @@ locus do '{"do": "quit"}'
 locus run playtest.jsonl                   # its own engine; stops at the first line that fails
 ```
 
+A picture shows no movement. `film` does: it runs the paused game on and has one entity with all below it, such as a character with its clothes and hair, in pictures of it alone, 15 a second, from places that stand still. What is held meanwhile goes along, so one command films a turn:
+
+```sh
+locus do '{"do": "pause"}'
+locus do '{"do": "film", "id": 1, "path": "films/turn", "ticks": 90, "views": ["side", "top"],
+           "with": [{"ticks": 45, "actions": {"move": [0, 1]}}, {"ticks": 45, "actions": {"move": [0, -1]}}]}'
+```
+
+In `films/turn` are then `side/0000.png` and the others, on nothing, `side/scene.png`, the place without the figure, and `film.json`, which says for each picture its tick and where every bone is in the world. `bones.json` says the same for every tick: a foot that stands must be at one place in it, or it slides. Views are `"side"` (it looks to the right), `"front"`, `"back"`, `"top"` and `"three_quarter"`, by how it stands at the beginning, or `{"eye": [6, 2, 8], "at": [0, 1, 0]}`. `"every": 2` takes 30 a second, for what is fast. With `"views": []` only the bones are written, without a GPU too. Look at some of the pictures before you say that a movement is right.
+
 What there is to know about commands and components, ask the engine; do not guess:
 
 ```sh

@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use locus_protocol::{
-    Command, CommandError, Hit, Id, Mode, Picked, Reply, Status, Stroke, Tool, Type, Viewpoint,
+    Command, CommandError, Hit, Id, Mode, Picked, Reply, Status, Stroke, Tool, Type, View,
+    Viewpoint,
 };
 
 use crate::afar::Gallery;
@@ -17,6 +18,7 @@ use crate::author::Authored;
 use crate::behaviour::Tree;
 use crate::cooked;
 use crate::edit::{self, Gesture, History};
+use crate::film::{self, Film};
 use crate::graph::Graph;
 use crate::look::{self, Selection};
 use crate::mode::{self, Game, Order};
@@ -115,6 +117,7 @@ enum Job {
     /// Waits until all that follows from earlier commands (places in the world, loaded models) is worked out.
     Settling(Command),
     Picture(Picture),
+    Film(Box<Film>),
 }
 
 /// What comes after the last tick of a Step.
@@ -196,7 +199,7 @@ pub fn work(world: &mut World) {
 /// Whether a command has to wait for what is made in the background: scripts, the picture of a file, the ground.
 fn waits(world: &mut World, command: &Command) -> bool {
     match command {
-        Command::Step { .. } => {
+        Command::Step { .. } | Command::Film { .. } => {
             world.resource::<Game>().mode() == Mode::Paused && !script::ready(world)
         }
         Command::Scripts {} | Command::Connections {} | Command::Behaviours {} => {
@@ -239,17 +242,43 @@ fn go_on(world: &mut World, job: Job) -> Progress {
             }
             Err(picture) => Progress::Later(Job::Picture(picture)),
         },
+        Job::Film(film) => match film.go_on(world) {
+            Ok(answer) => Progress::Done(answer),
+            Err(film) => Progress::Later(Job::Film(film)),
+        },
     }
 }
 
 fn step(world: &mut World, ticks: u32, then: Then) -> Progress {
+    match run(world, ticks, |_| {}) {
+        Ran::All => Progress::Done(match then {
+            Then::Answer => Ok(Reply::Done),
+            Then::Compare => replay::compare(world).map(Reply::Replayed),
+        }),
+        Ran::Unscripted(left) if matches!(then, Then::Answer) => {
+            Progress::Again(Command::Step { ticks: left })
+        }
+        Ran::Some(left) | Ran::Unscripted(left) => Progress::Later(Job::Stepping { left, then }),
+    }
+}
+
+/// How far some ticks came in one frame, with those that are left.
+pub enum Ran {
+    All,
+    Some(u32),
+    /// A script that came into use is still to be built.
+    Unscripted(u32),
+}
+
+/// Runs ticks as far as one frame goes, with `after` at the end of each. The world is left showing the end of the last.
+pub fn run(world: &mut World, ticks: u32, mut after: impl FnMut(&mut World)) -> Ran {
     /// The longest stretch of ticks in one frame. A long Step must not look like a hang to an editor that waits for
     /// frames. How the ticks are cut up makes no difference to them.
     const STRETCH: Duration = Duration::from_millis(50);
     // Particles that are ready only some frames later would be others than in the last run.
     if !effect::is_ready(world) {
         world.resource::<Inbox>().hurry();
-        return Progress::Later(Job::Stepping { left: ticks, then });
+        return Ran::Some(ticks);
     }
     let start = Instant::now();
     for done in 0..ticks {
@@ -266,25 +295,20 @@ fn step(world: &mut World, ticks: u32, then: Then) -> Progress {
         }
         if is_shown || start.elapsed() > STRETCH {
             mode::finish_easing(world);
-            return Progress::Later(Job::Stepping { left, then });
+            return Ran::Some(left);
         }
         replay::prompt(world);
         // One may have come into use in the last tick.
         if !script::ready(world) {
             mode::finish_easing(world);
-            return match then {
-                Then::Answer => Progress::Again(Command::Step { ticks: left }),
-                Then::Compare => Progress::Later(Job::Stepping { left, then }),
-            };
+            return Ran::Unscripted(left);
         }
         mode::tick(world);
         saves::settle(world);
+        after(world);
     }
     mode::finish_easing(world);
-    Progress::Done(match then {
-        Then::Answer => Ok(Reply::Done),
-        Then::Compare => replay::compare(world).map(Reply::Replayed),
-    })
+    Ran::All
 }
 
 /// Answers a command that depends on where things are seen, once that is settled.
@@ -305,7 +329,7 @@ fn observe(world: &mut World, command: Command) -> Progress {
         && environment::is_there(world.resource())
         && interface::settle(world)
         && (!asks_for_ways(&command) || nav::settle(world))
-        && (!matches!(command, Command::Screenshot { .. })
+        && (!is_drawn(&command)
             || cooked::settle(world) && patches::settle(world) && cells::far::settle(world));
     if !is_there || !settled {
         return Progress::Later(Job::Settling(command));
@@ -376,8 +400,44 @@ fn observe(world: &mut World, command: Command) -> Progress {
                 }
             }
         }
+        Command::Film {
+            id,
+            path,
+            ticks,
+            every,
+            views,
+            size,
+            with,
+        } => {
+            let views = views.into_iter().map(|view| match view {
+                View::From(from) => View::From(viewpoint(from)),
+                named => named,
+            });
+            let order = film::Order {
+                id,
+                path,
+                ticks,
+                every,
+                views: views.collect(),
+                size: size.into(),
+                with,
+            };
+            match Film::start(world, order) {
+                Ok(film) => return Progress::Later(Job::Film(Box::new(film))),
+                Err(error) => Err(error),
+            }
+        }
         _ => unreachable!("execute sends only the commands above here"),
     })
+}
+
+/// Whether a command takes pictures, for which all has to be as fine as it gets.
+fn is_drawn(command: &Command) -> bool {
+    match command {
+        Command::Screenshot { .. } => true,
+        Command::Film { views, .. } => !views.is_empty(),
+        _ => false,
+    }
 }
 
 /// Whether a command waits for the navmeshes too.
@@ -413,7 +473,7 @@ fn is_input(command: &Command) -> bool {
     )
 }
 
-/// Carries out a command of a recorded game.
+/// Carries out a command of a recorded game, or one that is part of another.
 pub fn repeat(world: &mut World, command: Command) {
     execute(world, command, None);
 }
@@ -561,6 +621,12 @@ fn execute(world: &mut World, command: Command, gesture: Option<Gesture>) -> Pro
             Ok(_) => return step(world, ticks, Then::Answer),
             Err(error) => Err(error),
         },
+        Command::Film { ticks, .. } => {
+            match step_limit(ticks).and_then(|()| go(world, Order::Step)) {
+                Ok(_) => return observe(world, command),
+                Err(error) => Err(error),
+            }
+        }
         Command::Hold {
             keys,
             buttons,

@@ -96,6 +96,16 @@ impl Found {
         })
     }
 
+    pub fn name(self, world: &World) -> Option<String> {
+        match self {
+            Self::There(entity) => world.get::<Name>(entity).map(ToString::to_string),
+            Self::Folded { .. } => {
+                let name = self.inner(world)?.components.get("Name")?;
+                name.as_str().map(str::to_owned)
+            }
+        }
+    }
+
     pub fn transform(self, world: &World) -> Option<Transform> {
         match self {
             Self::There(entity) => world.get(entity).copied(),
@@ -146,7 +156,7 @@ pub struct Skeleton {
     /// Their ids in the file.
     keys: Vec<Id>,
     /// The place of the one above. None: that is no bone.
-    above: Vec<Option<usize>>,
+    pub above: Vec<Option<usize>>,
     at: HashMap<Id, usize>,
 }
 
@@ -240,7 +250,7 @@ impl Bones {
     }
 
     pub fn found(&self, figure: Entity, at: usize) -> Option<Found> {
-        match &self.all[at] {
+        match self.all.get(at)? {
             Bone::There(entity) => Some(Found::There(*entity)),
             Bone::Folded(_) => Some(Found::Folded { figure, at }),
             Bone::Gone => None,

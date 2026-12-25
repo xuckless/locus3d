@@ -23,7 +23,7 @@ use crate::look::Sight;
 
 /// How many shaders the renderer still waits for. The renderer runs in a world of its own and tells it through this.
 #[derive(Resource, Clone, Default)]
-struct ShadersMissing(Arc<AtomicUsize>);
+pub struct ShadersMissing(Arc<AtomicUsize>);
 
 /// The picture, back from the GPU, on the camera that took it.
 #[derive(Component)]
@@ -59,6 +59,32 @@ fn count_missing(missing: Res<ShadersMissing>, shaders: Res<PipelineCache>) {
         .store(shaders.waiting_pipelines().count(), Ordering::Relaxed);
 }
 
+impl ShadersMissing {
+    /// Of an engine that can take pictures.
+    pub fn of(world: &World) -> Result<&Self, CommandError> {
+        (world.get_resource()).ok_or_else(|| {
+            CommandError::NoView(
+                "the engine runs without a GPU; `look` tells what is in view, and `film` with `views` [] where bones are"
+                    .into(),
+            )
+        })
+    }
+
+    /// Whether a camera that has drawn so many frames has to go on before its picture is whole.
+    pub fn waits(&self, frames: u32, least: u32) -> bool {
+        /// A shader that does not compile would be waited for without end.
+        const MOST: u32 = 1200;
+        let missing = self.0.load(Ordering::Relaxed);
+        if frames >= MOST && missing > 0 {
+            warn!("{missing} shaders are still not compiled; the picture may lack something");
+        }
+        frames < least || (missing > 0 && frames < MOST)
+    }
+}
+
+/// The renderer needs a few frames for new things, and may run a frame behind.
+pub const LEAST: u32 = 4;
+
 /// A picture for a camera to draw into and to copy from.
 pub fn canvas(size: UVec2) -> Image {
     let mut image = Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
@@ -87,11 +113,7 @@ impl Picture {
     }
 
     pub fn of(world: &mut World, path: PathBuf, sight: Sight) -> Result<Self, CommandError> {
-        if !world.contains_resource::<ShadersMissing>() {
-            return Err(CommandError::NoView(
-                "the engine runs without a GPU; `look` tells what is in view".into(),
-            ));
-        }
+        ShadersMissing::of(world)?;
         let image = world
             .resource_mut::<Assets<Image>>()
             .add(canvas(sight.size.as_uvec2()));
@@ -102,13 +124,14 @@ impl Picture {
             handle: image,
             scale_factor,
         };
-        let camera = world.spawn((
+        let mut camera = world.spawn((
             Shutter,
             Camera3d::default(),
-            sight.projection,
             sight.pose,
             RenderTarget::Image(target),
         ));
+        // Afterwards, as the `Lens` that comes along with a camera puts one there.
+        camera.insert(sight.projection);
         Ok(Self {
             path,
             camera: camera.id(),
@@ -123,10 +146,6 @@ impl Picture {
 
     /// Called once a frame, until it gives the answer.
     pub fn go_on(mut self, world: &mut World) -> Result<Answer, Self> {
-        /// The renderer needs a few frames for new things, and may run a frame behind.
-        const LEAST: u32 = 4;
-        /// A shader that does not compile would be waited for without end.
-        const MOST: u32 = 1200;
         /// What rays bring is noise until as many frames are taken together, and edges that take in the pictures before
         /// have steps.
         const MANY: u32 = 64;
@@ -137,15 +156,9 @@ impl Picture {
                     true => MANY,
                     false => LEAST,
                 };
-                let missing = world.resource::<ShadersMissing>().0.load(Ordering::Relaxed);
-                if *frames < least || (missing > 0 && *frames < MOST) {
+                if world.resource::<ShadersMissing>().waits(*frames, least) {
                     *frames += 1;
                     return Err(self);
-                }
-                if missing > 0 {
-                    warn!(
-                        "{missing} shaders are still not compiled; the picture may lack something"
-                    );
                 }
                 let target = world
                     .get::<RenderTarget>(self.camera)

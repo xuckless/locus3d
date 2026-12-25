@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use locus_cook::{Report, TARGETS};
 use locus_engine::execute::Inbox;
 use locus_engine::mind::worker;
-use locus_engine::player::Game;
+use locus_engine::player::{self, Game};
 use locus_engine::script::{Project, typings};
 use locus_engine::server::{self, Server};
 use locus_engine::view::Editor;
@@ -17,12 +17,13 @@ use locus_engine::{EnginePlugin, Screen, pack, preview, scene, trust};
 use locus_project::trust::Trusted;
 use locus_protocol::{Command, engine_socket, find_engines};
 
-const USAGE: &str = "usage: locus-engine [--headless | --view | --screenshot <file.png>] [scene.bsn]
+const USAGE: &str = "usage: locus-engine [--play | --headless | --view | --screenshot <file.png>] [scene.bsn]
        locus-engine --types
        locus-engine --cook [target]
        locus-engine --pack <target> <system> <directory> <game>
 
-  (nothing)      open a window
+  (nothing)      open the scene in a window as it is edited; F5 there begins the game
+  --play         open a window and begin the game: the scene that game.json names, if none is given here
   --headless     no window and no display server: pictures and all else by command
   --view         show the view in the editor, whose socket is stdin; only the editor starts this
   --screenshot   save one picture of the scene and exit
@@ -40,6 +41,7 @@ const ENGINE: u64 = 0;
 /// How this process runs.
 enum Run {
     Window,
+    Play,
     Headless,
     View,
     Picture(PathBuf),
@@ -63,6 +65,7 @@ struct Pack {
 fn parse(args: impl Iterator<Item = OsString>) -> Option<(Run, Option<PathBuf>)> {
     let mut args = args.peekable();
     let run = match args.peek().and_then(|arg| arg.to_str()) {
+        Some("--play") => Run::Play,
         Some("--headless") => Run::Headless,
         Some("--view") => Run::View,
         Some("--types") => {
@@ -236,6 +239,13 @@ fn cook(target: Option<OsString>, game: Option<Pack>) -> AppExit {
     }
 }
 
+/// The scene that the project's game begins with.
+fn first() -> PathBuf {
+    let game = std::fs::read("game.json").unwrap_or_default();
+    let game: serde_json::Value = serde_json::from_slice(&game).unwrap_or_default();
+    game["scene"].as_str().unwrap_or("scenes/main.bsn").into()
+}
+
 fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
     // First, as it fails when no editor started us.
     let editor = match run {
@@ -245,7 +255,7 @@ fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
     let mut app = App::new();
     app.add_plugins(EnginePlugin {
         screen: match run {
-            Run::Window => Screen::Window,
+            Run::Window | Run::Play => Screen::Window,
             Run::View => Screen::Editor,
             Run::Headless
             | Run::Picture(_)
@@ -264,8 +274,12 @@ fn start(run: Run, scene: Option<PathBuf>) -> std::io::Result<App> {
         return Ok(app);
     }
     let inbox = app.world().resource::<Inbox>().clone();
+    if let Run::Window = run {
+        player::offer(&mut app);
+    }
     // Before any client's commands.
     match scene {
+        scene if matches!(run, Run::Play) => player::play(&mut app, scene.unwrap_or_else(first)),
         Some(path) => inbox.push(
             ENGINE,
             Command::Open { path },

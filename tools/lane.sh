@@ -6,7 +6,7 @@
 #   tools/lane.sh drop <name>   removes a lane that has landed
 # Nothing is pushed here: `next` goes to `main` with the owner's word.
 set -euo pipefail
-here=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+here=$(git rev-parse --show-toplevel)
 common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)
 lanes=$(dirname "$common")/..
 
@@ -35,7 +35,11 @@ land)
   flock 8
   clean "$next"
   git -C "$here" merge --no-edit next || { echo "settle the conflicts here, commit, and land again" >&2; exit 1; }
-  cd "$here"
+  # In one checkout for all, which has looked at every crate before: a lane of its own would begin with Bevy.
+  landing=$(realpath "$lanes")/locus3d-landing
+  [ -e "$landing" ] || git -C "$here" worktree add --detach "$landing" next
+  git -C "$landing" checkout --quiet --detach "$branch"
+  cd "$landing"
   cargo fmt --all --check
   # Not the libraries alone: a command that is new here and a list of all commands there meet in a test.
   tools/heavy.sh cargo check --workspace --all-targets
