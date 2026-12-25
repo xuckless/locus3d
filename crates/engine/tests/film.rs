@@ -29,6 +29,9 @@ export function tick(mine: Id[]): void {
 }
 "#;
 
+/// Where a green block is.
+const INSIDE: [f32; 3] = [5.0, 1.5, 0.0];
+
 struct Stage {
     engine: Engine,
     /// The entity that walks, above the puppet.
@@ -53,6 +56,9 @@ impl Stage {
         engine
             .call(json!({"do": "spawn", "components": {"Model": "puppet.glb"}, "parent": walker}));
         engine.spawn(json!({"Shape": {"Cuboid": {"size": [0.2, 9, 20]}}, "Transform": {"translation": [2, 0, 0]}}));
+        // Inside the puppet, so that only those see it who do not see the puppet.
+        let green = json!({"Srgba": {"red": 0, "green": 1, "blue": 0, "alpha": 1}});
+        engine.spawn(json!({"Shape": {"Cuboid": {"size": [0.3, 0.3, 0.3]}}, "Surface": {"base_color": green}, "Transform": {"translation": INSIDE}}));
         engine.spawn(json!({"DirectionalLight": {"shadow_maps_enabled": true}, "Transform": {"rotation": [-0.4, 0.4, 0.2, 0.8]}}));
         engine.enter(Mode::Paused);
         Self {
@@ -83,6 +89,11 @@ fn read(film: &Path, name: &str) -> Value {
 fn place(numbers: &Value) -> Vec3 {
     let [x, y, z] = [0, 1, 2].map(|at| numbers[at].as_f64().unwrap() as f32);
     Vec3::new(x, y, z)
+}
+
+/// Of a picture of 160 by 120, by a place in clip space.
+fn pixel_of(at: Vec3) -> [u32; 2] {
+    [(at.x + 1.0) * 80.0, (1.0 - at.y) * 60.0].map(|at| at as u32)
 }
 
 /// Half of it ahead, and then back.
@@ -136,7 +147,8 @@ fn what_makes_no_film_is_refused() {
     let mut stage = Stage::new(Engine::new());
     let rows = [
         (json!({"ticks": 0, "views": []}), "a film is of 1 to"),
-        (json!({"every": 13, "views": []}), "`every`"),
+        (json!({"every": 13}), "`every`"),
+        (json!({"every": 0, "views": []}), "`every`"),
         (json!({"views": [], "size": [8, 8]}), "`size`"),
         (
             json!({"views": [], "with": [{"ticks": 13}]}),
@@ -147,6 +159,10 @@ fn what_makes_no_film_is_refused() {
             "fly",
         ),
         (json!({"id": 77, "views": []}), "no entity 77"),
+        (
+            json!({"ticks": 2000, "every": 1, "size": [1920, 1080]}),
+            "at most 64 pictures",
+        ),
         // This engine has no GPU.
         (json!({}), "`views` []"),
     ];
@@ -180,6 +196,13 @@ fn pictures_show_the_figure_alone_where_its_bones_are() {
             .unwrap()
             .to_rgb8();
         assert_eq!(scene.dimensions(), (160, 120), "{name}");
+        let block = matrix.project_point3(INSIDE.into());
+        let pixel = pixel_of(block);
+        let color = scene.get_pixel(pixel[0], pixel[1]).0;
+        assert!(
+            color[1] > 2 * color[0].max(color[2]),
+            "{name}: {color:?} at {pixel:?}"
+        );
         // The blue ball is not in the scene without the figure.
         let is_blue = |p: &image::Rgb<u8>| p[2] > 60 && p[0] < p[2] / 3 && p[1] < p[2] / 3;
         assert!(!scene.pixels().any(is_blue), "{name}");
@@ -195,7 +218,7 @@ fn pictures_show_the_figure_alone_where_its_bones_are() {
             for (bone, own) in [(1, 0), (2, 2)] {
                 let at = matrix.project_point3(place(&frame["bones"][bone]));
                 assert!((0.0..=1.0).contains(&at.z), "{name}: {at}");
-                let pixel = [(at.x + 1.0) * 80.0, (1.0 - at.y) * 60.0].map(|at| at as u32);
+                let pixel = pixel_of(at);
                 let color = picture.get_pixel(pixel[0], pixel[1]).0;
                 // From above the upper one hides the other.
                 let own = if name == "top" { 2 } else { own };
@@ -207,6 +230,5 @@ fn pictures_show_the_figure_alone_where_its_bones_are() {
             }
         }
     }
-    // As in the figures that no film is made of.
     assert_eq!(stage.engine.status().mode, Mode::Paused);
 }

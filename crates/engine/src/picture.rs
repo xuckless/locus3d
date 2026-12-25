@@ -124,13 +124,14 @@ impl Picture {
             handle: image,
             scale_factor,
         };
-        let camera = world.spawn((
+        let mut camera = world.spawn((
             Shutter,
             Camera3d::default(),
-            sight.projection,
             sight.pose,
             RenderTarget::Image(target),
         ));
+        // Afterwards, as the `Lens` that comes along with a camera puts one there.
+        camera.insert(sight.projection);
         Ok(Self {
             path,
             camera: camera.id(),

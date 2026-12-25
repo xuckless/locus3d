@@ -238,9 +238,9 @@ fn bad(text: &str) -> CommandError {
 
 impl Film {
     pub fn start(world: &mut World, order: Order) -> Result<Self, CommandError> {
-        /// They are kept until the end, some megabytes each.
-        const PICTURES: usize = 1200;
-        const TICKS: u32 = 600 * TICK_HZ as u32;
+        /// Of all pictures, which are kept until the end.
+        const BYTES: u64 = 2 << 30;
+        const TICKS: u32 = 300 * TICK_HZ as u32;
         let Order {
             id,
             path,
@@ -260,15 +260,16 @@ impl Film {
                 "a film is of 1 to {TICKS} ticks"
             )));
         }
-        if !(1..=ticks).contains(&every) {
+        if every == 0 || (every > ticks && !views.is_empty()) {
             return Err(bad("`every` is from 1 to `ticks`"));
         }
         if size.min_element() < 16 || size.max_element() > 2048 {
             return Err(bad("`size` is from 16 to 2048 pixels each way"));
         }
-        if (ticks / every) as usize * views.len() > PICTURES {
+        let most = BYTES / (u64::from(FINER * FINER) * 4 * u64::from(size.element_product()));
+        if u64::from(ticks / every) * views.len() as u64 > most {
             return Err(CommandError::BadValue(format!(
-                "at most {PICTURES} pictures in one film: raise `every`, or take fewer ticks or views"
+                "at most {most} pictures of this size in one film: raise `every`, or take fewer ticks, fewer views or a smaller `size`"
             )));
         }
         let mut held = BTreeMap::new();
