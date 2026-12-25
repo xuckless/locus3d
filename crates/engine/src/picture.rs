@@ -31,7 +31,7 @@ struct Developed(Image);
 
 pub struct Picture {
     path: PathBuf,
-    camera: Entity,
+    pub camera: Entity,
     step: Step,
 }
 

@@ -236,15 +236,18 @@ pub fn above(world: &World, entity: Entity) -> Option<Entity> {
     line.find(|entity| world.get::<Character>(*entity).is_some())
 }
 
-/// Its own parts, which are nothing it could bump into.
+/// All but its own parts, which are nothing it could bump into: also those with a body of their own, such as what is solid
+/// on the bones of its model.
 pub fn others(world: &World, entity: Entity) -> SpatialQueryFilter {
-    let own = world
-        .get::<RigidBodyColliders>(entity)
-        .into_iter()
-        .flatten();
+    let mut own = vec![entity];
+    let mut next = 0;
+    while let Some(part) = own.get(next) {
+        next += 1;
+        own.extend(world.get::<Children>(*part).into_iter().flatten());
+    }
     let limbs = world.get::<Limbs>(entity).into_iter();
     let limbs = limbs.flat_map(|limbs| limbs.0.iter().copied());
-    SpatialQueryFilter::from_excluded_entities(own.chain(limbs).chain([entity]))
+    SpatialQueryFilter::from_excluded_entities(own.into_iter().chain(limbs))
 }
 
 /// Makes those low that are to crouch, and lets those stand up that have room.

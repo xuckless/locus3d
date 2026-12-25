@@ -15,6 +15,7 @@ use bevy::prelude::*;
 use serde::Deserialize;
 
 use crate::bones::{self, Bones, Skin};
+use crate::cameras::Alone;
 use crate::cloth::Draped;
 use crate::material;
 
@@ -204,7 +205,7 @@ type OfFigure<'a> = (
 );
 
 pub fn choose(
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(&Camera, &GlobalTransform, Has<Alone>), With<Camera3d>>,
     mut parts: Query<OfParts>,
     figures: Query<OfFigure>,
     looks: Query<(&InheritedVisibility, Has<material::Own>, Has<Draped>)>,
@@ -213,12 +214,15 @@ pub fn choose(
     mut commands: Commands,
 ) {
     let eyes: Vec<Eye> = (cameras.iter())
-        .filter(|(camera, _)| camera.is_active)
-        .filter_map(|(camera, place)| {
+        .filter(|(camera, ..)| camera.is_active)
+        .filter_map(|(camera, place, is_alone)| {
             let lens = camera.clip_from_view();
+            let pixels = lens.y_axis.y * camera.physical_viewport_size()?.y as f32 / 2.0;
             Some(Eye {
                 at: place.translation(),
-                pixels: lens.y_axis.y * camera.physical_viewport_size()?.y as f32 / 2.0,
+                // A film sees a figure from one side after the other. In the first frame with another mesh a skin with
+                // shape keys is torn, so it keeps to the finest.
+                pixels: if is_alone { f32::INFINITY } else { pixels },
                 is_flat: lens.w_axis.w == 1.0,
             })
         })

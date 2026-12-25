@@ -28,7 +28,7 @@ pub struct Shutter;
 /// What a `Shutter` with `Alone` sees.
 pub const ALONE: RenderLayers = RenderLayers::layer(13);
 
-/// On a camera that is to have one figure in its picture and nothing around it, neither sky nor haze.
+/// On a camera of a film: nothing is around what it sees, neither sky nor haze.
 #[derive(Component)]
 pub struct Alone;
 

@@ -674,6 +674,10 @@ impl Film {
         let sight = self.sight(own, world.resource::<Origin>().0);
         let path = self.path.join(&own.name).join("scene.png");
         let picture = Picture::of(world, path, sight)?;
+        // One way of looking sees one point of the sky, and has no far and near for a haze.
+        if matches!(own.lens, Lens::Flat) {
+            world.entity_mut(picture.camera).insert(Alone);
+        }
         Ok(Step::Scene { view, picture })
     }
 

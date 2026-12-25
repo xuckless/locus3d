@@ -741,6 +741,22 @@ fn nothing_pushes_it_through_a_wall() {
 }
 
 #[test]
+fn what_is_solid_on_its_own_model_does_not_push_it() {
+    let thigh = json!({"RigidBody": "Kinematic", "Solid": {"Of": {"Capsule": {"radius": 0.1, "length": 0.3}}}, "Transform": {"translation": [0.2, -0.3, 0]}});
+    let [with, without] = [true, false].map(|has_thigh| {
+        let mut world = World::new(vec![], [0.0, STANDS, 0.0]);
+        if has_thigh {
+            let spawn = json!({"do": "spawn", "components": thigh, "parent": world.who});
+            world.engine.call(spawn);
+        }
+        world.steer(json!({"go": [0, 1]}));
+        world.step(60);
+        world.me()
+    });
+    assert_eq!(with, without);
+}
+
+#[test]
 fn a_trigger_tells_who_comes_and_goes_and_stops_nobody() {
     for body in [None, Some("Static"), Some("Kinematic")] {
         let mut volume = json!({"Trigger": {"Of": {"Cuboid": {"size": [2, 2, 2]}}}, "Transform": {"translation": [0, 1, -3]}});
