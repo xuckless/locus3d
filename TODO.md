@@ -4,7 +4,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 
 **Where it stands, 24 December 2026.** Work is stopped. Whoever goes on takes the phases in order: all that is open in phase 2, then phase 3, and so on; nothing of a later phase before an earlier one is done, but for what needs something that is not here (a phone, Windows, a model). All 380 tests passed on this state but for the last fix, in phase 7. Not finished:
 
-- GitHub's run fails in one test, `both_solvers_go_the_same_way` in `crates/soft/tests/same.rs`: on the software Vulkan driver there the cape is 0.3 mm from the plain solver after 5 ticks, more than the test allows. Not looked into.
+- Mended: `both_solvers_go_the_same_way`, which GitHub's run failed in. It was rounding, not a fault: the cape of the test began level and was thrown two metres in its first step, which makes much of the last bit of a number. It begins where it hangs now, under the same bar as the others.
 - Branch `effects`: particles by lamps, haze and walls (phase 5), half done and not built.
 
 ## Phase 0: Reset and spikes
@@ -69,7 +69,7 @@ Decisions and rules are in `AGENTS.md`. Each phase ends in something you can run
 - [x] Joint limits of our own, as Avian's spherical ones measure wrong
 - [ ] A knee goes up to 24 degrees past its end when the body lies on it
 - [x] What 12 substeps cost: 0.1 ms a tick without, 1 ms with 20 ragdolls; only while one is awake
-- [ ] A `Character` on one box of 5 km loses the ground for single ticks, near the middle too; it rises 1 mm and stands again. The normal that comes back wobbles by up to 1.5 degrees, once by 19. On a box of 400 m it does not; it is the shape cast against a very large form (parry), not the moving zero
+- [x] A `Character` on one box of 5 km no longer loses the ground for single ticks: the shape cast against so large a form (parry) missed it or was centimetres off, and over a level floor a ray has the say now. Walls and tilted floors that large are still left to the shape cast
 - [x] Motion matching (`crates/engine/src/animation/matching.rs`): a state of a graph goes by any moment of its actions, with inertialization at every jump, the mesh held near the character, and feet that stay where they are
 
 ## Phase 4: World and look

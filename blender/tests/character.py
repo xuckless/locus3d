@@ -159,7 +159,9 @@ def walk(rig, body):
         key(rig, "chest", frame, rotation=turn((0, 0, 1), 6 * math.cos(phase)))
         for side, sign in SIDES.items():
             ahead, up = math.cos(phase) * sign, math.sin(phase) * -sign
-            key(rig, f"foot_ik{side}", frame, (0, -0.28 * ahead, 0.11 * max(0, up)), turn((1, 0, 0), 25 * max(0, up) - 12 * ahead))
+            # A foot that is down goes back as fast as the body gets on, 1.2 m in the second, or it would slide.
+            along = math.cos(phase) * sign if up > 1e-6 else 1 - 2 * ((phase / math.pi + (sign < 0)) % 2)
+            key(rig, f"foot_ik{side}", frame, (0, -0.3 * along, 0.11 * max(0, up)), turn((1, 0, 0), 25 * max(0, up) - 12 * ahead))
             down = turn((0, 1, 0), 35 * sign)
             key(rig, f"upper_arm_fk{side}", frame, rotation=turn((1, 0, 0), 28 * ahead) @ down)
             key(rig, f"forearm_fk{side}", frame, rotation=turn((1, 0, 0), -20))

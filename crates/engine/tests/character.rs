@@ -741,6 +741,22 @@ fn nothing_pushes_it_through_a_wall() {
 }
 
 #[test]
+fn what_is_solid_on_its_own_model_does_not_push_it() {
+    let thigh = json!({"RigidBody": "Kinematic", "Solid": {"Of": {"Capsule": {"radius": 0.1, "length": 0.3}}}, "Transform": {"translation": [0.2, -0.3, 0]}});
+    let [with, without] = [true, false].map(|has_thigh| {
+        let mut world = World::new(vec![], [0.0, STANDS, 0.0]);
+        if has_thigh {
+            let spawn = json!({"do": "spawn", "components": thigh, "parent": world.who});
+            world.engine.call(spawn);
+        }
+        world.steer(json!({"go": [0, 1]}));
+        world.step(60);
+        world.me()
+    });
+    assert_eq!(with, without);
+}
+
+#[test]
 fn a_trigger_tells_who_comes_and_goes_and_stops_nobody() {
     for body in [None, Some("Static"), Some("Kinematic")] {
         let mut volume = json!({"Trigger": {"Of": {"Cuboid": {"size": [2, 2, 2]}}}, "Transform": {"translation": [0, 1, -3]}});
@@ -1108,4 +1124,25 @@ fn the_camera_moves_smoothly() {
         steps.iter().all(|step| (step - quarter).abs() < 0.003),
         "{steps:?}"
     );
+}
+
+/// Against a form so large the sweep alone lost the ground for a tick now and then: a ray holds it.
+#[test]
+fn it_never_loses_the_ground_on_a_floor_kilometres_wide() {
+    for from in [[13.0, 2.0, -7.0], [700.0, 2.0, 1100.0]] {
+        let floor = solid([5000.0, 1.0, 5000.0], [0.0, 0.5, 0.0]);
+        let mut world = World::new(vec![floor], from);
+        world.step(30);
+        for (tick, steer) in (0..600).zip(
+            [[0.6, 0.8], [0.0, 0.0], [-1.0, 0.3]]
+                .iter()
+                .flat_map(|go| [go; 200]),
+        ) {
+            if tick % 200 == 0 {
+                world.steer(json!({"go": steer}));
+            }
+            world.step(1);
+            assert!(world.stands(), "{from:?}, tick {tick}: {}", world.me());
+        }
+    }
 }

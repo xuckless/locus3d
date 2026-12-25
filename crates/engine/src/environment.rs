@@ -30,7 +30,7 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use half::f16;
 use rayon::prelude::*;
 
-use crate::cameras;
+use crate::cameras::{self, Alone};
 use crate::ids::SceneId;
 use crate::script::{Project, inside};
 use crate::upscale::{self, Upscaling};
@@ -210,6 +210,23 @@ fn light(around: Environment) -> Environment {
         },
         // Fewer metres on a smaller map keep them about as fine.
         shadows: around.shadows.min(60.0),
+        ..around
+    }
+}
+
+/// The same for a camera that has one figure in its picture, on nothing. Each picture is for itself, so nothing is taken
+/// from those before.
+fn alone(around: Environment) -> Environment {
+    Environment {
+        // It would shine onto the nothing.
+        bloom: 0.0,
+        sight: 0.0,
+        rays: false,
+        upscaling: Upscaling::Off,
+        edges: match around.edges {
+            Edges::Temporal => Edges::Smooth,
+            edges => edges,
+        },
         ..around
     }
 }
@@ -545,7 +562,7 @@ type OfSky = (
 );
 
 fn surround(
-    cameras: Query<(Entity, &Camera, Has<Surrounded>), With<Camera3d>>,
+    cameras: Query<(Entity, &Camera, Has<Surrounded>, Has<Alone>), With<Camera3d>>,
     suns: Query<Entity, With<DirectionalLight>>,
     new_suns: Query<Entity, Added<DirectionalLight>>,
     shown: Res<Shown>,
@@ -570,10 +587,6 @@ fn surround(
         }
         *last = Some(around.clone());
     }
-    let has_rays = around.rays && can.rays;
-    let upscaling = around.upscaling.possible(can.dlss);
-    let has_dlss = matches!(upscaling, Upscaling::Dlss(_));
-    let edges = around.edges.possible(has_rays, upscaling);
     let shadows = CascadeShadowConfigBuilder {
         first_cascade_far_bound: around.shadows / 15.0,
         maximum_distance: around.shadows,
@@ -583,7 +596,7 @@ fn surround(
     for sun in suns.iter().filter(|sun| is_new || new_suns.contains(*sun)) {
         commands.entity(sun).insert(shadows.build());
     }
-    for (camera, view, is_done) in &cameras {
+    for (camera, view, is_done, is_alone) in &cameras {
         // Bevy's atmosphere ends the program when only cameras have one that draw nothing.
         if !view.is_active {
             if is_done {
@@ -597,6 +610,14 @@ fn surround(
             continue;
         }
         commands.entity(camera).insert(Surrounded);
+        let around = match is_alone {
+            true => &alone(around.clone()),
+            false => around,
+        };
+        let has_rays = around.rays && can.rays;
+        let upscaling = around.upscaling.possible(can.dlss);
+        let has_dlss = matches!(upscaling, Upscaling::Dlss(_));
+        let edges = around.edges.possible(has_rays, upscaling);
         let samples = match edges {
             Edges::Multisampled => Msaa::Sample4,
             _ => Msaa::Off,
@@ -669,7 +690,7 @@ fn surround(
                 ));
             }
         }
-        if around.sky != Sky::Atmosphere {
+        if around.sky != Sky::Atmosphere && !is_alone {
             camera.insert(Skybox {
                 image: Some(cube.clone()),
                 brightness: around.brightness,

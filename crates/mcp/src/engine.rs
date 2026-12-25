@@ -35,6 +35,10 @@ const PER_TICK: Duration = Duration::from_millis(100);
 fn limit(command: &Command) -> Duration {
     match command {
         Command::Step { ticks } => ANSWER + PER_TICK * *ticks,
+        // Each picture is a frame or two.
+        Command::Film { ticks, views, .. } => {
+            ANSWER + PER_TICK * ticks.saturating_mul(1 + views.len() as u32)
+        }
         // It says only in its file how long it is: up to an hour of the game.
         Command::Replay { watch: false, .. } => ANSWER + PER_TICK * 216_000,
         _ => ANSWER,
@@ -103,6 +107,11 @@ fn probe(socket: &Path) -> Option<Status> {
     }
 }
 
+/// Where the engine at a socket was started, which is its project. Its socket has its number for a name.
+fn directory(socket: &Path) -> Option<PathBuf> {
+    fs::read_link(Path::new("/proc").join(socket.file_stem()?).join("cwd")).ok()
+}
+
 /// The `locus-engine` program: the one beside ours, unless `LOCUS_ENGINE` names another.
 pub fn program() -> Result<PathBuf, String> {
     match env::var_os("LOCUS_ENGINE") {
@@ -139,13 +148,19 @@ impl Engines {
         Ok(connection)
     }
 
-    /// The engine in use; with none chosen, the only one running.
+    /// The engine in use; with none chosen, the only one running, or of several the only one in our directory.
     fn connection(&self) -> Result<Connection, String> {
         if let Some(connection) = lock(&self.current).clone() {
             return Ok(connection);
         }
         let mut running = find_engines().map_err(|error| error.to_string())?;
         running.retain(|socket| UnixStream::connect(socket).is_ok());
+        let here = env::current_dir().ok();
+        let is_here = |socket: &&PathBuf| here.is_some() && directory(socket) == here;
+        let near: Vec<PathBuf> = running.iter().filter(is_here).cloned().collect();
+        if near.len() == 1 {
+            running = near;
+        }
         match running.as_slice() {
             [] => Err(format!("no engine is running. {HOW_TO}")),
             [only] => self.use_socket(only).map_err(|error| error.to_string()),

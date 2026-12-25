@@ -254,15 +254,18 @@ pub fn above(world: &World, entity: Entity) -> Option<Entity> {
     line.find(|entity| world.get::<Character>(*entity).is_some())
 }
 
-/// Its own parts, which are nothing it could bump into.
+/// All but its own parts, which are nothing it could bump into: also those with a body of their own, such as what is solid
+/// on the bones of its model.
 pub fn others(world: &World, entity: Entity) -> SpatialQueryFilter {
-    let own = world
-        .get::<RigidBodyColliders>(entity)
-        .into_iter()
-        .flatten();
+    let mut own = vec![entity];
+    let mut next = 0;
+    while let Some(part) = own.get(next) {
+        next += 1;
+        own.extend(world.get::<Children>(*part).into_iter().flatten());
+    }
     let limbs = world.get::<Limbs>(entity).into_iter();
     let limbs = limbs.flat_map(|limbs| limbs.0.iter().copied());
-    SpatialQueryFilter::from_excluded_entities(own.chain(limbs).chain([entity]))
+    SpatialQueryFilter::from_excluded_entities(own.into_iter().chain(limbs))
 }
 
 /// Makes those low that are to crouch, and lets those stand up that have room.
@@ -715,7 +718,27 @@ impl Walker<'_, '_, '_> {
 
     /// The ground no more than `reach` below, if one that goes this way can stand on it.
     fn footing(&self, from: Vec3, reach: f32, velocity: Vec3) -> Option<Footing> {
-        let hit = self.sweep(from, Vec3::NEG_Y * reach, &self.others)?;
+        /// A floor that faces up as much as this is level.
+        const LEVEL: f32 = 0.9999;
+        let hit = self.sweep(from, Vec3::NEG_Y * reach, &self.others);
+        // Against a form kilometres wide the sweep is off by centimetres and degrees, or misses it (parry); a ray is
+        // not. A level floor below the middle is met by the lowest point, so where the sweep met nothing higher, the ray
+        // has the say.
+        let under = self.floor(from, self.feet + reach).filter(|floor| {
+            let top = from.y - floor.distance;
+            floor.normal.y >= LEVEL
+                && hit.is_none_or(|hit| hit.entity == floor.entity && hit.point1.y <= top + SKIN)
+        });
+        if let Some(floor) = under {
+            let drop = (floor.distance - self.feet - SKIN).clamp(0.0, reach);
+            return Some(Footing {
+                at: from - Vec3::Y * drop,
+                body: self.body(floor.entity),
+                point: from - Vec3::Y * floor.distance,
+                normal: floor.normal,
+            });
+        }
+        let hit = hit?;
         let normal = if hit.normal1.y >= self.flat {
             hit.normal1
         } else {

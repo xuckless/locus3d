@@ -29,7 +29,7 @@ use crate::edit::{self, History, Record, Records, Saved, complete};
 use crate::ids::Ids;
 use crate::instance::{self, Source, Templates};
 use crate::mode::Game;
-use crate::script::Project;
+use crate::script::{Project, inside};
 use crate::terrain;
 
 /// The entity's lasting id in a file.
@@ -169,12 +169,23 @@ pub fn save(world: &mut World, path: Option<&Path>) -> Result<(), CommandError> 
         true => world.resource_mut::<Game>().mark_saved(saved),
         false => cells::mark_saved(world, &cells, saved),
     }
-    write_whole(&path, &text).map_err(|error| file_error(&path, error))?;
+    make_room(&world.resource::<Project>().0, &path)
+        .and_then(|()| write_whole(&path, &text))
+        .map_err(|error| file_error(&path, error))?;
     world.resource_mut::<History>().mark_saved();
     world.insert_resource(SceneFile(Some(path)));
     // The file may be one that is used as an instance next.
     instance::refresh(world);
     Ok(())
+}
+
+/// Makes the directory of a file that is in the project. Elsewhere a missing one is a mistake in the path.
+fn make_room(project: &Path, file: &Path) -> io::Result<()> {
+    let (project, file) = (std::path::absolute(project)?, std::path::absolute(file)?);
+    match (file.parent(), file.strip_prefix(&project)) {
+        (Some(directory), Ok(within)) if inside(within) => fs::create_dir_all(directory),
+        _ => Ok(()),
+    }
 }
 
 pub fn to_text(

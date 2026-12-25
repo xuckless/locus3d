@@ -25,6 +25,13 @@ pub const HELP: RenderLayers = RenderLayers::layer(14);
 #[derive(Component)]
 pub struct Shutter;
 
+/// What a `Shutter` with `Alone` sees.
+pub const ALONE: RenderLayers = RenderLayers::layer(13);
+
+/// On a camera of a film: nothing is around what it sees, neither sky nor haze.
+#[derive(Component)]
+pub struct Alone;
+
 /// Tells Bevy which camera counts, for the gizmo and for what shadows are worth drawing.
 type Shown = (TransformGizmoCamera, ShadowLodOrigin);
 

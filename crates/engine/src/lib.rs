@@ -24,6 +24,7 @@ pub mod effect;
 pub mod environment;
 pub mod execute;
 pub mod feet;
+mod film;
 pub mod follow;
 mod gizmo;
 mod graph;
@@ -261,7 +262,7 @@ impl Plugin for EnginePlugin {
                     upscale::UpscalePlugin,
                     terrain::plugin,
                 ),
-                picture::plugin,
+                (picture::plugin, film::plugin),
                 (gizmo::plugin, brush::plugin),
                 (
                     pointer::plugin,

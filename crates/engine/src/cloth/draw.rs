@@ -104,9 +104,15 @@ fn extract(mut main: ResMut<MainWorld>, mut news: ResMut<News>) {
     let cameras = cameras.iter(&main).filter(|(camera, ..)| camera.is_active);
     let eyes: Vec<(Vec3, f32)> = cameras
         .filter_map(|(camera, projection, place)| {
-            let wide =
-                projection.get_clip_from_view().y_axis.y * camera.physical_target_size()?.y as f32;
-            Some((place.translation(), 2.0 / wide.max(1e-6)))
+            let lens = projection.get_clip_from_view();
+            let wide = lens.y_axis.y * camera.physical_target_size()?.y as f32;
+            let pixel = 2.0 / wide.max(1e-6);
+            /// Without perspective all is seen as from very far.
+            const AFAR: f32 = 1000.0;
+            Some(match lens.w_axis.w == 1.0 {
+                true => (place.translation() + place.back() * AFAR, pixel / AFAR),
+                false => (place.translation(), pixel),
+            })
         })
         .collect();
     let binds = main.resource::<Assets<SkinnedMeshInverseBindposes>>();

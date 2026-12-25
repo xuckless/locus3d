@@ -6,11 +6,11 @@ use std::path::Path;
 use locus_protocol::ScriptError;
 use wasmtime::component::Component;
 
-use super::Program;
 #[cfg(feature = "tools")]
 use super::compile;
 use super::js::JsProgram;
 use super::wasm::{self, Wasm, WasmProgram};
+use super::{Failure, Program, Sources};
 
 /// A compiled script, ready to start as often as needed.
 pub enum Artifact {
@@ -33,9 +33,10 @@ impl Artifact {
         project: &Path,
         file: &str,
         wasm: &Wasm,
-    ) -> Result<Box<dyn Program>, ScriptError> {
+        sources: &mut Sources,
+    ) -> Result<Box<dyn Program>, Failure> {
         Ok(match self {
-            Self::JavaScript(source) => Box::new(JsProgram::start(file, source)?),
+            Self::JavaScript(source) => Box::new(JsProgram::start(project, file, source, sources)?),
             Self::Component(component) => {
                 Box::new(WasmProgram::start(&project.join(file), component, wasm)?)
             }
@@ -55,7 +56,7 @@ pub fn text_of(source: Vec<u8>) -> Result<String, ScriptError> {
     String::from_utf8(source).map_err(unplaced)
 }
 
-fn build_js(source: Vec<u8>) -> Result<Artifact, ScriptError> {
+pub fn build_js(source: Vec<u8>) -> Result<Artifact, ScriptError> {
     let source = text_of(source)?;
     #[cfg(feature = "tools")]
     let source = compile::strip_types(source)?;
