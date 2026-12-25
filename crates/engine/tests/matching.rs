@@ -16,7 +16,7 @@ use std::path::Path;
 use bevy::math::{Affine3A, Quat, Vec3};
 use common::Engine;
 use locus_engine::script::Project;
-use locus_protocol::{Entity, Id};
+use locus_protocol::{Entity, Id, Reply};
 use model::put;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -83,11 +83,20 @@ impl Stage {
     /// Steers as told for so many ticks each, and looks at every tick.
     fn walk(&mut self, orders: &[(f32, f32, u32)]) -> Seen {
         let mut seen = Seen::default();
+        let parts: Vec<Id> = (self.engine.scene().iter())
+            .map(|entity| entity.id)
+            .collect();
         for (right, ahead, ticks) in orders {
             self.go(*right, *ahead);
             for _ in 0..*ticks {
                 self.step(1);
-                let scene = self.engine.scene();
+                let get = |id: &Id| common::command(json!({"do": "get", "id": id}));
+                let answers = self.engine.ask_all(parts.iter().map(get).collect());
+                let entity = |answer| match answer {
+                    Ok(Reply::Entity(entity)) => entity,
+                    other => panic!("{other:?}"),
+                };
+                let scene: Vec<Entity> = answers.into_iter().map(entity).collect();
                 seen.look(&scene, self.model);
             }
         }
@@ -106,6 +115,9 @@ struct Seen {
     /// The most that a bone turned in a tick, in degrees, and that a foot slid that was down, in metres.
     most_turn: (f32, String),
     most_slide: (f32, String),
+    /// How far feet slid that were down, all together, and for how many ticks they were.
+    slid: f32,
+    stood: u32,
 }
 
 fn numbers<const N: usize>(list: &Value) -> [f32; N] {
@@ -161,6 +173,8 @@ impl Seen {
                 && is_down
             {
                 let slid = (at - before).with_y(0.0).length();
+                self.slid += slid;
+                self.stood += 1;
                 if slid > self.most_slide.0 {
                     self.most_slide = (slid, format!("{name}: {what}"));
                 }
@@ -172,61 +186,96 @@ impl Seen {
 #[test]
 fn it_finds_the_action_for_what_it_is_told() {
     let part = strider::WALK / strider::JOG;
-    // What it is told and for how long, what it has to go through on the way, and with what it goes on at the end.
-    let rows: [(&str, &[(f32, f32, u32)], &[&str], &str); 6] = [
-        ("stand", &[(0.0, 0.0, 90)], &[], "Idle"),
+    let (walks, jogs): (&[&str], &[&str]) =
+        (&["Walk", "Start", "About", "Faster"], &["Jog", "Faster"]);
+    // What it is told and for how long, what it has to go through on the way, with what it may go on at the end, as a part of
+    // some actions is as good as others, and how fast it is then.
+    type Row<'a> = (
+        &'a str,
+        &'a [(f32, f32, u32)],
+        &'a [&'a str],
+        &'a [&'a str],
+        f32,
+    );
+    let rows: [Row; 6] = [
+        ("stand", &[(0.0, 0.0, 90)], &[], &["Idle"], 0.0),
         (
             "start",
             &[(0.0, 0.0, 60), (0.0, part, 240)],
-            &["Start"],
-            "Walk",
+            &["Idle", "Start"],
+            walks,
+            strider::WALK,
         ),
         (
             "stop",
             &[(0.0, part, 240), (0.0, 0.0, 240)],
             &["Walk", "Stop"],
-            "Idle",
+            &["Idle"],
+            0.0,
         ),
         (
             "turn about",
             &[(0.0, part, 240), (0.0, -part, 300)],
             &["Walk", "About"],
-            "Walk",
+            walks,
+            strider::WALK,
         ),
         (
             "faster",
             &[(0.0, part, 240), (0.0, 1.0, 300)],
-            &["Walk"],
-            "Jog",
+            &["Walk", "Faster"],
+            jogs,
+            strider::JOG,
         ),
         (
             "slower",
             &[(0.0, 1.0, 240), (0.0, part, 300)],
-            &["Jog"],
-            "Walk",
+            &["Faster"],
+            walks,
+            strider::WALK,
         ),
     ];
     let mut wrong = Vec::new();
     for goes in ["Held", "Steered", "Animated"] {
-        for (name, orders, through, ends) in rows {
+        for (name, orders, through, ends, speed) in rows {
             let mut stage = Stage::new(json!({"goes": goes}));
             let seen = stage.walk(orders);
-            println!(
-                "{goes} {name}: {:?} {} jumps, {:?}, {:?}",
-                seen.actions, seen.jumps, seen.most_turn, seen.most_slide
-            );
+            let hero = stage.engine.get(stage.hero);
+            let velocity = Vec3::from(numbers::<3>(&hero.components["Stance"]["velocity"]));
             let mut later = seen.actions.iter();
-            let is_through = (through.iter()).all(|action| later.any(|seen| seen == action));
-            if !is_through
-                || seen.actions.last().unwrap() != ends
-                || seen.most_turn.0 > 12.0
-                || seen.most_slide.0 > 0.004
-            {
-                wrong.push(format!("{goes} {name}"));
-            }
+            let rows = [
+                (
+                    (through.iter()).all(|action| later.any(|seen| seen == action)),
+                    format!("goes through {:?}", seen.actions),
+                ),
+                (
+                    ends.contains(&seen.actions.last().unwrap().as_str()),
+                    format!("ends with {:?}", seen.actions),
+                ),
+                (
+                    (velocity.length() - speed).abs() < 0.2,
+                    format!("is as fast as {velocity}"),
+                ),
+                // A knee that is nearly straight turns fast: the actions themselves have 14 degrees a tick.
+                (
+                    seen.most_turn.0 < 24.0,
+                    format!("turns by {:?} in a tick", seen.most_turn),
+                ),
+                // Only for single ticks, where the leash pulls.
+                (
+                    seen.most_slide.0 < 0.012,
+                    format!("slides by {:?} in a tick", seen.most_slide),
+                ),
+                (
+                    seen.slid < 0.0004 * seen.stood as f32 + 1e-6,
+                    format!("slides by {} in {} ticks", seen.slid, seen.stood),
+                ),
+            ];
+            let bad = rows.into_iter().filter(|(is_right, _)| !is_right);
+            wrong.extend(bad.map(|(_, what)| format!("{goes} {name}: {what}")));
         }
     }
-    assert!(wrong.is_empty(), "{wrong:?}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]

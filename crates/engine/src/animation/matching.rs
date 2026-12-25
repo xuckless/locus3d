@@ -201,7 +201,7 @@ pub struct Matched {
 pub struct Moment {
     pub action: String,
     pub mirrored: bool,
-    pub seconds: f64,
+    pub seconds: f32,
 }
 
 #[derive(Reflect, Clone, Debug, Default)]
@@ -352,7 +352,7 @@ impl Take {
     }
 
     fn moment(&self, seconds: f64) -> usize {
-        ((seconds / self.tick + 1e-6) as usize).min(self.count() - 1)
+        ((seconds / self.tick + 0.01) as usize).min(self.count() - 1)
     }
 
     fn seconds(&self) -> f64 {
@@ -375,8 +375,7 @@ impl Take {
 /// All moments of a state's actions, and what tells them apart.
 pub struct Database {
     takes: Vec<Take>,
-    /// The bone whose way over the ground is the character's.
-    root: Id,
+    /// The bone whose way over the ground is the character's, where its file has it, and what is above it.
     above: Affine3A,
     rest: Transform,
     /// How many numbers a moment has. Those of the way come last.
@@ -533,7 +532,8 @@ impl Database {
         } else {
             &[false]
         };
-        let mut own: Vec<(&Arc<Clip>, bool, BTreeMap<super::Part, Arc<Track>>)> = Vec::new();
+        type Tracks = BTreeMap<super::Part, Arc<Track>>;
+        let mut own: Vec<(&Arc<Clip>, bool, Tracks)> = Vec::new();
         for clip in &clips {
             for is_mirrored in mirrors {
                 let tracks = clip.tracks.iter().map(|track| match is_mirrored {
@@ -715,7 +715,6 @@ impl Database {
         Some(Self {
             fastest: paces.fold(0.0, f32::max) / (AHEAD[0] as f32 * STEP),
             takes,
-            root,
             above,
             rest: nodes[&root].place,
             wide,
@@ -807,7 +806,7 @@ impl Database {
         Moment {
             action: take.clip.about.name.clone(),
             mirrored: take.mirrored,
-            seconds: (moment - take.start) as f64 * take.tick,
+            seconds: ((moment - take.start) as f64 * take.tick) as f32,
         }
     }
 
@@ -970,16 +969,9 @@ impl Shift {
     fn new(database: &Database, Jump { from, to, .. }: &Jump) -> Option<Self> {
         let (old, new) = (database.take(from)?, database.take(to)?);
         // Up to the moment that it left, and from the one that it went to.
-        let [before, after] = [
-            old.later(from.seconds, -TICK).0,
-            new.later(to.seconds, TICK).0,
-        ];
-        let moments = [
-            (old, before),
-            (old, from.seconds),
-            (new, to.seconds),
-            (new, after),
-        ];
+        let [left, came] = [from, to].map(|moment| f64::from(moment.seconds));
+        let [before, after] = [old.later(left, -TICK).0, new.later(came, TICK).0];
+        let moments = [(old, before), (old, left), (new, came), (new, after)];
         let places = |[a, b, c, d]: [Vec3; 4]| [b - c, ((b - a) - (d - c)) / STEP];
         let turns = |[a, b, c, d]: [Quat; 4]| {
             let speed = turn_between(a, b) - turn_between(c, d);
@@ -1012,7 +1004,7 @@ impl Shift {
             let way = take.way_at(seconds).sees(take.way_at(seconds + by));
             way.times((1.0 / by) as f32)
         };
-        let (was, is) = (pace(old, from.seconds, -TICK), pace(new, to.seconds, TICK));
+        let (was, is) = (pace(old, left, -TICK), pace(new, came, TICK));
         Some(Self {
             tracks: (0..old.clip.tracks.len()).map(track).collect(),
             root: [
@@ -1178,7 +1170,7 @@ impl Matched {
     /// Says which feet are down now.
     fn stand(&mut self, matching: &Matching, database: &Database) {
         if let Some(take) = database.take(&self.now) {
-            let down = &take.down[take.moment(self.now.seconds)];
+            let down = &take.down[take.moment(self.now.seconds.into())];
             let feet = matching.feet.iter().cloned();
             self.down = feet.zip(down.iter().copied()).collect();
         }
@@ -1231,7 +1223,8 @@ impl Matched {
 
         // As fast as the character is, if it is not much faster or slower.
         let first = AHEAD[0] as isize;
-        let here = take.moment(self.now.seconds) as isize;
+        let from = f64::from(self.now.seconds);
+        let here = take.moment(from) as isize;
         let made = take.way(here).sees(take.way(here + first)).at.length();
         let wanted = ahead[0].at.length();
         let rate = match made > 0.1 && wanted > 0.1 {
@@ -1239,13 +1232,13 @@ impl Matched {
             false => 1.0,
         };
         let by = TICK * f64::from(rate);
-        let from = self.now.seconds;
+
         let mut way = (take.way_at(from)).sees(take.way_at(from + by));
         if !take.looped && from + by > take.seconds() {
             way = take.way_at(from).sees(take.way_at(take.seconds()));
         }
         let (seconds, rounds) = take.later(from, by);
-        self.now.seconds = seconds;
+        self.now.seconds = seconds as f32;
 
         // What it was faster before the last jumps goes over bit by bit.
         let blend = Spring::of(matching.blend);
@@ -1266,10 +1259,12 @@ impl Matched {
         };
         (self.away, self.away_turn) = (away.at, away.turn);
         if is_animated {
+            // No action turns by just as much as is wanted. The rest is made up as softly.
+            way.turn += drawn(left, way.turn, TURNS);
             (goes, self.turn) = (way, way.turn / STEP);
         }
 
-        let is_over = !take.looped && self.now.seconds + TICK / 2.0 >= take.seconds();
+        let is_over = !take.looped && seconds + TICK / 2.0 >= take.seconds();
         let wish = body.turned * goal;
         // A person who changes what they want doesn't wait for the next search.
         let is_new = wish.distance(self.wish) > 0.5;
@@ -1278,9 +1273,9 @@ impl Matched {
         self.wait = self.wait.saturating_sub(1);
         if searches && (self.wait == 0 || is_over || is_new) {
             self.wait = matching.search_every;
-            let now = take.start + take.moment(self.now.seconds);
+            let now = take.start + take.moment(seconds);
             let asked = database.asked(Some(now), ahead.map(|way| away.sees(way)));
-            let found = database.search(&asked, 0, Some(now).filter(|_| !is_over));
+            let found = database.search(&asked, 0, (!is_over).then_some(now));
             if let Some(found) = found.filter(|found| *found != now) {
                 let to = database.told(found);
                 let from = std::mem::replace(&mut self.now, to.clone());
@@ -1306,10 +1301,14 @@ impl Matched {
         }
     }
 
-    /// Which part of its action is over.
+    /// Which part of its action is over, in few digits, so that a saved game gives back the very same.
     pub fn over(&self, database: &Database) -> f64 {
+        const DIGITS: f64 = 1e6;
         let take = database.take(&self.now);
-        take.map_or(0.0, |take| self.now.seconds / take.seconds().max(TICK))
+        let over = take.map_or(0.0, |take| {
+            f64::from(self.now.seconds) / take.seconds().max(TICK)
+        });
+        (over * DIGITS).round() / DIGITS
     }
 
     /// What of the last jumps is still seen, the newest first, and where that has the root bone, as the one above it sees it.
@@ -1327,7 +1326,7 @@ impl Matched {
             })
         });
         let fading: Vec<Fading> = fading.collect();
-        let mut place = database.planted(database.take(&self.now)?, self.now.seconds);
+        let mut place = database.planted(database.take(&self.now)?, self.now.seconds.into());
         for jump in &fading {
             let [at, turned] = jump.shift.root.map(|shift| jump.left(shift));
             place.translation += at;
@@ -1338,22 +1337,26 @@ impl Matched {
     }
 }
 
+/// How something is drawn to where it should be: seconds until half is made up, and the least that it gets on in a second, in
+/// metres or in radians.
+const PLACES: [f32; 2] = [0.1, 0.05];
+const TURNS: [f32; 2] = [0.2, 0.3];
+
+/// What is made up in a tick of what is left, by at most half of how far it goes by itself, as in the original, or a little
+/// when it stands.
+fn drawn(left: f32, goes: f32, [half, least]: [f32; 2]) -> f32 {
+    let most = (goes.abs() / 2.0).max(least * STEP);
+    (left * (1.0 - (-LN_2 * STEP / half).exp())).clamp(-most, most)
+}
+
 /// The mesh goes the way of its action, and is drawn to the character, so slowly that it hardly shows, and never let off the
 /// leash.
 fn hold(matching: &Matching, away: Way, way: Way) -> Way {
-    /// It is drawn by at most this part of how far it goes, as in the original, or a little when it stands: in metres and
-    /// radians a second.
-    const PART: f32 = 0.5;
-    const LITTLE: [f32; 2] = [0.05, 0.3];
-    /// Seconds until half is made up.
-    const HALF: [f32; 2] = [0.1, 0.2];
-    let share = HALF.map(|half| 1.0 - (-LN_2 * STEP / half).exp());
     let mut away = away.then(way);
     away.turn = angle(away.turn);
-    let most = (PART * way.at.length()).max(LITTLE[0] * STEP);
-    away.at -= (away.at * share[0]).clamp_length_max(most);
-    let most = (PART * way.turn.abs()).max(LITTLE[1] * STEP);
-    away.turn -= (away.turn * share[1]).clamp(-most, most);
+    let far = away.at.length();
+    away.at -= away.at.normalize_or_zero() * drawn(far, way.at.length(), PLACES);
+    away.turn -= drawn(away.turn, way.turn, TURNS);
     let leash = matching.leash_angle.to_radians();
     Way {
         at: away.at.clamp_length_max(matching.leash),
