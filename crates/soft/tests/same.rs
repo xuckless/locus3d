@@ -326,23 +326,31 @@ fn scenes() -> Vec<Scene> {
         },
         Scene {
             name: "a cape on a back that walks off and stops, and may go no farther than so far from it",
-            shape: sheet(|_, z| z == 0),
+            // It begins where it hangs. Begun level, its first step threw it two metres, at 1000 m/s and more, and so
+            // much makes of the last bit of a number what drivers give differently: the plain solver moved by a millionth
+            // of a metre then went 0.2 mm from itself in 5 ticks.
+            shape: {
+                let mut cape = sheet(|_, z| z == 0);
+                for one in &mut cape.particles {
+                    (one.y, one.z) = (-one.z, 0.0);
+                }
+                cape
+            },
             moves: |shape, tick| {
                 let gone = |tick: u32| Vec3::X * tick.min(90) as f32 * 0.03;
                 let mut goals = pinned(shape, gone(tick + 1), gone(tick));
                 for (goal, one) in goals.iter_mut().zip(&shape.particles) {
                     if one.w != 0.0 {
-                        let hangs = vec3(one.x, -one.z, 0.0);
                         (goal.from, goal.to, goal.room) =
-                            (hangs + gone(tick), hangs + gone(tick + 1), 0.3);
+                            (one.xyz() + gone(tick), one.xyz() + gone(tick + 1), 0.3);
                     }
                 }
                 (calm(), goals)
             },
-            most: [1e-5, 3e-4, 0.02, 0.02],
+            most: CLOSE,
             ends: |shape, at| {
                 for (one, at) in shape.particles.iter().zip(at) {
-                    let hangs = vec3(one.x + 2.7, -one.z, 0.0);
+                    let hangs = vec3(one.x + 2.7, one.y, 0.0);
                     assert!(at.distance(hangs) < 0.31, "{at} for {hangs}");
                 }
             },

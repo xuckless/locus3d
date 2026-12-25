@@ -1109,3 +1109,24 @@ fn the_camera_moves_smoothly() {
         "{steps:?}"
     );
 }
+
+/// Against a form so large the sweep alone lost the ground for a tick now and then: a ray holds it.
+#[test]
+fn it_never_loses_the_ground_on_a_floor_kilometres_wide() {
+    for from in [[13.0, 2.0, -7.0], [700.0, 2.0, 1100.0]] {
+        let floor = solid([5000.0, 1.0, 5000.0], [0.0, 0.5, 0.0]);
+        let mut world = World::new(vec![floor], from);
+        world.step(30);
+        for (tick, steer) in (0..600).zip(
+            [[0.6, 0.8], [0.0, 0.0], [-1.0, 0.3]]
+                .iter()
+                .flat_map(|go| [go; 200]),
+        ) {
+            if tick % 200 == 0 {
+                world.steer(json!({"go": steer}));
+            }
+            world.step(1);
+            assert!(world.stands(), "{from:?}, tick {tick}: {}", world.me());
+        }
+    }
+}
